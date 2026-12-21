@@ -679,7 +679,6 @@ export function HacosSecurityCompliancePage({
               </div>
             )}
           </HacosDataPanel>
-          </div>
         </div>
       )}
 
@@ -1023,6 +1022,7 @@ export function HacosSecurityCompliancePage({
               <p className="text-xs text-slate-500">Requires hacos.security.manage permission.</p>
             )}
           </HacosDataPanel>
+          </div>
         </div>
       )}
 

@@ -1,21 +1,36 @@
 /**
  * @file UtilityBillsViews.tsx
  * Utility & Bill Payment views: Cable TV, Electricity, Exam Scratch Cards, and Bulk SMS.
+ * Upgraded with in-memory draft state, idempotent execution locks, requery support,
+ * honest availability/error states, Exam PIN retention warnings, Bulk SMS delivery disclaimers,
+ * refunded status handling, and accessible responsive controls.
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../../../lib/api';
+import {
+  buildOperationSignature,
+  isTerminalRejectionError,
+  isUncertainNetworkOutcome,
+  useIdempotentOperation,
+} from '../../../lib/idempotency';
 import { CablePackageItem, ElectricityDiscoItem, ExamPackageItem } from '../../../types';
 import {
-  createIdempotencyKey,
+  BulkSmsDraft,
+  CableDraft,
+  CatalogStatusInfo,
   CustomerAccountSnapshot,
+  ElectricityDraft,
+  ExamDraft,
   formatNaira,
+  normalizeOrderOutcome,
   ReviewDraft,
   TransactionExecutionResult,
   WorkflowStep,
 } from './types';
 import {
   TelecomAccountStrip,
+  TelecomCatalogNotice,
   TelecomReceiptPage,
   TelecomResultPage,
   TelecomReviewPage,
@@ -23,11 +38,13 @@ import {
 } from './TelecomShared';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   GraduationCap,
   Loader2,
   MessageSquare,
+  RotateCcw,
   Search,
   Tv,
   Zap,
@@ -38,6 +55,13 @@ interface CableTvServiceViewProps {
   customerName: string;
   customerEmail: string;
   packagesByProvider: Record<string, CablePackageItem[]>;
+  draft: CableDraft;
+  onDraftChange: (patch: Partial<CableDraft>) => void;
+  onClearDraft: () => void;
+  catalogStatus?: CatalogStatusInfo;
+  serviceAvailable?: boolean;
+  unavailableReason?: string;
+  onRetryCatalog?: () => void;
   onAuthorizePin: (
     title: string,
     description: string,
@@ -48,19 +72,26 @@ interface CableTvServiceViewProps {
   onOpenHistory: () => void;
 }
 
+const CABLE_PROVIDERS = ['GOTV', 'DSTV', 'STARTIMES', 'SHOWMAX'];
+
 export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
   account,
   customerName,
   customerEmail,
   packagesByProvider,
+  draft: cableDraft,
+  onDraftChange,
+  onClearDraft,
+  catalogStatus,
+  serviceAvailable = true,
+  unavailableReason,
+  onRetryCatalog,
   onAuthorizePin,
   onTransactionComplete,
   onOpenHistory,
 }) => {
+  const idemp = useIdempotentOperation('CAB');
   const [step, setStep] = useState<WorkflowStep>('form');
-  const [provider, setProvider] = useState<string>('GOTV');
-  const [smartcardNumber, setSmartcardNumber] = useState('');
-  const [selectedPkgId, setSelectedPkgId] = useState('');
   const [verifiedSub, setVerifiedSub] = useState<{
     customerName: string;
     bouquet?: string;
@@ -69,8 +100,12 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
   } | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<ReviewDraft | null>(null);
+  const [reviewDraft, setReviewDraft] = useState<ReviewDraft | null>(null);
   const [result, setResult] = useState<TransactionExecutionResult | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [requerying, setRequerying] = useState(false);
+
+  const { provider, smartcardNumber, selectedPkgId } = cableDraft;
 
   const packages = useMemo(
     () =>
@@ -86,7 +121,15 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
     [packages, selectedPkgId]
   );
 
+  const blocked =
+    !serviceAvailable ||
+    catalogStatus?.status === 'unavailable' ||
+    catalogStatus?.status === 'error' ||
+    catalogStatus?.status === 'auth_expired' ||
+    catalogStatus?.status === 'invalid';
+
   const handleVerifySmartcard = async () => {
+    if (blocked) return;
     setFormError(null);
     const clean = smartcardNumber.trim();
     if (clean.length < 8) {
@@ -96,10 +139,11 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
     setVerifying(true);
     try {
       const res = await api.verifySmartcard(provider, clean);
-      if (res.success) {
+      if (res.success && res.customerName) {
         setVerifiedSub(res);
       } else {
-        setFormError('Smartcard validation could not confirm customer details.');
+        setVerifiedSub(null);
+        setFormError('Smartcard validation could not confirm subscriber details. Double-check the provider and IUC number.');
       }
     } catch (err: any) {
       setVerifiedSub(null);
@@ -112,6 +156,10 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
   const handleReview = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    if (blocked) {
+      setFormError(unavailableReason || 'Cable TV service is currently unavailable.');
+      return;
+    }
     if (!selectedPkg) {
       setFormError('Please select a Cable TV bouquet.');
       return;
@@ -121,7 +169,8 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
       return;
     }
     const price = Number(selectedPkg.price || 0);
-    setDraft({
+    onDraftChange({ selectedPkgId: selectedPkg.id });
+    setReviewDraft({
       serviceKey: 'cable',
       serviceTitle: `${provider} Cable TV Subscription`,
       summarySubtitle: `${selectedPkg.name} • Subscriber: ${verifiedSub.customerName}`,
@@ -146,13 +195,17 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
   };
 
   const handleConfirm = () => {
-    if (!draft || !selectedPkg) return;
+    if (!reviewDraft || !selectedPkg || submitting || idemp.isInFlight()) return;
     const pkg = selectedPkg;
     const price = Number(pkg.price || 0);
-    const card = draft.recipientValue;
+    const card = reviewDraft.recipientValue;
     const subName = verifiedSub?.customerName || '';
+    const opSig = buildOperationSignature(['cable', provider, card, pkg.id, price]);
+    const idempotencyKey = idemp.acquireKey(opSig, 'CAB');
 
-    onAuthorizePin(draft.pinTitle, draft.pinDescription, price, async (pin) => {
+    onAuthorizePin(reviewDraft.pinTitle, reviewDraft.pinDescription, price, async (pin) => {
+      if (!idemp.tryEnterFlight()) return;
+      setSubmitting(true);
       setStep('result');
       setResult({
         outcome: 'processing',
@@ -171,24 +224,43 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
       });
 
       try {
-        const res = await api.purchaseCable({
-          provider,
-          smartcardNumber: card,
-          packageId: pkg.id,
-          transaction_pin: pin,
-        });
+        const res = await api.purchaseCable(
+          {
+            provider,
+            smartcardNumber: card,
+            packageId: pkg.id,
+            transaction_pin: pin,
+          },
+          idempotencyKey
+        );
+        const rawStatus = (res as any).status || res.order?.status;
+        const normStatus = (res.order as any)?.normalized_status;
         const outcome =
-          String(res.order?.status || 'successful').toLowerCase() === 'pending'
-            ? 'pending'
+          rawStatus || normStatus
+            ? normalizeOrderOutcome(String(rawStatus || ''), normStatus)
             : res.success
             ? 'successful'
             : 'failed';
-        const ref = res.order?.reference || res.order?.provider_ref || res.order?.id || createIdempotencyKey('CAB');
+        const ref =
+          res.order?.reference || res.order?.provider_ref || res.order?.id || idempotencyKey;
+
+        if (outcome !== 'pending') idemp.retireKey(idempotencyKey);
+        if (outcome === 'successful') {
+          onClearDraft();
+          setVerifiedSub(null);
+        }
+
         setResult({
           outcome,
           serviceKey: 'cable',
           serviceTitle: `${provider} Cable TV Subscription`,
-          message: res.message || 'Cable TV subscription renewed.',
+          message:
+            res.message ||
+            (outcome === 'successful'
+              ? 'Cable TV subscription renewed.'
+              : outcome === 'refunded'
+              ? 'Cable TV order was refunded.'
+              : 'Cable TV renewal awaiting confirmation.'),
           reference: ref,
           timestamp: res.order?.created_at || new Date().toISOString(),
           networkOrProvider: provider,
@@ -204,12 +276,16 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
         });
         await onTransactionComplete();
       } catch (err: any) {
+        const uncertain = isUncertainNetworkOutcome(err);
+        if (isTerminalRejectionError(err)) idemp.retireKey(idempotencyKey);
         setResult({
-          outcome: 'failed',
+          outcome: uncertain ? 'pending' : 'failed',
           serviceKey: 'cable',
           serviceTitle: `${provider} Cable TV Subscription`,
-          message: err?.message || 'Cable TV subscription failed.',
-          reference: '',
+          message: uncertain
+            ? 'Connection timed out while submitting your Cable TV renewal. Check status before retrying to avoid duplicate charges.'
+            : err?.message || 'Cable TV subscription failed.',
+          reference: idempotencyKey,
           timestamp: new Date().toISOString(),
           networkOrProvider: provider,
           recipientLabel: 'Smartcard / IUC Number',
@@ -217,18 +293,68 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
           planOrDescription: `${provider} ${pkg.name}`,
           nominalAmount: price,
           netPayable: price,
+          cableCustomerName: subName,
+          requerySupported: uncertain,
         });
         await onTransactionComplete().catch(() => {});
+      } finally {
+        setSubmitting(false);
+        idemp.leaveFlight();
       }
     });
   };
 
+  const handleRequery = async (reference: string) => {
+    if (requerying || !reference) return;
+    setRequerying(true);
+    try {
+      const res = await api.verifyTelecomTransaction(reference);
+      const updated = normalizeOrderOutcome(
+        res.order?.status || res.result?.status,
+        (res.order as any)?.normalized_status
+      );
+      if (updated === 'successful' || updated === 'failed' || updated === 'refunded') {
+        idemp.retireKey();
+        if (updated === 'successful') {
+          onClearDraft();
+          setVerifiedSub(null);
+        }
+        setResult((prev) =>
+          prev
+            ? {
+                ...prev,
+                outcome: updated,
+                message:
+                  updated === 'successful'
+                    ? 'Cable TV subscription confirmed successful.'
+                    : updated === 'refunded'
+                    ? 'Cable TV order was refunded to your wallet.'
+                    : 'Cable TV order failed on verification. Check your wallet ledger for any reversal.',
+                order: res.order || prev.order,
+                requerySupported: false,
+              }
+            : prev
+        );
+        await onTransactionComplete();
+      }
+    } catch (err: any) {
+      setResult((prev) =>
+        prev
+          ? { ...prev, message: err?.message || 'Unable to verify status right now. Please try again shortly.' }
+          : prev
+      );
+    } finally {
+      setRequerying(false);
+    }
+  };
+
   const resetWorkflow = () => {
+    idemp.retireKey();
+    onClearDraft();
     setStep('form');
-    setSmartcardNumber('');
     setVerifiedSub(null);
     setFormError(null);
-    setDraft(null);
+    setReviewDraft(null);
     setResult(null);
   };
 
@@ -244,44 +370,67 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
       {step === 'form' && (
         <form
           onSubmit={handleReview}
-          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6 shadow-xs"
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-6 shadow-xs"
         >
-          <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
-            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <Tv className="w-5 h-5 text-blue-700 dark:text-emerald-400" />
-              <span>Cable TV</span>
-            </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-              Verify your decoder Smartcard/IUC number and select your subscription bouquet.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <Tv className="w-5 h-5 text-blue-700 dark:text-emerald-400" />
+                <span>Cable TV</span>
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                Verify your decoder Smartcard/IUC number and select your subscription bouquet.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={resetWorkflow}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
+            </button>
           </div>
 
+          {catalogStatus && (
+            <TelecomCatalogNotice
+              status={catalogStatus}
+              serviceLabel="Cable TV"
+              unavailableMessage={unavailableReason}
+              emptyMessage="No Cable TV bouquets are currently available."
+              onRetry={onRetryCatalog}
+            />
+          )}
+
           {formError && (
-            <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+            <div
+              role="alert"
+              className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2"
+            >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{formError}</span>
             </div>
           )}
 
           <div className="space-y-2">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
               1. Select Cable Provider
-            </label>
+            </span>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              {['GOTV', 'DSTV', 'STARTIMES', 'SHOWMAX'].map((p) => (
+              {CABLE_PROVIDERS.map((p) => (
                 <button
                   key={p}
                   type="button"
+                  disabled={blocked}
                   onClick={() => {
-                    setProvider(p);
-                    setSelectedPkgId('');
+                    onDraftChange({ provider: p, selectedPkgId: '' });
                     setVerifiedSub(null);
                     setFormError(null);
                   }}
-                  className={`min-h-[48px] px-3 py-3 rounded-xl border text-xs font-bold transition ${
+                  className={`min-h-[48px] px-3 py-3 rounded-xl border text-xs font-bold transition disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
                     provider === p
                       ? 'bg-blue-700 dark:bg-emerald-600 border-blue-700 dark:border-emerald-600 text-white'
-                      : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                      : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
                   }`}
                 >
                   {p}
@@ -291,26 +440,32 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <label
+              htmlFor="cable-smartcard-input"
+              className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+            >
               2. Smartcard / IUC Number
             </label>
             <div className="flex flex-col sm:flex-row gap-2.5">
               <input
+                id="cable-smartcard-input"
                 type="text"
+                inputMode="numeric"
+                disabled={blocked}
                 value={smartcardNumber}
                 onChange={(e) => {
-                  setSmartcardNumber(e.target.value.trim());
+                  onDraftChange({ smartcardNumber: e.target.value.trim() });
                   setVerifiedSub(null);
                   setFormError(null);
                 }}
                 placeholder="Enter Smartcard or IUC number"
-                className="flex-1 min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-mono text-slate-900 dark:text-white outline-none"
+                className="flex-1 min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:border-blue-600 dark:focus:border-emerald-500 text-sm font-mono text-slate-900 dark:text-white outline-none disabled:opacity-50"
                 required
               />
               <button
                 type="button"
                 onClick={handleVerifySmartcard}
-                disabled={verifying || smartcardNumber.trim().length < 8}
+                disabled={blocked || verifying || smartcardNumber.trim().length < 8}
                 className="min-h-[46px] px-5 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition disabled:opacity-50"
               >
                 {verifying ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
@@ -329,11 +484,11 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
               3. Select Bouquet Package
-            </label>
+            </span>
             {packages.length === 0 ? (
-              <div className="p-5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-500 text-center">
+              <div className="p-5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400 text-center">
                 No bouquets found for {provider}.
               </div>
             ) : (
@@ -344,11 +499,12 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
                     <button
                       key={pkg.id}
                       type="button"
+                      disabled={blocked}
                       onClick={() => {
-                        setSelectedPkgId(pkg.id);
+                        onDraftChange({ selectedPkgId: pkg.id });
                         setFormError(null);
                       }}
-                      className={`p-3.5 rounded-xl border text-left transition flex flex-col justify-between gap-1.5 ${
+                      className={`p-3.5 rounded-xl border text-left transition flex flex-col justify-between gap-1.5 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
                         isSelected
                           ? 'border-blue-700 dark:border-emerald-500 bg-blue-50/70 dark:bg-emerald-950/30'
                           : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 hover:border-blue-400'
@@ -374,20 +530,21 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
             </div>
             <button
               type="submit"
-              disabled={!selectedPkg || !verifiedSub}
+              disabled={blocked || !selectedPkg || !verifiedSub}
               className="min-h-[48px] px-6 py-3 rounded-xl bg-blue-700 hover:bg-blue-600 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition disabled:opacity-50"
             >
-              <span>Review Cable Renewal</span>
+              <span>{blocked ? 'Service Unavailable' : 'Review Cable Renewal'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         </form>
       )}
 
-      {step === 'review' && draft && (
+      {step === 'review' && reviewDraft && (
         <TelecomReviewPage
-          draft={draft}
+          draft={reviewDraft}
           walletBalance={account.walletBalance}
+          loading={submitting}
           onBack={() => setStep('form')}
           onConfirm={handleConfirm}
         />
@@ -396,6 +553,8 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
       {step === 'result' && result && (
         <TelecomResultPage
           result={result}
+          requerying={requerying}
+          onRequery={handleRequery}
           onOpenReceipt={() => {
             if (result.outcome === 'successful') setStep('receipt');
           }}
@@ -423,6 +582,13 @@ interface ElectricityServiceViewProps {
   customerName: string;
   customerEmail: string;
   discos: ElectricityDiscoItem[];
+  draft: ElectricityDraft;
+  onDraftChange: (patch: Partial<ElectricityDraft>) => void;
+  onClearDraft: () => void;
+  catalogStatus?: CatalogStatusInfo;
+  serviceAvailable?: boolean;
+  unavailableReason?: string;
+  onRetryCatalog?: () => void;
   onAuthorizePin: (
     title: string,
     description: string,
@@ -438,15 +604,19 @@ export const ElectricityServiceView: React.FC<ElectricityServiceViewProps> = ({
   customerName,
   customerEmail,
   discos,
+  draft: eleDraft,
+  onDraftChange,
+  onClearDraft,
+  catalogStatus,
+  serviceAvailable = true,
+  unavailableReason,
+  onRetryCatalog,
   onAuthorizePin,
   onTransactionComplete,
   onOpenHistory,
 }) => {
+  const idemp = useIdempotentOperation('ELE');
   const [step, setStep] = useState<WorkflowStep>('form');
-  const [discoId, setDiscoId] = useState<string>(discos[0]?.id || 'ikedc');
-  const [meterType, setMeterType] = useState<'prepaid' | 'postpaid'>('prepaid');
-  const [meterNumber, setMeterNumber] = useState('');
-  const [amount, setAmount] = useState<number>(2000);
   const [verifiedMeter, setVerifiedMeter] = useState<{
     discoName?: string;
     customerName: string;
@@ -454,14 +624,29 @@ export const ElectricityServiceView: React.FC<ElectricityServiceViewProps> = ({
   } | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<ReviewDraft | null>(null);
+  const [reviewDraft, setReviewDraft] = useState<ReviewDraft | null>(null);
   const [result, setResult] = useState<TransactionExecutionResult | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [requerying, setRequerying] = useState(false);
+
+  const { discoId, meterType, meterNumber, amount } = eleDraft;
 
   const selectedDisco = discos.find((d) => d.id === discoId) || discos[0] || null;
   const minAmount = Number(selectedDisco?.min_amount ?? (selectedDisco as any)?.minimum_amount ?? 500);
+  const maxAmountRaw = Number((selectedDisco as any)?.max_amount ?? (selectedDisco as any)?.maximum_amount ?? 0);
+  const hasMaxLimit = Number.isFinite(maxAmountRaw) && maxAmountRaw > 0;
   const safeAmount = Math.max(0, Number(amount) || 0);
 
+  const blocked =
+    !serviceAvailable ||
+    discos.length === 0 ||
+    catalogStatus?.status === 'unavailable' ||
+    catalogStatus?.status === 'error' ||
+    catalogStatus?.status === 'auth_expired' ||
+    catalogStatus?.status === 'invalid';
+
   const handleVerifyMeter = async () => {
+    if (blocked || !selectedDisco) return;
     setFormError(null);
     const clean = meterNumber.trim();
     if (clean.length < 8) {
@@ -470,11 +655,12 @@ export const ElectricityServiceView: React.FC<ElectricityServiceViewProps> = ({
     }
     setVerifying(true);
     try {
-      const res = await api.verifyMeter(selectedDisco?.id || discoId, clean, meterType);
-      if (res.success) {
+      const res = await api.verifyMeter(selectedDisco.id, clean, meterType);
+      if (res.success && res.customerName) {
         setVerifiedMeter(res);
       } else {
-        setFormError('Meter verification returned no customer details.');
+        setVerifiedMeter(null);
+        setFormError('Meter verification returned no customer details. Check the Disco, meter type, and number.');
       }
     } catch (err: any) {
       setVerifiedMeter(null);
@@ -487,16 +673,25 @@ export const ElectricityServiceView: React.FC<ElectricityServiceViewProps> = ({
   const handleReview = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    if (blocked || !selectedDisco) {
+      setFormError(unavailableReason || 'Electricity payment is currently unavailable.');
+      return;
+    }
     if (!verifiedMeter) {
       setFormError('Please verify your meter number before proceeding.');
       return;
     }
     if (safeAmount < minAmount) {
-      setFormError(`Minimum electricity payment for ${selectedDisco?.name || discoId} is ${formatNaira(minAmount)}.`);
+      setFormError(`Minimum electricity payment for ${selectedDisco.name} is ${formatNaira(minAmount)}.`);
       return;
     }
-    const discoName = selectedDisco?.name || verifiedMeter.discoName || discoId.toUpperCase();
-    setDraft({
+    if (hasMaxLimit && safeAmount > maxAmountRaw) {
+      setFormError(`Maximum electricity payment for ${selectedDisco.name} is ${formatNaira(maxAmountRaw)}.`);
+      return;
+    }
+    onDraftChange({ discoId: selectedDisco.id });
+    const discoName = selectedDisco.name || verifiedMeter.discoName || selectedDisco.id.toUpperCase();
+    setReviewDraft({
       serviceKey: 'electricity',
       serviceTitle: 'Electricity Utility Payment',
       summarySubtitle: `${discoName} • ${meterType.toUpperCase()} Meter`,
@@ -521,14 +716,18 @@ export const ElectricityServiceView: React.FC<ElectricityServiceViewProps> = ({
   };
 
   const handleConfirm = () => {
-    if (!draft) return;
-    const resolvedDiscoId = selectedDisco?.id || discoId;
-    const discoName = draft.networkOrProvider;
-    const cleanMeter = draft.recipientValue;
+    if (!reviewDraft || !selectedDisco || submitting || idemp.isInFlight()) return;
+    const resolvedDiscoId = selectedDisco.id;
+    const discoName = reviewDraft.networkOrProvider;
+    const cleanMeter = reviewDraft.recipientValue;
     const custName = verifiedMeter?.customerName || '';
     const custAddr = verifiedMeter?.address || '';
+    const opSig = buildOperationSignature(['electricity', resolvedDiscoId, meterType, cleanMeter, safeAmount]);
+    const idempotencyKey = idemp.acquireKey(opSig, 'ELE');
 
-    onAuthorizePin(draft.pinTitle, draft.pinDescription, safeAmount, async (pin) => {
+    onAuthorizePin(reviewDraft.pinTitle, reviewDraft.pinDescription, safeAmount, async (pin) => {
+      if (!idemp.tryEnterFlight()) return;
+      setSubmitting(true);
       setStep('result');
       setResult({
         outcome: 'processing',
@@ -548,25 +747,44 @@ export const ElectricityServiceView: React.FC<ElectricityServiceViewProps> = ({
       });
 
       try {
-        const res = await api.purchaseElectricity({
-          discoId: resolvedDiscoId,
-          meterNumber: cleanMeter,
-          meterType,
-          amount: safeAmount,
-          transaction_pin: pin,
-        });
+        const res = await api.purchaseElectricity(
+          {
+            discoId: resolvedDiscoId,
+            meterNumber: cleanMeter,
+            meterType,
+            amount: safeAmount,
+            transaction_pin: pin,
+          },
+          idempotencyKey
+        );
+        const rawStatus = (res as any).status || res.order?.status;
+        const normStatus = (res.order as any)?.normalized_status;
         const outcome =
-          String(res.order?.status || 'successful').toLowerCase() === 'pending'
-            ? 'pending'
+          rawStatus || normStatus
+            ? normalizeOrderOutcome(String(rawStatus || ''), normStatus)
             : res.success
             ? 'successful'
             : 'failed';
-        const ref = res.order?.reference || res.order?.provider_ref || res.order?.id || createIdempotencyKey('ELE');
+        const ref =
+          res.order?.reference || res.order?.provider_ref || res.order?.id || idempotencyKey;
+
+        if (outcome !== 'pending') idemp.retireKey(idempotencyKey);
+        if (outcome === 'successful') {
+          onClearDraft();
+          setVerifiedMeter(null);
+        }
+
         setResult({
           outcome,
           serviceKey: 'electricity',
           serviceTitle: 'Electricity Utility Payment',
-          message: res.message || 'Electricity payment completed.',
+          message:
+            res.message ||
+            (outcome === 'successful'
+              ? 'Electricity payment completed.'
+              : outcome === 'refunded'
+              ? 'Electricity order was refunded.'
+              : 'Electricity payment awaiting confirmation.'),
           reference: ref,
           timestamp: res.order?.created_at || new Date().toISOString(),
           networkOrProvider: discoName,
@@ -574,7 +792,7 @@ export const ElectricityServiceView: React.FC<ElectricityServiceViewProps> = ({
           recipientValue: cleanMeter,
           planOrDescription: res.order?.plan || `${discoName} (${meterType.toUpperCase()})`,
           nominalAmount: safeAmount,
-          netPayable: safeAmount,
+          netPayable: res.order?.amount ?? safeAmount,
           balanceAfter: res.newBalance,
           order: res.order,
           electricityToken: res.token,
@@ -585,12 +803,16 @@ export const ElectricityServiceView: React.FC<ElectricityServiceViewProps> = ({
         });
         await onTransactionComplete();
       } catch (err: any) {
+        const uncertain = isUncertainNetworkOutcome(err);
+        if (isTerminalRejectionError(err)) idemp.retireKey(idempotencyKey);
         setResult({
-          outcome: 'failed',
+          outcome: uncertain ? 'pending' : 'failed',
           serviceKey: 'electricity',
           serviceTitle: 'Electricity Utility Payment',
-          message: err?.message || 'Electricity vending failed.',
-          reference: '',
+          message: uncertain
+            ? 'Connection timed out while vending your electricity token. Check status before retrying to avoid duplicate charges.'
+            : err?.message || 'Electricity vending failed.',
+          reference: idempotencyKey,
           timestamp: new Date().toISOString(),
           networkOrProvider: discoName,
           recipientLabel: 'Meter Number',
@@ -598,18 +820,73 @@ export const ElectricityServiceView: React.FC<ElectricityServiceViewProps> = ({
           planOrDescription: `${discoName} (${meterType.toUpperCase()})`,
           nominalAmount: safeAmount,
           netPayable: safeAmount,
+          meterCustomerName: custName,
+          meterAddress: custAddr,
+          requerySupported: uncertain,
         });
         await onTransactionComplete().catch(() => {});
+      } finally {
+        setSubmitting(false);
+        idemp.leaveFlight();
       }
     });
   };
 
+  const handleRequery = async (reference: string) => {
+    if (requerying || !reference) return;
+    setRequerying(true);
+    try {
+      const res = await api.verifyTelecomTransaction(reference);
+      const updated = normalizeOrderOutcome(
+        res.order?.status || res.result?.status,
+        (res.order as any)?.normalized_status
+      );
+      if (updated === 'successful' || updated === 'failed' || updated === 'refunded') {
+        idemp.retireKey();
+        if (updated === 'successful') {
+          onClearDraft();
+          setVerifiedMeter(null);
+        }
+        const tokenFromOrder = (res.order as any)?.token || (res.result as any)?.token;
+        const unitsFromOrder = (res.order as any)?.units || (res.result as any)?.units;
+        setResult((prev) =>
+          prev
+            ? {
+                ...prev,
+                outcome: updated,
+                message:
+                  updated === 'successful'
+                    ? 'Electricity payment confirmed successful.'
+                    : updated === 'refunded'
+                    ? 'Electricity order was refunded to your wallet.'
+                    : 'Electricity order failed on verification. Check your wallet ledger for any reversal.',
+                electricityToken: tokenFromOrder || prev.electricityToken,
+                electricityUnits: unitsFromOrder || prev.electricityUnits,
+                order: res.order || prev.order,
+                requerySupported: false,
+              }
+            : prev
+        );
+        await onTransactionComplete();
+      }
+    } catch (err: any) {
+      setResult((prev) =>
+        prev
+          ? { ...prev, message: err?.message || 'Unable to verify status right now. Please try again shortly.' }
+          : prev
+      );
+    } finally {
+      setRequerying(false);
+    }
+  };
+
   const resetWorkflow = () => {
+    idemp.retireKey();
+    onClearDraft();
     setStep('form');
-    setMeterNumber('');
     setVerifiedMeter(null);
     setFormError(null);
-    setDraft(null);
+    setReviewDraft(null);
     setResult(null);
   };
 
@@ -625,20 +902,43 @@ export const ElectricityServiceView: React.FC<ElectricityServiceViewProps> = ({
       {step === 'form' && (
         <form
           onSubmit={handleReview}
-          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6 shadow-xs"
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-6 shadow-xs"
         >
-          <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
-            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <Zap className="w-5 h-5 text-blue-700 dark:text-emerald-400" />
-              <span>Electricity</span>
-            </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-              Verify your prepaid or postpaid meter number and vend instant electricity tokens.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <Zap className="w-5 h-5 text-blue-700 dark:text-emerald-400" />
+                <span>Electricity</span>
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                Verify your prepaid or postpaid meter number and vend electricity tokens. Final charges are confirmed server-side.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={resetWorkflow}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
+            </button>
           </div>
 
+          {catalogStatus && (
+            <TelecomCatalogNotice
+              status={catalogStatus}
+              serviceLabel="Electricity"
+              unavailableMessage={unavailableReason}
+              emptyMessage="No electricity distribution companies are currently available."
+              onRetry={onRetryCatalog}
+            />
+          )}
+
           {formError && (
-            <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+            <div
+              role="alert"
+              className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2"
+            >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{formError}</span>
             </div>
@@ -646,43 +946,53 @@ export const ElectricityServiceView: React.FC<ElectricityServiceViewProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <label
+                htmlFor="electricity-disco-select"
+                className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+              >
                 Electricity Distribution Company (Disco)
               </label>
               <select
-                value={selectedDisco?.id || discoId}
+                id="electricity-disco-select"
+                disabled={blocked}
+                value={selectedDisco?.id || ''}
                 onChange={(e) => {
-                  setDiscoId(e.target.value);
+                  onDraftChange({ discoId: e.target.value });
                   setVerifiedMeter(null);
                   setFormError(null);
                 }}
-                className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white outline-none"
+                className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:border-blue-600 dark:focus:border-emerald-500 text-sm text-slate-900 dark:text-white outline-none disabled:opacity-50"
               >
-                {discos.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name} {(d as any).state ? `(${(d as any).state})` : ''}
-                  </option>
-                ))}
+                {discos.length === 0 ? (
+                  <option value="">No Discos loaded</option>
+                ) : (
+                  discos.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} {(d as any).state ? `(${(d as any).state})` : ''}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 
             <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Meter Type
-              </label>
+              </span>
               <div className="grid grid-cols-2 gap-2.5">
                 {(['prepaid', 'postpaid'] as const).map((t) => (
                   <button
                     key={t}
                     type="button"
+                    disabled={blocked}
                     onClick={() => {
-                      setMeterType(t);
+                      onDraftChange({ meterType: t });
                       setVerifiedMeter(null);
                     }}
-                    className={`min-h-[46px] px-3 py-2.5 rounded-xl border text-xs font-bold uppercase transition ${
+                    className={`min-h-[46px] px-3 py-2.5 rounded-xl border text-xs font-bold uppercase transition disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
                       meterType === t
                         ? 'bg-blue-700 dark:bg-emerald-600 border-blue-700 dark:border-emerald-600 text-white'
-                        : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                        : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-700'
                     }`}
                   >
                     {t}
@@ -693,26 +1003,32 @@ export const ElectricityServiceView: React.FC<ElectricityServiceViewProps> = ({
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <label
+              htmlFor="electricity-meter-input"
+              className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+            >
               Meter Number
             </label>
             <div className="flex flex-col sm:flex-row gap-2.5">
               <input
+                id="electricity-meter-input"
                 type="text"
+                inputMode="numeric"
+                disabled={blocked}
                 value={meterNumber}
                 onChange={(e) => {
-                  setMeterNumber(e.target.value.trim());
+                  onDraftChange({ meterNumber: e.target.value.trim() });
                   setVerifiedMeter(null);
                   setFormError(null);
                 }}
                 placeholder="Enter electricity meter number"
-                className="flex-1 min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-mono text-slate-900 dark:text-white outline-none"
+                className="flex-1 min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:border-blue-600 dark:focus:border-emerald-500 text-sm font-mono text-slate-900 dark:text-white outline-none disabled:opacity-50"
                 required
               />
               <button
                 type="button"
                 onClick={handleVerifyMeter}
-                disabled={verifying || meterNumber.trim().length < 8}
+                disabled={blocked || verifying || meterNumber.trim().length < 8}
                 className="min-h-[46px] px-5 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition disabled:opacity-50"
               >
                 {verifying ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
@@ -731,19 +1047,26 @@ export const ElectricityServiceView: React.FC<ElectricityServiceViewProps> = ({
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Recharge Amount (Min {formatNaira(minAmount)})
+            <label
+              htmlFor="electricity-amount-input"
+              className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+            >
+              Recharge Amount (Min {formatNaira(minAmount)}
+              {hasMaxLimit ? `, Max ${formatNaira(maxAmountRaw)}` : ''})
             </label>
             <input
+              id="electricity-amount-input"
               type="number"
               min={minAmount}
+              max={hasMaxLimit ? maxAmountRaw : undefined}
               step={100}
+              disabled={blocked}
               value={amount || ''}
               onChange={(e) => {
-                setAmount(Number(e.target.value));
+                onDraftChange({ amount: Number(e.target.value) });
                 setFormError(null);
               }}
-              className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-mono font-bold text-slate-900 dark:text-white outline-none tabular-nums"
+              className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:border-blue-600 dark:focus:border-emerald-500 text-sm font-mono font-bold text-slate-900 dark:text-white outline-none tabular-nums disabled:opacity-50"
               required
             />
           </div>
@@ -757,20 +1080,21 @@ export const ElectricityServiceView: React.FC<ElectricityServiceViewProps> = ({
             </div>
             <button
               type="submit"
-              disabled={!verifiedMeter || safeAmount < minAmount}
+              disabled={blocked || !verifiedMeter || safeAmount < minAmount}
               className="min-h-[48px] px-6 py-3 rounded-xl bg-blue-700 hover:bg-blue-600 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition disabled:opacity-50"
             >
-              <span>Review Electricity Payment</span>
+              <span>{blocked ? 'Service Unavailable' : 'Review Electricity Payment'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         </form>
       )}
 
-      {step === 'review' && draft && (
+      {step === 'review' && reviewDraft && (
         <TelecomReviewPage
-          draft={draft}
+          draft={reviewDraft}
           walletBalance={account.walletBalance}
+          loading={submitting}
           onBack={() => setStep('form')}
           onConfirm={handleConfirm}
         />
@@ -779,6 +1103,8 @@ export const ElectricityServiceView: React.FC<ElectricityServiceViewProps> = ({
       {step === 'result' && result && (
         <TelecomResultPage
           result={result}
+          requerying={requerying}
+          onRequery={handleRequery}
           onOpenReceipt={() => {
             if (result.outcome === 'successful') setStep('receipt');
           }}
@@ -806,6 +1132,13 @@ interface ExamCardsServiceViewProps {
   customerName: string;
   customerEmail: string;
   packages: ExamPackageItem[];
+  draft: ExamDraft;
+  onDraftChange: (patch: Partial<ExamDraft>) => void;
+  onClearDraft: () => void;
+  catalogStatus?: CatalogStatusInfo;
+  serviceAvailable?: boolean;
+  unavailableReason?: string;
+  onRetryCatalog?: () => void;
   onAuthorizePin: (
     title: string,
     description: string,
@@ -816,40 +1149,62 @@ interface ExamCardsServiceViewProps {
   onOpenHistory: () => void;
 }
 
+const EXAM_RETENTION_WARNING =
+  'Important: Save, copy, or print your Exam PIN(s) and serial numbers immediately before leaving this screen. Past order history does not retain Exam PIN values.';
+
 export const ExamCardsServiceView: React.FC<ExamCardsServiceViewProps> = ({
   account,
   customerName,
   customerEmail,
   packages,
+  draft: examDraft,
+  onDraftChange,
+  onClearDraft,
+  catalogStatus,
+  serviceAvailable = true,
+  unavailableReason,
+  onRetryCatalog,
   onAuthorizePin,
   onTransactionComplete,
   onOpenHistory,
 }) => {
+  const idemp = useIdempotentOperation('EXM');
   const [step, setStep] = useState<WorkflowStep>('form');
-  const [examId, setExamId] = useState<string>(packages[0]?.id || 'waec');
-  const [quantity, setQuantity] = useState<number>(1);
   const [formError, setFormError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<ReviewDraft | null>(null);
+  const [reviewDraft, setReviewDraft] = useState<ReviewDraft | null>(null);
   const [result, setResult] = useState<TransactionExecutionResult | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [requerying, setRequerying] = useState(false);
 
+  const { examId, quantity } = examDraft;
   const selectedPkg = packages.find((p) => p.id === examId) || packages[0] || null;
-  const totalPayable = selectedPkg ? Math.round(Number(selectedPkg.price || 0) * quantity * 100) / 100 : 0;
+  const safeQty = Math.max(1, Math.min(10, Number(quantity) || 1));
+  const totalPayable = selectedPkg ? Math.round(Number(selectedPkg.price || 0) * safeQty * 100) / 100 : 0;
+
+  const blocked =
+    !serviceAvailable ||
+    packages.length === 0 ||
+    catalogStatus?.status === 'unavailable' ||
+    catalogStatus?.status === 'error' ||
+    catalogStatus?.status === 'auth_expired' ||
+    catalogStatus?.status === 'invalid';
 
   const handleReview = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    if (!selectedPkg) {
-      setFormError('No examination package selected.');
+    if (blocked || !selectedPkg) {
+      setFormError(unavailableReason || 'No examination package is currently available.');
       return;
     }
-    if (quantity < 1 || quantity > 10) {
+    if (safeQty < 1 || safeQty > 10) {
       setFormError('Quantity must be between 1 and 10 PINs per order.');
       return;
     }
-    setDraft({
+    onDraftChange({ examId: selectedPkg.id, quantity: safeQty });
+    setReviewDraft({
       serviceKey: 'exam',
       serviceTitle: 'Exam Scratch Card PINs',
-      summarySubtitle: `${quantity}x ${selectedPkg.name} Result Checker PIN(s)`,
+      summarySubtitle: `${safeQty}x ${selectedPkg.name} Result Checker PIN(s)`,
       networkOrProvider: selectedPkg.name,
       recipientLabel: 'Customer Account',
       recipientValue: customerEmail,
@@ -857,12 +1212,12 @@ export const ExamCardsServiceView: React.FC<ExamCardsServiceViewProps> = ({
       netPayable: totalPayable,
       confirmLabel: `Purchase PINs (${formatNaira(totalPayable)})`,
       pinTitle: 'Authorize Exam PIN Purchase',
-      pinDescription: `Enter your Transaction PIN to purchase ${quantity}x ${selectedPkg.name} PIN card(s) for ${formatNaira(totalPayable)}.`,
+      pinDescription: `Enter your Transaction PIN to purchase ${safeQty}x ${selectedPkg.name} PIN card(s) for ${formatNaira(totalPayable)}.`,
       items: [
         { label: 'Service', value: 'Examination Result Checker Cards' },
         { label: 'Examination Board', value: selectedPkg.name, emphasize: true },
         { label: 'Unit Price', value: formatNaira(selectedPkg.price) },
-        { label: 'Quantity', value: `${quantity} PIN(s)` },
+        { label: 'Quantity', value: `${safeQty} PIN(s)` },
         { label: 'Total Wallet Charge', value: formatNaira(totalPayable), tone: 'blue', emphasize: true },
       ],
     });
@@ -870,11 +1225,15 @@ export const ExamCardsServiceView: React.FC<ExamCardsServiceViewProps> = ({
   };
 
   const handleConfirm = () => {
-    if (!draft || !selectedPkg) return;
+    if (!reviewDraft || !selectedPkg || submitting || idemp.isInFlight()) return;
     const pkg = selectedPkg;
-    const qty = quantity;
+    const qty = safeQty;
+    const opSig = buildOperationSignature(['exam', pkg.id, qty, totalPayable]);
+    const idempotencyKey = idemp.acquireKey(opSig, 'EXM');
 
-    onAuthorizePin(draft.pinTitle, draft.pinDescription, totalPayable, async (pin) => {
+    onAuthorizePin(reviewDraft.pinTitle, reviewDraft.pinDescription, totalPayable, async (pin) => {
+      if (!idemp.tryEnterFlight()) return;
+      setSubmitting(true);
       setStep('result');
       setResult({
         outcome: 'processing',
@@ -892,23 +1251,44 @@ export const ExamCardsServiceView: React.FC<ExamCardsServiceViewProps> = ({
       });
 
       try {
-        const res = await api.purchaseExamPin({
-          examId: pkg.id,
-          quantity: qty,
-          transaction_pin: pin,
-        });
+        const res = await api.purchaseExamPin(
+          {
+            examId: pkg.id,
+            quantity: qty,
+            transaction_pin: pin,
+          },
+          idempotencyKey
+        );
+        const rawStatus = (res as any).status || res.order?.status;
+        const normStatus = (res.order as any)?.normalized_status;
         const outcome =
-          String(res.order?.status || 'successful').toLowerCase() === 'pending'
-            ? 'pending'
+          rawStatus || normStatus
+            ? normalizeOrderOutcome(String(rawStatus || ''), normStatus)
             : res.success
             ? 'successful'
             : 'failed';
-        const ref = res.order?.reference || res.order?.provider_ref || res.order?.id || createIdempotencyKey('EXM');
+        const ref =
+          res.order?.reference || res.order?.provider_ref || res.order?.id || idempotencyKey;
+        const pins = (res.pins || []).map((p) => ({
+          pin: p.pin,
+          serial: p.serial || '',
+          exam: p.exam || pkg.name,
+        }));
+
+        if (outcome !== 'pending') idemp.retireKey(idempotencyKey);
+        if (outcome === 'successful') onClearDraft();
+
         setResult({
           outcome,
           serviceKey: 'exam',
           serviceTitle: 'Exam Scratch Card PINs',
-          message: res.message || `${qty}x ${pkg.name} PINs generated.`,
+          message:
+            res.message ||
+            (outcome === 'successful'
+              ? `${qty}x ${pkg.name} PINs generated.`
+              : outcome === 'refunded'
+              ? 'Exam PIN order was refunded.'
+              : 'Exam PIN order awaiting confirmation.'),
           reference: ref,
           timestamp: res.order?.created_at || new Date().toISOString(),
           networkOrProvider: pkg.name,
@@ -916,23 +1296,26 @@ export const ExamCardsServiceView: React.FC<ExamCardsServiceViewProps> = ({
           recipientValue: customerEmail,
           planOrDescription: res.order?.plan || `${qty}x ${pkg.name} PINs`,
           nominalAmount: totalPayable,
-          netPayable: totalPayable,
+          netPayable: res.order?.amount ?? totalPayable,
           balanceAfter: res.newBalance,
           order: res.order,
-          examPins: (res.pins || []).map((p) => ({
-            pin: p.pin,
-            serial: p.serial || '',
-            exam: p.exam || pkg.name,
-          })),
+          examPins: pins,
+          requerySupported: outcome === 'pending',
+          warningBanner: outcome === 'successful' ? EXAM_RETENTION_WARNING : undefined,
+          receiptNote: outcome === 'successful' ? EXAM_RETENTION_WARNING : undefined,
         });
         await onTransactionComplete();
       } catch (err: any) {
+        const uncertain = isUncertainNetworkOutcome(err);
+        if (isTerminalRejectionError(err)) idemp.retireKey(idempotencyKey);
         setResult({
-          outcome: 'failed',
+          outcome: uncertain ? 'pending' : 'failed',
           serviceKey: 'exam',
           serviceTitle: 'Exam Scratch Card PINs',
-          message: err?.message || 'Exam card generation failed.',
-          reference: '',
+          message: uncertain
+            ? 'Connection timed out while purchasing Exam PINs. Check status before retrying to avoid duplicate charges.'
+            : err?.message || 'Exam card generation failed.',
+          reference: idempotencyKey,
           timestamp: new Date().toISOString(),
           networkOrProvider: pkg.name,
           recipientLabel: 'Customer Account',
@@ -940,17 +1323,65 @@ export const ExamCardsServiceView: React.FC<ExamCardsServiceViewProps> = ({
           planOrDescription: `${qty}x ${pkg.name} PINs`,
           nominalAmount: totalPayable,
           netPayable: totalPayable,
+          requerySupported: uncertain,
         });
         await onTransactionComplete().catch(() => {});
+      } finally {
+        setSubmitting(false);
+        idemp.leaveFlight();
       }
     });
   };
 
+  const handleRequery = async (reference: string) => {
+    if (requerying || !reference) return;
+    setRequerying(true);
+    try {
+      const res = await api.verifyTelecomTransaction(reference);
+      const updated = normalizeOrderOutcome(
+        res.order?.status || res.result?.status,
+        (res.order as any)?.normalized_status
+      );
+      if (updated === 'successful' || updated === 'failed' || updated === 'refunded') {
+        idemp.retireKey();
+        if (updated === 'successful') onClearDraft();
+        setResult((prev) =>
+          prev
+            ? {
+                ...prev,
+                outcome: updated,
+                message:
+                  updated === 'successful'
+                    ? 'Exam PIN order confirmed successful. If PINs are not displayed here, contact support with your reference.'
+                    : updated === 'refunded'
+                    ? 'Exam PIN order was refunded to your wallet.'
+                    : 'Exam PIN order failed on verification. Check your wallet ledger for any reversal.',
+                order: res.order || prev.order,
+                requerySupported: false,
+                warningBanner: updated === 'successful' ? EXAM_RETENTION_WARNING : undefined,
+                receiptNote: updated === 'successful' ? EXAM_RETENTION_WARNING : undefined,
+              }
+            : prev
+        );
+        await onTransactionComplete();
+      }
+    } catch (err: any) {
+      setResult((prev) =>
+        prev
+          ? { ...prev, message: err?.message || 'Unable to verify status right now. Please try again shortly.' }
+          : prev
+      );
+    } finally {
+      setRequerying(false);
+    }
+  };
+
   const resetWorkflow = () => {
+    idemp.retireKey();
+    onClearDraft();
     setStep('form');
-    setQuantity(1);
     setFormError(null);
-    setDraft(null);
+    setReviewDraft(null);
     setResult(null);
   };
 
@@ -966,63 +1397,107 @@ export const ExamCardsServiceView: React.FC<ExamCardsServiceViewProps> = ({
       {step === 'form' && (
         <form
           onSubmit={handleReview}
-          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6 shadow-xs"
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-6 shadow-xs"
         >
-          <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
-            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <GraduationCap className="w-5 h-5 text-blue-700 dark:text-emerald-400" />
-              <span>Exam Cards</span>
-            </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-              Purchase WAEC, NECO, NABTEB, and JAMB result checker PINs and serial numbers.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <GraduationCap className="w-5 h-5 text-blue-700 dark:text-emerald-400" />
+                <span>Exam Cards</span>
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                Purchase available examination result checker PINs and serial numbers.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={resetWorkflow}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
+            </button>
+          </div>
+
+          {catalogStatus && (
+            <TelecomCatalogNotice
+              status={catalogStatus}
+              serviceLabel="Exam Cards"
+              unavailableMessage={unavailableReason}
+              emptyMessage="No examination card packages are currently available."
+              onRetry={onRetryCatalog}
+            />
+          )}
+
+          <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <span>
+              <strong>Save immediately after purchase:</strong> Copy or print your Exam PIN(s) on the completion screen. Past order history does not store Exam PIN values.
+            </span>
           </div>
 
           {formError && (
-            <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+            <div
+              role="alert"
+              className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2"
+            >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{formError}</span>
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {packages.map((pkg) => {
-              const isSelected = selectedPkg?.id === pkg.id;
-              return (
-                <button
-                  key={pkg.id}
-                  type="button"
-                  onClick={() => {
-                    setExamId(pkg.id);
-                    setFormError(null);
-                  }}
-                  className={`p-4 rounded-xl border text-left transition space-y-1.5 ${
-                    isSelected
-                      ? 'border-blue-700 dark:border-emerald-500 bg-blue-50/70 dark:bg-emerald-950/30'
-                      : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 hover:border-blue-400'
-                  }`}
-                >
-                  <div className="text-sm font-extrabold text-slate-900 dark:text-white">{pkg.name}</div>
-                  <div className="text-base font-black font-mono text-blue-700 dark:text-emerald-400 tabular-nums">
-                    {formatNaira(pkg.price)}
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">{pkg.description}</div>
-                </button>
-              );
-            })}
-          </div>
+          {packages.length === 0 ? (
+            <div className="p-5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400 text-center">
+              No exam packages loaded.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {packages.map((pkg) => {
+                const isSelected = selectedPkg?.id === pkg.id;
+                return (
+                  <button
+                    key={pkg.id}
+                    type="button"
+                    disabled={blocked}
+                    onClick={() => {
+                      onDraftChange({ examId: pkg.id });
+                      setFormError(null);
+                    }}
+                    className={`p-4 rounded-xl border text-left transition space-y-1.5 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                      isSelected
+                        ? 'border-blue-700 dark:border-emerald-500 bg-blue-50/70 dark:bg-emerald-950/30'
+                        : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 hover:border-blue-400'
+                    }`}
+                  >
+                    <div className="text-sm font-extrabold text-slate-900 dark:text-white">{pkg.name}</div>
+                    <div className="text-base font-black font-mono text-blue-700 dark:text-emerald-400 tabular-nums">
+                      {formatNaira(pkg.price)}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">{pkg.description}</div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div className="max-w-xs space-y-2">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <label
+              htmlFor="exam-qty-input"
+              className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+            >
               Quantity (1 – 10)
             </label>
             <input
+              id="exam-qty-input"
               type="number"
               min={1}
               max={10}
-              value={quantity}
-              onChange={(e) => setQuantity(Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
-              className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-mono font-bold text-slate-900 dark:text-white outline-none tabular-nums"
+              disabled={blocked}
+              value={safeQty}
+              onChange={(e) =>
+                onDraftChange({ quantity: Math.max(1, Math.min(10, Number(e.target.value) || 1)) })
+              }
+              className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:border-blue-600 dark:focus:border-emerald-500 text-sm font-mono font-bold text-slate-900 dark:text-white outline-none tabular-nums disabled:opacity-50"
               required
             />
           </div>
@@ -1036,20 +1511,21 @@ export const ExamCardsServiceView: React.FC<ExamCardsServiceViewProps> = ({
             </div>
             <button
               type="submit"
-              disabled={!selectedPkg}
+              disabled={blocked || !selectedPkg}
               className="min-h-[48px] px-6 py-3 rounded-xl bg-blue-700 hover:bg-blue-600 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition disabled:opacity-50"
             >
-              <span>Review {quantity} Exam Card(s)</span>
+              <span>{blocked ? 'Service Unavailable' : `Review ${safeQty} Exam Card(s)`}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         </form>
       )}
 
-      {step === 'review' && draft && (
+      {step === 'review' && reviewDraft && (
         <TelecomReviewPage
-          draft={draft}
+          draft={reviewDraft}
           walletBalance={account.walletBalance}
+          loading={submitting}
           onBack={() => setStep('form')}
           onConfirm={handleConfirm}
         />
@@ -1058,6 +1534,8 @@ export const ExamCardsServiceView: React.FC<ExamCardsServiceViewProps> = ({
       {step === 'result' && result && (
         <TelecomResultPage
           result={result}
+          requerying={requerying}
+          onRequery={handleRequery}
           onOpenReceipt={() => {
             if (result.outcome === 'successful') setStep('receipt');
           }}
@@ -1084,8 +1562,16 @@ interface BulkSmsServiceViewProps {
   account: CustomerAccountSnapshot;
   customerName: string;
   customerEmail: string;
+  enabled?: boolean;
   unitPrice?: number;
+  maxRecipients?: number;
   defaultSenderId?: string;
+  draft: BulkSmsDraft;
+  onDraftChange: (patch: Partial<BulkSmsDraft>) => void;
+  onClearDraft: () => void;
+  catalogStatus?: CatalogStatusInfo;
+  unavailableReason?: string;
+  onRetryCatalog?: () => void;
   onAuthorizePin: (
     title: string,
     description: string,
@@ -1096,30 +1582,42 @@ interface BulkSmsServiceViewProps {
   onOpenHistory: () => void;
 }
 
+const BULK_SMS_DELIVERY_DISCLAIMER =
+  'Gateway submission confirmed. Final delivery to individual handsets depends on mobile network routing and DND restrictions and is not guaranteed by submission alone.';
+
 export const BulkSmsServiceView: React.FC<BulkSmsServiceViewProps> = ({
   account,
   customerName,
   customerEmail,
+  enabled = true,
   unitPrice = 3.5,
-  defaultSenderId = 'HAMBAKTECH',
+  maxRecipients = 500,
+  defaultSenderId = 'HAMBAK',
+  draft: smsDraft,
+  onDraftChange,
+  onClearDraft,
+  catalogStatus,
+  unavailableReason,
+  onRetryCatalog,
   onAuthorizePin,
   onTransactionComplete,
   onOpenHistory,
 }) => {
+  const idemp = useIdempotentOperation('SMS');
   const [step, setStep] = useState<WorkflowStep>('form');
-  const [senderId, setSenderId] = useState(defaultSenderId);
-  const [senderEdited, setSenderEdited] = useState(false);
-  const [recipientsText, setRecipientsText] = useState('');
-  const [message, setMessage] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<ReviewDraft | null>(null);
+  const [reviewDraft, setReviewDraft] = useState<ReviewDraft | null>(null);
   const [result, setResult] = useState<TransactionExecutionResult | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [requerying, setRequerying] = useState(false);
+
+  const { senderId, senderEdited, recipientsText, message } = smsDraft;
 
   useEffect(() => {
-    if (!senderEdited && defaultSenderId) {
-      setSenderId(defaultSenderId);
+    if (!senderEdited && defaultSenderId && senderId !== defaultSenderId) {
+      onDraftChange({ senderId: defaultSenderId });
     }
-  }, [defaultSenderId, senderEdited]);
+  }, [defaultSenderId, senderEdited, senderId, onDraftChange]);
 
   const parsedRecipients = useMemo(
     () =>
@@ -1130,14 +1628,27 @@ export const BulkSmsServiceView: React.FC<BulkSmsServiceViewProps> = ({
     [recipientsText]
   );
 
+  const exceedsMaxRecipients = maxRecipients > 0 && parsedRecipients.length > maxRecipients;
   const pages = Math.ceil(Math.max(1, message.length) / 160);
   const billableUnits = parsedRecipients.length * pages;
   const totalPayable = Math.round(billableUnits * unitPrice * 100) / 100;
 
+  const blocked =
+    !enabled ||
+    catalogStatus?.status === 'loading' ||
+    catalogStatus?.status === 'unavailable' ||
+    catalogStatus?.status === 'error' ||
+    catalogStatus?.status === 'auth_expired' ||
+    catalogStatus?.status === 'invalid';
+
   const handleReview = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
-    const cleanSender = senderId.trim();
+    if (blocked) {
+      setFormError(unavailableReason || 'Bulk SMS is currently unavailable.');
+      return;
+    }
+    const cleanSender = (senderId || defaultSenderId).trim();
     if (!cleanSender || cleanSender.length > 11) {
       setFormError('Sender ID must be between 1 and 11 characters.');
       return;
@@ -1146,11 +1657,16 @@ export const BulkSmsServiceView: React.FC<BulkSmsServiceViewProps> = ({
       setFormError('Please enter at least one valid phone number recipient.');
       return;
     }
+    if (exceedsMaxRecipients) {
+      setFormError(`Maximum ${maxRecipients} recipients per broadcast. You currently entered ${parsedRecipients.length}.`);
+      return;
+    }
     if (!message.trim()) {
       setFormError('Please enter the SMS message text.');
       return;
     }
-    setDraft({
+    onDraftChange({ senderId: cleanSender });
+    setReviewDraft({
       serviceKey: 'bulksms',
       serviceTitle: 'Bulk SMS Dispatch',
       summarySubtitle: `${parsedRecipients.length} recipient(s) • ${pages} SMS page(s) • ${formatNaira(unitPrice)}/unit`,
@@ -1175,12 +1691,16 @@ export const BulkSmsServiceView: React.FC<BulkSmsServiceViewProps> = ({
   };
 
   const handleConfirm = () => {
-    if (!draft) return;
-    const cleanSender = senderId.trim();
+    if (!reviewDraft || submitting || idemp.isInFlight()) return;
+    const cleanSender = (senderId || defaultSenderId).trim();
     const recips = parsedRecipients.join(',');
     const msgText = message.trim();
+    const opSig = buildOperationSignature(['bulksms', cleanSender, recips, msgText]);
+    const idempotencyKey = idemp.acquireKey(opSig, 'SMS');
 
-    onAuthorizePin(draft.pinTitle, draft.pinDescription, totalPayable, async (pin) => {
+    onAuthorizePin(reviewDraft.pinTitle, reviewDraft.pinDescription, totalPayable, async (pin) => {
+      if (!idemp.tryEnterFlight()) return;
+      setSubmitting(true);
       setStep('result');
       setResult({
         outcome: 'processing',
@@ -1198,24 +1718,40 @@ export const BulkSmsServiceView: React.FC<BulkSmsServiceViewProps> = ({
       });
 
       try {
-        const res = await api.sendBulkSms({
-          senderId: cleanSender,
-          recipients: recips,
-          message: msgText,
-          transaction_pin: pin,
-        });
+        const res = await api.sendBulkSms(
+          {
+            senderId: cleanSender,
+            recipients: recips,
+            message: msgText,
+            transaction_pin: pin,
+          },
+          idempotencyKey
+        );
+        const rawStatus = (res as any).status || res.order?.status;
+        const normStatus = (res.order as any)?.normalized_status;
         const outcome =
-          String(res.order?.status || 'successful').toLowerCase() === 'pending'
-            ? 'pending'
+          rawStatus || normStatus
+            ? normalizeOrderOutcome(String(rawStatus || ''), normStatus)
             : res.success
             ? 'successful'
             : 'failed';
-        const ref = res.order?.reference || res.messageId || res.order?.id || createIdempotencyKey('SMS');
+        const ref =
+          res.order?.reference || res.messageId || res.order?.id || idempotencyKey;
+
+        if (outcome !== 'pending') idemp.retireKey(idempotencyKey);
+        if (outcome === 'successful') onClearDraft();
+
         setResult({
           outcome,
           serviceKey: 'bulksms',
           serviceTitle: 'Bulk SMS Dispatch',
-          message: res.message || 'Bulk SMS campaign dispatched.',
+          message:
+            res.message ||
+            (outcome === 'successful'
+              ? 'Bulk SMS campaign submitted to gateway.'
+              : outcome === 'refunded'
+              ? 'Bulk SMS order was refunded.'
+              : 'Bulk SMS campaign awaiting confirmation.'),
           reference: ref,
           timestamp: res.order?.created_at || new Date().toISOString(),
           networkOrProvider: cleanSender,
@@ -1223,7 +1759,7 @@ export const BulkSmsServiceView: React.FC<BulkSmsServiceViewProps> = ({
           recipientValue: `${res.recipientCount ?? parsedRecipients.length} recipient(s)`,
           planOrDescription: res.order?.plan || `Bulk SMS (${billableUnits} units)`,
           nominalAmount: totalPayable,
-          netPayable: totalPayable,
+          netPayable: res.order?.amount ?? totalPayable,
           balanceAfter: res.newBalance,
           order: res.order,
           smsDetails: {
@@ -1231,15 +1767,22 @@ export const BulkSmsServiceView: React.FC<BulkSmsServiceViewProps> = ({
             pages: res.pages ?? pages,
             recipientCount: res.recipientCount ?? parsedRecipients.length,
           },
+          requerySupported: outcome === 'pending',
+          warningBanner: outcome === 'successful' ? BULK_SMS_DELIVERY_DISCLAIMER : undefined,
+          receiptNote: outcome === 'successful' ? BULK_SMS_DELIVERY_DISCLAIMER : undefined,
         });
         await onTransactionComplete();
       } catch (err: any) {
+        const uncertain = isUncertainNetworkOutcome(err);
+        if (isTerminalRejectionError(err)) idemp.retireKey(idempotencyKey);
         setResult({
-          outcome: 'failed',
+          outcome: uncertain ? 'pending' : 'failed',
           serviceKey: 'bulksms',
           serviceTitle: 'Bulk SMS Dispatch',
-          message: err?.message || 'Bulk SMS dispatch failed.',
-          reference: '',
+          message: uncertain
+            ? 'Connection timed out while submitting your Bulk SMS broadcast. Check status before retrying to avoid duplicate charges.'
+            : err?.message || 'Bulk SMS dispatch failed.',
+          reference: idempotencyKey,
           timestamp: new Date().toISOString(),
           networkOrProvider: cleanSender,
           recipientLabel: 'Recipients',
@@ -1247,18 +1790,65 @@ export const BulkSmsServiceView: React.FC<BulkSmsServiceViewProps> = ({
           planOrDescription: `Bulk SMS (${billableUnits} units)`,
           nominalAmount: totalPayable,
           netPayable: totalPayable,
+          requerySupported: uncertain,
         });
         await onTransactionComplete().catch(() => {});
+      } finally {
+        setSubmitting(false);
+        idemp.leaveFlight();
       }
     });
   };
 
+  const handleRequery = async (reference: string) => {
+    if (requerying || !reference) return;
+    setRequerying(true);
+    try {
+      const res = await api.verifyTelecomTransaction(reference);
+      const updated = normalizeOrderOutcome(
+        res.order?.status || res.result?.status,
+        (res.order as any)?.normalized_status
+      );
+      if (updated === 'successful' || updated === 'failed' || updated === 'refunded') {
+        idemp.retireKey();
+        if (updated === 'successful') onClearDraft();
+        setResult((prev) =>
+          prev
+            ? {
+                ...prev,
+                outcome: updated,
+                message:
+                  updated === 'successful'
+                    ? 'Bulk SMS order confirmed submitted.'
+                    : updated === 'refunded'
+                    ? 'Bulk SMS order was refunded to your wallet.'
+                    : 'Bulk SMS order failed on verification. Check your wallet ledger for any reversal.',
+                order: res.order || prev.order,
+                requerySupported: false,
+                warningBanner: updated === 'successful' ? BULK_SMS_DELIVERY_DISCLAIMER : undefined,
+                receiptNote: updated === 'successful' ? BULK_SMS_DELIVERY_DISCLAIMER : undefined,
+              }
+            : prev
+        );
+        await onTransactionComplete();
+      }
+    } catch (err: any) {
+      setResult((prev) =>
+        prev
+          ? { ...prev, message: err?.message || 'Unable to verify status right now. Please try again shortly.' }
+          : prev
+      );
+    } finally {
+      setRequerying(false);
+    }
+  };
+
   const resetWorkflow = () => {
+    idemp.retireKey();
+    onClearDraft();
     setStep('form');
-    setRecipientsText('');
-    setMessage('');
     setFormError(null);
-    setDraft(null);
+    setReviewDraft(null);
     setResult(null);
   };
 
@@ -1274,77 +1864,143 @@ export const BulkSmsServiceView: React.FC<BulkSmsServiceViewProps> = ({
       {step === 'form' && (
         <form
           onSubmit={handleReview}
-          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6 shadow-xs"
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 space-y-6 shadow-xs"
         >
-          <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
-            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <MessageSquare className="w-5 h-5 text-blue-700 dark:text-emerald-400" />
-              <span>Bulk SMS</span>
-            </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
-              Compose and broadcast SMS messages with custom Sender ID at {formatNaira(unitPrice)} per 160-character page unit.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <MessageSquare className="w-5 h-5 text-blue-700 dark:text-emerald-400" />
+                <span>Bulk SMS</span>
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 tabular-nums">
+                Compose and submit SMS messages with custom Sender ID at {formatNaira(unitPrice)} per 160-character page unit (max {maxRecipients} recipients per batch).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={resetWorkflow}
+              className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset</span>
+            </button>
           </div>
 
+          {catalogStatus && (
+            <TelecomCatalogNotice
+              status={catalogStatus}
+              serviceLabel="Bulk SMS"
+              unavailableMessage={unavailableReason || 'Bulk SMS is currently disabled or unavailable.'}
+              onRetry={onRetryCatalog}
+            />
+          )}
+
+          {!catalogStatus && !enabled && (
+            <TelecomCatalogNotice
+              status={{ status: 'unavailable' }}
+              serviceLabel="Bulk SMS"
+              unavailableMessage={unavailableReason || 'Bulk SMS is currently disabled.'}
+              onRetry={onRetryCatalog}
+            />
+          )}
+
           {formError && (
-            <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+            <div
+              role="alert"
+              className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2"
+            >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{formError}</span>
             </div>
           )}
 
           <div className="space-y-2 max-w-sm">
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+            <label
+              htmlFor="bulksms-sender-id"
+              className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+            >
               Sender ID (Max 11 characters)
             </label>
             <input
+              id="bulksms-sender-id"
               type="text"
               maxLength={11}
+              disabled={blocked}
               value={senderId}
-              onChange={(e) => {
-                setSenderEdited(true);
-                setSenderId(e.target.value);
-              }}
+              onChange={(e) =>
+                onDraftChange({ senderEdited: true, senderId: e.target.value })
+              }
               placeholder={`e.g. ${defaultSenderId}`}
-              className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-bold text-slate-900 dark:text-white outline-none"
+              className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:border-blue-600 dark:focus:border-emerald-500 text-sm font-bold text-slate-900 dark:text-white outline-none disabled:opacity-50"
               required
             />
           </div>
 
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <label className="font-semibold text-slate-700 dark:text-slate-300">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <label
+                htmlFor="bulksms-recipients"
+                className="font-semibold text-slate-700 dark:text-slate-300"
+              >
                 Recipient Phone Numbers (comma, semicolon, or line separated)
               </label>
-              <span className="font-mono font-bold text-blue-700 dark:text-emerald-400 tabular-nums">
-                {parsedRecipients.length} valid recipient(s)
+              <span
+                className={`font-mono font-bold tabular-nums ${
+                  exceedsMaxRecipients
+                    ? 'text-rose-700 dark:text-rose-400'
+                    : 'text-blue-700 dark:text-emerald-400'
+                }`}
+              >
+                {parsedRecipients.length} / {maxRecipients} recipient(s)
               </span>
             </div>
             <textarea
+              id="bulksms-recipients"
               rows={3}
+              disabled={blocked}
               value={recipientsText}
-              onChange={(e) => setRecipientsText(e.target.value)}
+              onChange={(e) => onDraftChange({ recipientsText: e.target.value })}
               placeholder="08031234567, 08021234567"
-              className="w-full px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm font-mono text-slate-900 dark:text-white outline-none"
+              className={`w-full px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border text-sm font-mono text-slate-900 dark:text-white outline-none disabled:opacity-50 ${
+                exceedsMaxRecipients
+                  ? 'border-rose-500 focus:border-rose-600'
+                  : 'border-slate-300 dark:border-slate-700 focus:border-blue-600 dark:focus:border-emerald-500'
+              }`}
               required
             />
+            {exceedsMaxRecipients && (
+              <p className="text-xs text-rose-700 dark:text-rose-400 flex items-center gap-1.5">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>Recipient limit exceeded. Please keep each broadcast to {maxRecipients} recipients or fewer.</span>
+              </p>
+            )}
           </div>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <label className="font-semibold text-slate-700 dark:text-slate-300">SMS Message</label>
+              <label
+                htmlFor="bulksms-message"
+                className="font-semibold text-slate-700 dark:text-slate-300"
+              >
+                SMS Message
+              </label>
               <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
                 {message.length} chars • {pages} page(s)
               </span>
             </div>
             <textarea
+              id="bulksms-message"
               rows={4}
+              disabled={blocked}
               value={message}
-              onChange={(e) => setMessage(e.target.value)}
+              onChange={(e) => onDraftChange({ message: e.target.value })}
               placeholder="Type your SMS broadcast message here..."
-              className="w-full px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 text-sm text-slate-900 dark:text-white outline-none"
+              className="w-full px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:border-blue-600 dark:focus:border-emerald-500 text-sm text-slate-900 dark:text-white outline-none disabled:opacity-50"
               required
             />
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Note: Gateway submission confirms acceptance by the SMS provider; handset delivery may vary due to carrier filtering or DND settings.
+            </p>
           </div>
 
           <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1356,20 +2012,21 @@ export const BulkSmsServiceView: React.FC<BulkSmsServiceViewProps> = ({
             </div>
             <button
               type="submit"
-              disabled={parsedRecipients.length === 0 || !message.trim()}
+              disabled={blocked || parsedRecipients.length === 0 || exceedsMaxRecipients || !message.trim()}
               className="min-h-[48px] px-6 py-3 rounded-xl bg-blue-700 hover:bg-blue-600 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition disabled:opacity-50"
             >
-              <span>Review Bulk SMS Campaign</span>
+              <span>{blocked ? 'Service Unavailable' : 'Review Bulk SMS Campaign'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         </form>
       )}
 
-      {step === 'review' && draft && (
+      {step === 'review' && reviewDraft && (
         <TelecomReviewPage
-          draft={draft}
+          draft={reviewDraft}
           walletBalance={account.walletBalance}
+          loading={submitting}
           onBack={() => setStep('form')}
           onConfirm={handleConfirm}
         />
@@ -1378,6 +2035,8 @@ export const BulkSmsServiceView: React.FC<BulkSmsServiceViewProps> = ({
       {step === 'result' && result && (
         <TelecomResultPage
           result={result}
+          requerying={requerying}
+          onRequery={handleRequery}
           onOpenReceipt={() => {
             if (result.outcome === 'successful') setStep('receipt');
           }}

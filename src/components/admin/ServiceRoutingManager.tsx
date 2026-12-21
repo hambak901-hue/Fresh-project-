@@ -345,11 +345,21 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
     personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
     nin_personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
     personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
+    nin_express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 0 },
+    express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 0 },
   };
+
+  const isExpressPersonalizationKey = (key: string) =>
+    ['nin_express_personalization', 'express_personalization', 'expresspersonalization'].includes(
+      String(key || '').trim().toLowerCase()
+    );
 
   const resolveMappedProviderSpec = (providerId: string, serviceKey: string) => {
     const pid = String(providerId || '').trim().toLowerCase();
     const sk = String(serviceKey || '').trim().toLowerCase();
+    if (isExpressPersonalizationKey(sk) && pid !== 'thegreendome') {
+      return null;
+    }
     if (pid === 'thegreendome' && !THEGREENDOME_DEFAULT_SPECS[sk]) {
       return null;
     }
@@ -368,7 +378,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
     if (pid === 'thegreendome' && THEGREENDOME_DEFAULT_SPECS[sk]) {
       return {
         ...THEGREENDOME_DEFAULT_SPECS[sk],
-        schema_verified: true,
+        schema_verified: !isExpressPersonalizationKey(sk),
       };
     }
     return null;
@@ -377,35 +387,65 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
   const routingExternalOptions = useMemo<AdminOpsProviderOption[]>(() => {
     if (!editingService) return [];
     const sk = String(editingService.service_key || '').toLowerCase();
+    const isExpress = isExpressPersonalizationKey(sk);
+    const enforceExpressRestriction = (opt: AdminOpsProviderOption): AdminOpsProviderOption => {
+      if (isExpress) {
+        if (String(opt.provider_id || '').toLowerCase() !== 'thegreendome') {
+          return {
+            ...opt,
+            supported: false,
+            selectable: false,
+            reason_tag: 'Not Supported',
+            reason_detail: 'Express Personalisation is unconfirmed and inactive pending exact endpoint and wholesale tariff verification.',
+          };
+        }
+        if (Number(opt.wholesale_cost ?? 0) <= 0) {
+          return {
+            ...opt,
+            supported: false,
+            selectable: false,
+            reason_tag: 'Unconfirmed',
+            reason_detail: 'Express Personalisation is not in the supplied TheGreenDome OpenAPI docs and remains inactive until endpoint & wholesale cost are confirmed.',
+          };
+        }
+      }
+      return opt;
+    };
     const backendOpts = (editingService.provider_options || []).filter(
       o => String(o.provider_id || '').toLowerCase() !== 'hambak_manual'
     );
     if (backendOpts.length > 0) {
       const has2sv = backendOpts.some(o => o.provider_id === '2sureverify');
       const hasTgd = backendOpts.some(o => o.provider_id === 'thegreendome');
-      const combined = [...backendOpts];
+      const combined = backendOpts.map(enforceExpressRestriction);
       if (!has2sv) {
         const p2 = externalIdentityProviders.find(p => p.id === '2sureverify');
         const configured = Boolean(p2 && p2.is_active !== false && p2.is_configured !== false);
+        const supported = !isExpress;
         combined.unshift({
           provider_id: '2sureverify',
           provider_name: p2?.name || '2SureVerify',
-          supported: true,
+          supported,
           configured,
           is_active: p2 ? Boolean(p2.is_active) : false,
-          selectable: configured,
-          reason_tag: configured ? null : 'Not Configured',
-          reason_detail: configured ? null : '2SureVerify is inactive or missing API credentials.',
-          wholesale_cost: resolveMappedProviderSpec('2sureverify', sk)?.wholesale_cost ?? null,
+          selectable: supported && configured,
+          reason_tag: !supported ? 'Not Supported' : configured ? null : 'Not Configured',
+          reason_detail: !supported
+            ? 'Express Personalisation is unconfirmed and inactive pending exact endpoint and wholesale tariff verification.'
+            : configured
+            ? null
+            : '2SureVerify is inactive or missing API credentials.',
+          wholesale_cost: supported ? resolveMappedProviderSpec('2sureverify', sk)?.wholesale_cost ?? null : null,
           provider_cost: null,
           price: null,
-          endpoint: resolveMappedProviderSpec('2sureverify', sk)?.endpoint || '',
+          endpoint: supported ? resolveMappedProviderSpec('2sureverify', sk)?.endpoint || '' : '',
         });
       }
       if (!hasTgd) {
         const pt = externalIdentityProviders.find(p => p.id === 'thegreendome');
         const tgdSpec = THEGREENDOME_DEFAULT_SPECS[sk];
-        const supported = Boolean(tgdSpec);
+        const isUnconfirmedExpress = isExpress && Number(tgdSpec?.wholesale_cost ?? 0) <= 0;
+        const supported = Boolean(tgdSpec) && !isUnconfirmedExpress;
         const configured = Boolean(pt && pt.is_active !== false && pt.is_configured !== false);
         combined.push({
           provider_id: 'thegreendome',
@@ -414,8 +454,10 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
           configured,
           is_active: pt ? Boolean(pt.is_active) : false,
           selectable: supported && configured,
-          reason_tag: !supported ? 'Not Supported' : !configured ? 'Not Configured' : null,
-          reason_detail: !supported
+          reason_tag: !supported ? (isUnconfirmedExpress ? 'Unconfirmed' : 'Not Supported') : !configured ? 'Not Configured' : null,
+          reason_detail: isUnconfirmedExpress
+            ? 'Express Personalisation is not in the supplied TheGreenDome OpenAPI docs and remains inactive until endpoint & wholesale cost are confirmed.'
+            : !supported
             ? 'TheGreenDome does not document or support this service.'
             : !configured
             ? 'TheGreenDome is inactive or missing API credentials.'
@@ -431,7 +473,12 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
     return externalIdentityProviders.map(p => {
       const pid = String(p.id || '').toLowerCase();
       const mapped = resolveMappedProviderSpec(pid, sk);
-      const supported = pid === 'thegreendome' ? Boolean(THEGREENDOME_DEFAULT_SPECS[sk]) : true;
+      const isConfirmedTgdExpress = isExpress && pid === 'thegreendome' && Number(mapped?.wholesale_cost ?? 0) > 0;
+      const supported = isExpress
+        ? isConfirmedTgdExpress
+        : pid === 'thegreendome'
+        ? Boolean(THEGREENDOME_DEFAULT_SPECS[sk])
+        : true;
       const configured = p.is_active !== false && p.is_configured !== false;
       return {
         provider_id: p.id,
@@ -440,16 +487,18 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
         configured,
         is_active: p.is_active,
         selectable: supported && configured,
-        reason_tag: !supported ? 'Not Supported' : !configured ? 'Not Configured' : null,
+        reason_tag: !supported ? (isExpress && pid === 'thegreendome' ? 'Unconfirmed' : 'Not Supported') : !configured ? 'Not Configured' : null,
         reason_detail: !supported
-          ? `${p.name} does not support ${editingService.name}.`
+          ? isExpress
+            ? 'Express Personalisation is unconfirmed and inactive pending exact endpoint and wholesale tariff verification.'
+            : `${p.name} does not support ${editingService.name}.`
           : !configured
           ? `${p.name} is inactive or missing API credentials.`
           : null,
-        wholesale_cost: mapped?.wholesale_cost ?? null,
+        wholesale_cost: supported ? mapped?.wholesale_cost ?? null : null,
         provider_cost: null,
         price: null,
-        endpoint: mapped?.endpoint || '',
+        endpoint: supported ? mapped?.endpoint || '' : '',
       };
     });
   }, [editingService, externalIdentityProviders, providerMappings]);

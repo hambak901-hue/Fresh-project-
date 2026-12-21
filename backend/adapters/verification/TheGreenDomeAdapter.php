@@ -29,8 +29,9 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         '/ipe/' => 295.00,
         '/ipe/ipe-webhook.php' => 0.00,
         '/validation/' => 350.00,
-        '/validation/val-webhook.php' => 0.00,
+        '/validation/check.php' => 0.00,
         '/personalization/' => 140.00,
+        '/expresspersonalization/' => 0.00, // Unverified tariff — requires merchant confirmation
         '/personalization/personalization_check.php' => 0.00,
     ];
 
@@ -113,7 +114,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             ],
             'validation' => [
                 'endpoint' => '/validation/',
-                'status_endpoint' => '/validation/val-webhook.php',
+                'status_endpoint' => '/validation/check.php',
                 'method' => 'POST',
                 'json_only' => true,
                 'is_refundable' => true,
@@ -125,7 +126,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             ],
             'nin_validation' => [
                 'endpoint' => '/validation/',
-                'status_endpoint' => '/validation/val-webhook.php',
+                'status_endpoint' => '/validation/check.php',
                 'method' => 'POST',
                 'json_only' => true,
                 'is_refundable' => true,
@@ -183,6 +184,36 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 ],
                 'files' => [],
             ],
+            'express_personalization' => [
+                'endpoint' => '/expresspersonalization/',
+                'status_endpoint' => '/personalization/personalization_check.php',
+                'method' => 'POST',
+                'json_only' => true,
+                'is_refundable' => false,
+                'wholesale_cost' => 0.00,
+                'documented' => false,
+                'unconfirmed' => true,
+                'price_verification_status' => 'unconfirmed_endpoint_and_cost',
+                'fields' => [
+                    'tracking_id' => 'tracking_id',
+                ],
+                'files' => [],
+            ],
+            'nin_express_personalization' => [
+                'endpoint' => '/expresspersonalization/',
+                'status_endpoint' => '/personalization/personalization_check.php',
+                'method' => 'POST',
+                'json_only' => true,
+                'is_refundable' => false,
+                'wholesale_cost' => 0.00,
+                'documented' => false,
+                'unconfirmed' => true,
+                'price_verification_status' => 'unconfirmed_endpoint_and_cost',
+                'fields' => [
+                    'tracking_id' => 'tracking_id',
+                ],
+                'files' => [],
+            ],
         ];
     }
 
@@ -194,9 +225,10 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
     /**
      * Complete documented TheGreenDome Gateway tariff schedule (NGN per request).
-     * Strictly limited to the 7 documented TheGreenDome services.
+     * Strictly limited to documented TheGreenDome services.
+     * Express Personalization is NOT present in the supplied OpenAPI 3.0 docs and remains unconfirmed/inactive.
      *
-     * @return array<string, array{endpoint: string, wholesale_cost: float, name: string}>
+     * @return array<string, array{endpoint: string, wholesale_cost: float, name: string, unconfirmed?: bool}>
      */
     public static function getCatalogTariffs(): array
     {
@@ -212,6 +244,8 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             'nin_personalization' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization'],
             'personalization_2' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization 2'],
             'nin_personalization_2' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization 2'],
+            'express_personalization' => ['endpoint' => '/expresspersonalization/', 'wholesale_cost' => 0.00, 'name' => 'Express Personalization', 'unconfirmed' => true],
+            'nin_express_personalization' => ['endpoint' => '/expresspersonalization/', 'wholesale_cost' => 0.00, 'name' => 'Express Personalization', 'unconfirmed' => true],
         ];
     }
 
@@ -220,13 +254,13 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         $sk = strtolower(trim((string)$serviceKey));
         return match ($sk) {
             'ipe_clearance', 'ipe' => '/ipe/ipe-webhook.php',
-            'nin_validation', 'validation' => '/validation/val-webhook.php',
+            'nin_validation', 'validation' => '/validation/check.php',
             default => '/personalization/personalization_check.php',
         };
     }
 
     /**
-     * Health ping using documented FREE endpoints (IPE webhook primary, Validation webhook fallback).
+     * Health ping using documented FREE endpoints (IPE webhook primary, Validation check.php fallback).
      */
     public function ping(): array
     {
@@ -242,7 +276,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
         $probes = [
             ['/ipe/ipe-webhook.php', ['tracking_id' => 'PING_HEALTH_CHECK']],
-            ['/validation/val-webhook.php', ['nin' => '00000000000']],
+            ['/validation/check.php', ['nin' => '00000000000']],
         ];
         $res = null;
         $endpoint = '/ipe/ipe-webhook.php';
@@ -329,6 +363,100 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         ];
     }
 
+    /**
+     * Query documented wallet balance endpoint (GET /api/user/).
+     * Note: Live production server currently returns HTTP 404 HTML for /api/user/,
+     * so we report endpoint_unavailable gracefully without fabricating a balance.
+     */
+    public function queryBalance(): array
+    {
+        if (!$this->hasCredentials()) {
+            return [
+                'success' => false,
+                'status' => 'unconfigured',
+                'balance' => null,
+                'code' => 503,
+                'message' => 'TheGreenDome API bearer token is not configured.',
+            ];
+        }
+
+        $url = $this->baseUrl . '/user/';
+        $start = microtime(true);
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPGET => true,
+            CURLOPT_HTTPHEADER => [
+                'Accept: application/json',
+                'Authorization: Bearer ' . $this->apiKey,
+                'User-Agent: HambakTech-Platform/1.0',
+            ],
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_TIMEOUT => min(20, max(10, $this->timeout)),
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_FOLLOWLOCATION => false,
+        ]);
+        $raw = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $errno = curl_errno($ch);
+        $err = curl_error($ch);
+        curl_close($ch);
+        $latencyMs = (int)round((microtime(true) - $start) * 1000);
+
+        $this->logTransaction('/user/', 'GET', [], $raw === false ? "cURL errno {$errno}: {$err}" : (string)$raw, $code, $latencyMs, 'BALANCE_CHECK');
+
+        if ($raw === false) {
+            return [
+                'success' => false,
+                'status' => 'network_error',
+                'balance' => null,
+                'code' => $errno === CURLE_OPERATION_TIMEDOUT ? 504 : 502,
+                'latency_ms' => $latencyMs,
+                'message' => 'Unable to reach TheGreenDome balance endpoint.',
+            ];
+        }
+
+        $decoded = $this->extractJsonPayload((string)$raw);
+        if (!is_array($decoded)) {
+            $status = ($code === 404 || $code === 405) ? 'endpoint_unavailable' : 'invalid_response';
+            return [
+                'success' => false,
+                'status' => $status,
+                'balance' => null,
+                'code' => $code,
+                'latency_ms' => $latencyMs,
+                'message' => $status === 'endpoint_unavailable'
+                    ? 'TheGreenDome /api/user/ balance endpoint returned HTTP ' . $code . ' on the provider server (provider-side limitation).'
+                    : 'TheGreenDome balance endpoint returned a non-JSON response.',
+            ];
+        }
+
+        $rawBal = $decoded['balance'] ?? $decoded['wallet_balance'] ?? ($decoded['data']['balance'] ?? null);
+        if ($code >= 200 && $code < 300 && $rawBal !== null && is_numeric($rawBal)) {
+            return [
+                'success' => true,
+                'status' => 'ok',
+                'balance' => round((float)$rawBal, 2),
+                'currency' => (string)($decoded['currency'] ?? 'NGN'),
+                'code' => $code,
+                'latency_ms' => $latencyMs,
+                'message' => 'Wallet balance retrieved.',
+                'raw' => $decoded,
+            ];
+        }
+
+        return [
+            'success' => false,
+            'status' => $code === 401 || $code === 403 ? 'auth_error' : 'error',
+            'balance' => null,
+            'code' => $code,
+            'latency_ms' => $latencyMs,
+            'message' => trim((string)($decoded['message'] ?? $decoded['error'] ?? "TheGreenDome returned HTTP {$code}")),
+            'raw' => $decoded,
+        ];
+    }
+
     public function verify(string $endpoint, array $payload): array
     {
         $reference = (string)($payload['reference'] ?? ('TGD_' . strtoupper(bin2hex(random_bytes(6)))));
@@ -360,16 +488,27 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             ];
         }
 
-        $http = $this->executeJsonPost($resolvedEndpoint, $requestBody, $reference, $this->timeout);
+        // Official docs state identity lookups (/nin/, /bvn/, /phone/, /demographic/) may take up to 90s
+        $isIdentityLookup = in_array($resolvedEndpoint, ['/nin/', '/bvn/', '/phone/', '/demographic/'], true);
+        $effectiveTimeout = $isIdentityLookup ? max($this->timeout, 90) : $this->timeout;
+        $http = $this->executeJsonPost($resolvedEndpoint, $requestBody, $reference, $effectiveTimeout);
         if (!empty($http['transport_error']) || !empty($http['upstream_failed_text']) || !empty($http['invalid_json'])) {
+            $isConfirmedNoCharge = !empty($http['confirmed_no_charge']);
+            $isUncertain = !$isConfirmedNoCharge && !empty($http['uncertain_outcome']);
             return [
-                'status' => 'failed',
+                'status' => $isUncertain ? 'pending' : 'failed',
                 'success' => false,
-                'accepted' => false,
-                'pending' => false,
+                'accepted' => $isUncertain ? null : false,
+                'pending' => $isUncertain,
+                'uncertain_outcome' => $isUncertain,
+                'confirmed_no_charge' => $isConfirmedNoCharge,
+                'pre_acceptance_failure' => !$isUncertain,
                 'upstream_unavailable' => true,
-                'code' => (int)($http['code'] ?: 503),
-                'message' => $http['error_message'] ?: 'TheGreenDome verification service unavailable.',
+                'code' => (int)($http['code'] ?: ($isUncertain ? 504 : 503)),
+                'provider_cost' => $isConfirmedNoCharge ? 0.0 : null,
+                'message' => $isUncertain ? Security::ERR_COMM_UNKNOWN : Security::ERR_SERVICE_UNAVAILABLE,
+                'diagnostic_message' => (string)($http['diagnostic_message'] ?? $http['error_message'] ?? ''),
+                'response_meta' => $http['response_meta'] ?? null,
                 'reference' => $reference,
                 'raw_error' => $http['raw_body'],
             ];
@@ -418,23 +557,107 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             ];
         }
 
-        if ($code === 401 || $code === 403 || $code === 402 || $code === 400 || $code === 404 || $code >= 500 || ($code >= 200 && $code < 300 && $statusLower !== 'success' && empty($decoded['success']) && $resolvedEndpoint !== '/personalization/')) {
+        if ($resolvedEndpoint === '/validation/' && ($statusLower === 'duplicate' || !empty($decoded['duplicate']))) {
+            $ninVal = trim((string)($requestBody['nin'] ?? ''));
+            $polled = strlen($ninVal) === 11 ? $this->checkStatus($ninVal, 'nin_validation', $reportId, $payload) : [];
+            $isResolvedDone = !empty($polled['success']) && empty($polled['pending']);
+            $isFailed = (($polled['status'] ?? '') === 'failed') && empty($polled['lookup_not_found']) && empty($polled['check_error']);
+            if (!$isFailed) {
+                return [
+                    'status' => $isResolvedDone ? 'success' : 'pending',
+                    'provider_status' => (string)($polled['provider_status'] ?? 'duplicate'),
+                    'success' => true,
+                    'accepted' => true,
+                    'duplicate' => true,
+                    'pending' => !$isResolvedDone,
+                    'code' => $code,
+                    'message' => (string)($polled['message'] ?? $decoded['message'] ?? 'This NIN was already submitted for validation.'),
+                    'reference' => $ninVal !== '' ? $ninVal : ($reportId !== '' ? $reportId : $reference),
+                    'provider_transaction_id' => $reportId !== '' ? $reportId : ($polled['provider_transaction_id'] ?? null),
+                    'provider_cost' => 0.0,
+                    'actual_cost_available' => false,
+                    'provider_refunded' => $polled['provider_refunded'] ?? null,
+                    'data' => is_array($polled['data'] ?? null) ? $polled['data'] : (is_array($decoded['data'] ?? null) ? $decoded['data'] : []),
+                    'raw' => ['submit' => $decoded, 'check' => $polled['raw'] ?? null],
+                ];
+            }
+            return [
+                'status' => 'failed',
+                'success' => false,
+                'accepted' => true,
+                'duplicate' => true,
+                'pending' => false,
+                'code' => 422,
+                'message' => (string)($polled['message'] ?? $decoded['message'] ?? 'Duplicate validation check returned failed status.'),
+                'reference' => $ninVal !== '' ? $ninVal : ($reportId !== '' ? $reportId : $reference),
+                'provider_transaction_id' => $reportId !== '' ? $reportId : null,
+                'provider_cost' => 0.0,
+                'actual_cost_available' => false,
+                'raw_error' => ['submit' => $decoded, 'check' => $polled['raw'] ?? null],
+                'raw' => $decoded,
+            ];
+        }
+
+        $isPersonalizationEp = in_array($resolvedEndpoint, ['/personalization/', '/expresspersonalization/'], true);
+        // Official docs: HTTP 409 or duplicate:true on personalization means tracking ID was already submitted (no duplicate charge!)
+        if ($isPersonalizationEp && ($code === 409 || !empty($decoded['duplicate']))) {
+            $trackingId = trim((string)($requestBody['tracking_id'] ?? ''));
+            $svcKey = $resolvedEndpoint === '/expresspersonalization/' ? 'express_personalization' : 'nin_personalization';
+            $polled = $trackingId !== '' ? $this->checkStatus($trackingId, $svcKey, $reportId, $payload) : [];
+            $providerSvc = (string)($polled['provider_service'] ?? $decoded['service'] ?? ($resolvedEndpoint === '/expresspersonalization/' ? 'express_personalization' : 'personalization'));
+            $dupNested = is_array($decoded['data'] ?? null) ? $decoded['data'] : [];
+            $dupOuterSuccessful = in_array($statusLower, ['successful', 'completed', 'complete'], true) && !empty($dupNested);
+            $mergedData = array_merge($dupNested, is_array($polled['data'] ?? null) ? $polled['data'] : [], [
+                'tracking_id' => $trackingId,
+                'service' => $providerSvc,
+            ]);
+            $isResolvedDone = (!empty($polled['success']) && empty($polled['pending'])) || ($dupOuterSuccessful && empty($polled['pending']) && !empty($polled['check_error']));
+            return [
+                'status' => $isResolvedDone ? 'success' : 'pending',
+                'provider_status' => (string)($polled['provider_status'] ?? ($dupOuterSuccessful ? 'successful' : 'pending')),
+                'provider_service' => $providerSvc,
+                'success' => true,
+                'accepted' => true,
+                'duplicate' => true,
+                'pending' => !$isResolvedDone,
+                'code' => $code,
+                'message' => (string)($polled['message'] ?? $decoded['message'] ?? 'Tracking ID is already being processed.'),
+                'reference' => $trackingId !== '' ? $trackingId : ($reportId !== '' ? $reportId : $reference),
+                'provider_transaction_id' => $reportId !== '' ? $reportId : ($polled['provider_transaction_id'] ?? null),
+                'provider_cost' => 0.0,
+                'actual_cost_available' => false,
+                'provider_refunded' => $polled['provider_refunded'] ?? null,
+                'data' => $mergedData,
+                'raw' => ['submit' => $decoded, 'check' => $polled['raw'] ?? null],
+            ];
+        }
+
+        if ($code === 401 || $code === 403 || $code === 402 || $code === 400 || $code === 404 || $code === 405 || $code === 409 || $code === 422 || $code >= 500 || ($code >= 200 && $code < 300 && $statusLower !== 'success' && empty($decoded['success']) && !$isPersonalizationEp)) {
             $errMsg = trim((string)($decoded['message'] ?? $decoded['error'] ?? ''));
             if ($errMsg === '') {
                 $errMsg = match ($code) {
                     401, 403 => 'Unauthorized – Invalid API key',
                     402 => 'Insufficient balance',
                     404 => 'No record found',
+                    405 => 'Method not allowed',
+                    409 => 'Request already processing',
+                    422 => 'Invalid input',
+                    503 => 'Service temporarily unavailable (no charge)',
                     400 => 'Bad request',
                     default => "TheGreenDome returned HTTP {$code}",
                 };
             }
+            $isConfirmed503 = $code === 503;
             return [
                 'status' => 'failed',
                 'success' => false,
                 'accepted' => false,
                 'pending' => false,
+                'uncertain_outcome' => false,
+                'confirmed_no_charge' => $isConfirmed503,
+                'pre_acceptance_failure' => $isConfirmed503,
                 'upstream_unavailable' => $code >= 500,
+                'provider_cost' => $isConfirmed503 ? 0.0 : null,
                 'code' => $code >= 400 ? $code : 422,
                 'message' => $errMsg,
                 'reference' => $reportId !== '' ? $reportId : $reference,
@@ -444,23 +667,26 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         }
 
         // Asynchronous additional endpoints handled cleanly if routed via verify()
-        if ($resolvedEndpoint === '/personalization/') {
+        if ($isPersonalizationEp) {
             $trackingId = trim((string)($requestBody['tracking_id'] ?? ''));
             $price = $this->resolveReportedCost($decoded, $resolvedEndpoint);
+            $providerSvc = (string)($decoded['service'] ?? ($resolvedEndpoint === '/expresspersonalization/' ? 'express_personalization' : 'personalization'));
             return [
                 'status' => 'pending',
                 'provider_status' => $statusLower !== '' ? $statusLower : 'pending',
+                'provider_service' => $providerSvc,
                 'success' => true,
                 'accepted' => true,
                 'pending' => true,
                 'code' => $code,
-                'message' => (string)($decoded['message'] ?? 'Personalization accepted'),
+                'message' => (string)($decoded['message'] ?? ($resolvedEndpoint === '/expresspersonalization/' ? 'Express personalization accepted' : 'Personalization accepted')),
                 'reference' => $trackingId !== '' ? $trackingId : ($reportId !== '' ? $reportId : $reference),
                 'provider_transaction_id' => $reportId !== '' ? $reportId : null,
                 'provider_cost' => $price,
                 'actual_cost_available' => $price !== null,
                 'data' => array_merge(is_array($decoded['data'] ?? null) ? $decoded['data'] : [], [
                     'tracking_id' => $trackingId,
+                    'service' => $providerSvc,
                     'status' => 'pending',
                     'pending' => true,
                 ]),
@@ -649,14 +875,23 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
         $http = $this->executeJsonPost($resolvedEndpoint, $requestBody, $ref, $this->timeout);
         if (!empty($http['transport_error']) || !empty($http['upstream_failed_text']) || !empty($http['invalid_json'])) {
+            $isConfirmedNoCharge = !empty($http['confirmed_no_charge']);
+            $isUncertain = !$isConfirmedNoCharge && !empty($http['uncertain_outcome']);
             return [
                 'success' => false,
-                'accepted' => false,
-                'pending' => false,
+                'accepted' => $isUncertain ? null : false,
+                'pending' => $isUncertain,
+                'uncertain_outcome' => $isUncertain,
+                'confirmed_no_charge' => $isConfirmedNoCharge,
+                'pre_acceptance_failure' => !$isUncertain,
                 'upstream_unavailable' => true,
-                'status' => 'failed',
-                'code' => (int)($http['code'] ?: 503),
-                'message' => $http['error_message'] ?: 'TheGreenDome service gateway is temporarily unavailable.',
+                'status' => $isUncertain ? 'pending' : 'failed',
+                'provider_status' => $isUncertain ? 'unknown_pending_reconciliation' : ($isConfirmedNoCharge ? 'service_unavailable' : 'unavailable'),
+                'code' => (int)($http['code'] ?: ($isUncertain ? 504 : 503)),
+                'provider_cost' => $isConfirmedNoCharge ? 0.0 : null,
+                'message' => $isUncertain ? Security::ERR_COMM_UNKNOWN : Security::ERR_SERVICE_UNAVAILABLE,
+                'diagnostic_message' => (string)($http['diagnostic_message'] ?? $http['error_message'] ?? ''),
+                'response_meta' => $http['response_meta'] ?? null,
                 'reference' => $ref,
                 'raw_error' => $http['raw_body'],
             ];
@@ -712,6 +947,119 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             ];
         }
 
+        // Guard against TheGreenDome /validation/ HTTP 400 quirk ("Validation record created successfully." with reportID)
+        // Reconcile read-only against /validation/check.php BEFORE assuming rejection or acceptance!
+        if ($resolvedEndpoint === '/validation/' && $code === 400 && $reportId !== '' && preg_match('/created\s+successfully|already\s+exists|duplicate/i', $msgLower) === 1 && strlen((string)($requestBody['nin'] ?? '')) === 11) {
+            $polled = $this->checkStatus((string)$requestBody['nin'], 'nin_validation', $reportId, $fields);
+            if (!empty($polled['success']) || (!empty($polled['pending']) && empty($polled['lookup_not_found']) && empty($polled['check_error']))) {
+                $mappedSt = !empty($polled['pending']) ? 'pending' : 'completed';
+                return [
+                    'success' => true,
+                    'accepted' => true,
+                    'pending' => $mappedSt !== 'completed',
+                    'status' => $mappedSt,
+                    'provider_status' => (string)($polled['provider_status'] ?? $mappedSt),
+                    'reference' => $provRefToStore,
+                    'provider_reference' => $provRefToStore,
+                    'provider_transaction_id' => $reportId,
+                    'provider_cost' => $price ?? 0.0,
+                    'actual_cost_available' => $price !== null,
+                    'provider_refunded' => null,
+                    'message' => $mappedSt === 'completed' ? 'Validation completed.' : 'Your validation request has been accepted and is currently being processed.',
+                    'data' => $polled['data'] ?? $nested,
+                    'raw' => ['submit' => $decoded, 'check' => $polled['raw'] ?? null],
+                ];
+            }
+            if (!empty($polled['check_error'])) {
+                // Status check couldn't confirm — treat as uncertain rather than risking duplicate submission!
+                return [
+                    'success' => false,
+                    'accepted' => null,
+                    'pending' => true,
+                    'uncertain_outcome' => true,
+                    'pre_acceptance_failure' => false,
+                    'upstream_unavailable' => true,
+                    'status' => 'pending',
+                    'provider_status' => 'unknown_pending_reconciliation',
+                    'code' => 202,
+                    'reference' => $provRefToStore,
+                    'provider_reference' => $provRefToStore,
+                    'provider_transaction_id' => $reportId,
+                    'provider_cost' => 0.0,
+                    'actual_cost_available' => false,
+                    'provider_refunded' => null,
+                    'message' => Security::ERR_COMM_UNKNOWN,
+                    'diagnostic_message' => 'Validation submit returned HTTP 400 with created message and status check failed.',
+                    'raw' => ['submit' => $decoded, 'check' => $polled['raw'] ?? null],
+                ];
+            }
+        }
+
+        // /validation/ duplicate response: treat as existing request (never a new billable transaction) and check /validation/check.php
+        if ($resolvedEndpoint === '/validation/' && ($outerStatusLower === 'duplicate' || !empty($decoded['duplicate']))) {
+            $ninVal = (string)($requestBody['nin'] ?? '');
+            $polled = strlen($ninVal) === 11 ? $this->checkStatus($ninVal, 'nin_validation', $reportId, $fields) : [];
+            $mappedSt = (!empty($polled['success']) && empty($polled['pending']))
+                ? 'completed'
+                : (((($polled['status'] ?? '') === 'failed') && empty($polled['lookup_not_found']) && empty($polled['check_error'])) ? 'failed' : 'pending');
+            return [
+                'success' => $mappedSt !== 'failed',
+                'accepted' => true,
+                'pending' => $mappedSt === 'pending',
+                'duplicate' => true,
+                'status' => $mappedSt,
+                'provider_status' => (string)($polled['provider_status'] ?? 'duplicate'),
+                'reference' => $provRefToStore,
+                'provider_reference' => $provRefToStore,
+                'provider_transaction_id' => $reportId !== '' ? $reportId : ($polled['provider_transaction_id'] ?? null),
+                'provider_cost' => 0.0,
+                'actual_cost_available' => false,
+                'provider_refunded' => $polled['provider_refunded'] ?? null,
+                'message' => (string)($polled['message'] ?? $msg ?: 'This NIN was already submitted for validation.'),
+                'data' => is_array($polled['data'] ?? null) ? $polled['data'] : $nested,
+                'raw' => ['submit' => $decoded, 'check' => $polled['raw'] ?? null],
+            ];
+        }
+
+        $isPersonalizationEp = in_array($resolvedEndpoint, ['/personalization/', '/expresspersonalization/'], true);
+        $defaultProviderSvc = $resolvedEndpoint === '/expresspersonalization/' ? 'express_personalization' : 'personalization';
+        $providerSvc = trim((string)($decoded['service'] ?? $nested['service'] ?? $defaultProviderSvc)) ?: $defaultProviderSvc;
+
+        // Official docs: personalization HTTP 409 or duplicate:true means tracking ID is already submitted (not charged again!).
+        // Reconcile via shared /personalization/personalization_check.php and preserve any returned completed data.
+        if ($isPersonalizationEp && ($code === 409 || !empty($decoded['duplicate']))) {
+            $polled = $lookupValue !== '' ? $this->checkStatus($lookupValue, $sk, $reportId, $fields) : [];
+            $dupOuterSuccessful = in_array($outerStatusLower, ['successful', 'completed', 'complete'], true) && !empty($nested);
+            $mappedSt = (!empty($polled['success']) && empty($polled['pending']))
+                ? 'completed'
+                : (($dupOuterSuccessful && empty($polled['pending']) && !empty($polled['check_error']))
+                    ? 'completed'
+                    : (!empty($polled['lookup_not_found']) ? 'pending' : ((($polled['status'] ?? '') === 'failed') ? 'failed' : 'pending')));
+            $resolvedSvc = trim((string)($polled['provider_service'] ?? $providerSvc)) ?: $defaultProviderSvc;
+            return [
+                'success' => $mappedSt !== 'failed',
+                'accepted' => true,
+                'pending' => $mappedSt === 'pending',
+                'duplicate' => true,
+                'status' => $mappedSt,
+                'provider_status' => (string)($polled['provider_status'] ?? ($dupOuterSuccessful ? 'successful' : 'pending')),
+                'provider_service' => $resolvedSvc,
+                'reference' => $provRefToStore,
+                'provider_reference' => $provRefToStore,
+                'provider_transaction_id' => $reportId !== '' ? $reportId : (string)($polled['provider_transaction_id'] ?? ($decoded['id'] ?? '')),
+                'provider_cost' => 0.0,
+                'actual_cost_available' => false,
+                'provider_refunded' => $polled['provider_refunded'] ?? null,
+                'message' => (string)($polled['message'] ?? $msg ?: 'Tracking ID is already being processed.'),
+                'data' => array_merge($nested, is_array($polled['data'] ?? null) ? $polled['data'] : [], [
+                    'id' => $decoded['id'] ?? null,
+                    'tracking_id' => $lookupValue,
+                    'service' => $resolvedSvc,
+                ]),
+                'raw' => ['submit' => $decoded, 'check' => $polled['raw'] ?? null],
+            ];
+        }
+
         $explicitSuccess = $decoded['success'] ?? null;
         $isHttpErr = $code < 200 || $code >= 300;
         $isRejected = $isHttpErr
@@ -721,38 +1069,93 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             || in_array($statusLower, ['failed', 'error', 'rejected', 'declined', 'not_found'], true);
 
         if ($isRejected) {
-            $errMsg = $msg !== '' ? $msg : "TheGreenDome returned HTTP {$code}";
+            // Official docs: HTTP 503 explicitly indicates the service is down and NO charge was applied.
+            if ($code === 503) {
+                $errMsg = $msg !== '' ? $msg : 'TheGreenDome service is temporarily unavailable (no charge).';
+                return [
+                    'success' => false,
+                    'accepted' => false,
+                    'pending' => false,
+                    'uncertain_outcome' => false,
+                    'confirmed_no_charge' => true,
+                    'pre_acceptance_failure' => true,
+                    'upstream_unavailable' => true,
+                    'status' => 'failed',
+                    'provider_status' => 'service_unavailable',
+                    'code' => 503,
+                    'reference' => $reportId !== '' ? $reportId : $ref,
+                    'provider_transaction_id' => $reportId !== '' ? $reportId : null,
+                    'provider_cost' => 0.0,
+                    'provider_refunded' => null,
+                    'message' => Security::sanitizeCustomerError($errMsg, Security::ERR_SERVICE_UNAVAILABLE),
+                    'diagnostic_message' => $errMsg,
+                    'raw' => $decoded,
+                ];
+            }
+            // Other HTTP 5xx on submit is uncertain — upstream may have queued it before failing!
+            if ($code >= 500) {
+                return [
+                    'success' => false,
+                    'accepted' => null,
+                    'pending' => true,
+                    'uncertain_outcome' => true,
+                    'pre_acceptance_failure' => false,
+                    'upstream_unavailable' => true,
+                    'status' => 'pending',
+                    'provider_status' => 'unknown_pending_reconciliation',
+                    'code' => $code,
+                    'reference' => $reportId !== '' ? $reportId : $ref,
+                    'provider_transaction_id' => $reportId !== '' ? $reportId : null,
+                    'provider_cost' => 0.0,
+                    'provider_refunded' => null,
+                    'message' => Security::ERR_COMM_UNKNOWN,
+                    'diagnostic_message' => $msg !== '' ? $msg : "TheGreenDome returned HTTP {$code}",
+                    'raw' => $decoded,
+                ];
+            }
+            $defaultHttpMsg = match ($code) {
+                405 => 'Method not allowed by provider.',
+                409 => 'Request is already being processed.',
+                422 => 'Invalid input rejected by provider.',
+                default => "TheGreenDome returned HTTP {$code}",
+            };
+            $errMsg = $msg !== '' ? $msg : $defaultHttpMsg;
             $acceptedAndCharged = !$isHttpErr && ($price !== null && $price > 0 && $code === 200);
             return [
                 'success' => false,
                 'accepted' => $acceptedAndCharged,
                 'pending' => false,
+                'uncertain_outcome' => false,
+                'pre_acceptance_failure' => !$acceptedAndCharged,
                 'status' => 'failed',
                 'code' => $code >= 400 ? $code : 422,
                 'reference' => $reportId !== '' ? $reportId : $ref,
                 'provider_transaction_id' => $reportId !== '' ? $reportId : null,
                 'provider_cost' => $acceptedAndCharged ? $price : 0.0,
                 'provider_refunded' => null,
-                'message' => $errMsg,
+                'message' => Security::sanitizeCustomerError($errMsg, Security::ERR_SERVICE_UNAVAILABLE),
+                'diagnostic_message' => $errMsg,
                 'raw' => $decoded,
             ];
         }
 
-        if ($resolvedEndpoint === '/personalization/') {
+        if ($isPersonalizationEp) {
             return [
                 'success' => true,
                 'accepted' => true,
                 'pending' => true,
                 'status' => 'pending',
                 'provider_status' => $outerStatusLower !== '' ? $outerStatusLower : 'pending',
+                'provider_service' => $providerSvc,
                 'reference' => $provRefToStore,
                 'provider_reference' => $provRefToStore,
                 'provider_transaction_id' => $reportId !== '' ? $reportId : (string)($decoded['id'] ?? ''),
-                'provider_cost' => $price ?? 140.00,
+                // Never invent a fallback cost for Express Personalization until confirmed by merchant dashboard
+                'provider_cost' => $price ?? ($resolvedEndpoint === '/personalization/' ? 140.00 : 0.00),
                 'actual_cost_available' => $price !== null,
                 'provider_refunded' => null,
-                'message' => $msg !== '' ? $msg : 'Personalization accepted',
-                'data' => array_merge($nested, ['id' => $decoded['id'] ?? null, 'tracking_id' => $lookupValue, 'pending' => true]),
+                'message' => $msg !== '' ? $msg : ($resolvedEndpoint === '/expresspersonalization/' ? 'Express personalization accepted' : 'Personalization accepted'),
+                'data' => array_merge($nested, ['id' => $decoded['id'] ?? null, 'tracking_id' => $lookupValue, 'service' => $providerSvc, 'pending' => true]),
                 'raw' => $decoded,
             ];
         }
@@ -792,7 +1195,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
     /**
      * Poll FREE webhook/check endpoints:
      * - IPE Clearance: /ipe/ipe-webhook.php {"tracking_id": "..."}
-     * - NIN Validation: /validation/val-webhook.php {"nin": "..."}
+     * - NIN Validation: /validation/check.php {"nin": "..."}
      * - Personalization: /personalization/personalization_check.php {"tracking_id": "..."}
      */
     public function checkStatus(
@@ -806,7 +1209,11 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'success' => false,
                 'code' => 503,
                 'status' => 'pending',
-                'message' => 'TheGreenDome API key is not configured.',
+                'pending' => true,
+                'check_error' => true,
+                'upstream_unavailable' => true,
+                'message' => Security::ERR_COMM_UNKNOWN,
+                'diagnostic_message' => 'TheGreenDome API key is not configured.',
                 'raw' => null,
             ];
         }
@@ -814,7 +1221,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         $sk = strtolower(trim((string)$serviceKey));
         $statusEndpoint = self::getStatusEndpointForService($sk);
 
-        if ($statusEndpoint === '/validation/val-webhook.php') {
+        if ($statusEndpoint === '/validation/check.php') {
             $rawNinCandidate = trim((string)($submittedFields['nin'] ?? ''));
             if ($rawNinCandidate === '') {
                 $rawNinCandidate = trim((string)($submittedFields['search_value'] ?? ''));
@@ -865,21 +1272,27 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'code' => (int)($http['code'] ?: 500),
                 'status' => 'pending',
                 'pending' => true,
+                'check_error' => true,
                 'upstream_unavailable' => true,
-                'message' => 'Personalization status checker returned upstream configuration error; order preserved as pending in queue.',
+                'message' => Security::ERR_COMM_UNKNOWN,
+                'diagnostic_message' => 'Personalization status checker returned upstream configuration error (HTTP ' . (int)($http['code'] ?? 500) . ').',
+                'response_meta' => $http['response_meta'] ?? null,
                 'raw' => $decodedRaw ?? ($http['raw_body'] ?? null),
             ];
         }
 
-        if (!empty($http['transport_error']) || !empty($http['upstream_failed_text']) || !empty($http['invalid_json'])) {
+        if (!empty($http['transport_error']) || !empty($http['upstream_failed_text']) || !empty($http['invalid_json']) || (int)($http['code'] ?? 0) >= 500) {
             return [
                 'success' => false,
                 'code' => (int)($http['code'] ?: 503),
                 'status' => 'pending',
                 'pending' => true,
+                'check_error' => true,
                 'upstream_unavailable' => true,
-                'message' => $http['error_message'] ?: 'TheGreenDome status check temporarily unavailable.',
-                'raw' => $http['raw_body'],
+                'message' => Security::ERR_COMM_UNKNOWN,
+                'diagnostic_message' => (string)($http['diagnostic_message'] ?? $http['error_message'] ?? 'TheGreenDome status check temporarily unavailable.'),
+                'response_meta' => $http['response_meta'] ?? null,
+                'raw' => $decodedRaw ?? $http['raw_body'],
             ];
         }
 
@@ -984,14 +1397,17 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
         $isNotFoundLookup = $code === 404
             || $rawStatus === 'not_found'
-            || preg_match('/\b(no record found|record not found|not found|does not exist|no matching record)\b/i', $msgLower) === 1;
+            || preg_match('/\b(no record found|record not found|not found|does not exist|no matching record|no validation request found|no ipe request found|personalization not found)\b/i', $msgLower) === 1;
 
         $isPending = !empty($decoded['pending'])
             || !empty($nested['pending'])
             || in_array($rawStatus, ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'inprogress', 'new', 'waiting', 'in_review'], true)
             || preg_match('/pending|processing|queued|in\s*progress|not ready|saved|not available at the moment|please check back later|check back later|try again later/i', $msgLower) === 1;
 
-        $isFailed = !$isPending && !$isNotFoundLookup && !$hasDocumentPayload && (
+        // Official docs: for IPE check (/ipe/ipe-webhook.php), status "error" indicates a temporary problem — check again later.
+        $isIpeTemporaryError = $statusEndpoint === '/ipe/ipe-webhook.php' && $rawStatus === 'error';
+
+        $isFailed = !$isPending && !$isIpeTemporaryError && !$isNotFoundLookup && !$hasDocumentPayload && (
             in_array($rawStatus, ['failed', 'rejected', 'declined', 'cancelled', 'canceled', 'invalid'], true)
             || (($decoded['success'] ?? null) === false && $code !== 404 && !str_contains($msgLower, 'not found'))
             || ($rawStatus === 'error' && preg_match('/\b(rejected|declined|failed|invalid|invalid nin|invalid tracking|cannot process)\b/i', $msgLower) === 1)
@@ -1008,6 +1424,47 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         );
 
         $mappedStatus = $isCompleted ? 'completed' : ($isFailed ? 'failed' : 'pending');
+        $enrichedData = $nested ?: $decoded;
+        // Preserve top-level validation fields from /validation/check.php alongside nested data
+        foreach (['name', 'dob', 'tracking_id', 'response', 'reply', 'nin'] as $topKey) {
+            if (array_key_exists($topKey, $decoded) && !array_key_exists($topKey, $enrichedData) && (is_scalar($decoded[$topKey]) || $decoded[$topKey] === null)) {
+                $enrichedData[$topKey] = $decoded[$topKey];
+            }
+        }
+        // Strictly parse "FULL NAME : DD-MM-YYYY" format when name/dob are missing top-level
+        if (empty($enrichedData['name']) || empty($enrichedData['dob'])) {
+            $summaryCandidate = is_string($enrichedData['reply'] ?? null) && trim($enrichedData['reply']) !== ''
+                ? trim($enrichedData['reply'])
+                : (is_string($enrichedData['response'] ?? null) ? trim($enrichedData['response']) : '');
+            if ($summaryCandidate !== '' && preg_match('/^([A-Za-z][A-Za-z\s\-\'\.]{2,90}?)\s*:\s*(\d{2}[-\/]\d{2}[-\/]\d{4}|\d{4}[-\/]\d{2}[-\/]\d{2})\s*$/', $summaryCandidate, $nm)) {
+                if (empty($enrichedData['name'])) {
+                    $enrichedData['name'] = trim($nm[1]);
+                }
+                if (empty($enrichedData['dob'])) {
+                    $enrichedData['dob'] = trim($nm[2]);
+                }
+            }
+        }
+
+        // Preserve provider_refunded strictly without coercing missing values (keeps provider refund status separate from HAMBAK wallet refund)
+        $providerRefunded = null;
+        if (array_key_exists('refunded', $decoded)) {
+            $rawRefVal = $decoded['refunded'];
+            if (is_bool($rawRefVal)) {
+                $providerRefunded = $rawRefVal;
+            } elseif (is_int($rawRefVal) && ($rawRefVal === 0 || $rawRefVal === 1)) {
+                $providerRefunded = $rawRefVal === 1;
+            } elseif (is_string($rawRefVal) && in_array(strtolower(trim($rawRefVal)), ['true', 'false', '1', '0'], true)) {
+                $providerRefunded = filter_var($rawRefVal, FILTER_VALIDATE_BOOLEAN);
+            }
+        }
+        $providerService = null;
+        if (isset($decoded['service']) && is_string($decoded['service']) && trim($decoded['service']) !== '') {
+            $providerService = trim($decoded['service']);
+            if (!array_key_exists('service', $enrichedData)) {
+                $enrichedData['service'] = $providerService;
+            }
+        }
 
         return [
             'success' => $isCompleted,
@@ -1016,9 +1473,11 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             'pending' => $mappedStatus === 'pending',
             'lookup_not_found' => $isNotFoundLookup && !$isCompleted && !$isFailed,
             'provider_status' => $rawStatus !== '' ? $rawStatus : ($isNotFoundLookup ? 'not_found' : $mappedStatus),
+            'provider_service' => $providerService,
+            'provider_refunded' => $providerRefunded,
             'provider_transaction_id' => $reportId !== '' ? $reportId : null,
-            'message' => $msg !== '' ? $msg : ($isCompleted ? 'Request completed.' : ($isFailed ? 'Request failed.' : 'Request still pending.')),
-            'data' => $nested ?: $decoded,
+            'message' => $msg !== '' ? $msg : ($isCompleted ? 'Your request has been completed.' : ($isFailed ? 'Request could not be completed.' : 'Your request is being processed. Please check back shortly.')),
+            'data' => $enrichedData,
             'raw' => $decoded,
         ];
     }
@@ -1030,7 +1489,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             if (str_starts_with($serviceKey, 'bvn_') && $serviceKey !== 'bvn_retrieval') {
                 return '/bvn/';
             }
-            if (str_starts_with($serviceKey, 'nin_') && !in_array($serviceKey, ['nin_validation', 'nin_personalization', 'nin_personalization_2'], true)) {
+            if (str_starts_with($serviceKey, 'nin_') && !in_array($serviceKey, ['nin_validation', 'nin_personalization', 'nin_personalization_2', 'nin_express_personalization'], true)) {
                 return '/nin/';
             }
             if ($serviceKey === 'vnin_verification') {
@@ -1048,6 +1507,10 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             if ($serviceKey === 'nin_validation' || $serviceKey === 'validation') {
                 return '/validation/';
             }
+            // Check Express Personalization strictly BEFORE Regular Personalization so they never cross-route
+            if (in_array($serviceKey, ['express_personalization', 'nin_express_personalization', 'expresspersonalization'], true)) {
+                return '/expresspersonalization/';
+            }
             if (in_array($serviceKey, ['personalization', 'personalization_2', 'nin_personalization', 'nin_personalization_2'], true)) {
                 return '/personalization/';
             }
@@ -1057,8 +1520,8 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         if (str_contains($ep, 'ipe-webhook')) {
             return '/ipe/ipe-webhook.php';
         }
-        if (str_contains($ep, 'val-webhook')) {
-            return '/validation/val-webhook.php';
+        if (str_contains($ep, 'val-webhook') || str_contains($ep, '/validation/check.php')) {
+            return '/validation/check.php';
         }
         if (str_contains($ep, 'personalization_check')) {
             return '/personalization/personalization_check.php';
@@ -1068,6 +1531,9 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         }
         if (str_contains($ep, 'validation')) {
             return '/validation/';
+        }
+        if (str_contains($ep, 'expresspersonalization') || str_contains($ep, 'express_personalization')) {
+            return '/expresspersonalization/';
         }
         if (str_contains($ep, 'personalization')) {
             return '/personalization/';
@@ -1106,10 +1572,10 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'gender' => $this->normalizeGender((string)($payload['gender'] ?? '')),
                 'dob' => $this->normalizeDobToDmy((string)($payload['dob'] ?? $payload['birthdate'] ?? '')),
             ],
-            '/ipe/', '/ipe/ipe-webhook.php', '/personalization/', '/personalization/personalization_check.php' => [
+            '/ipe/', '/ipe/ipe-webhook.php', '/personalization/', '/expresspersonalization/', '/personalization/personalization_check.php' => [
                 'tracking_id' => trim((string)($payload['tracking_id'] ?? $payload['ticket_id'] ?? $payload['reference'] ?? '')),
             ],
-            '/validation/', '/validation/val-webhook.php' => [
+            '/validation/', '/validation/check.php', '/validation/val-webhook.php' => [
                 'nin' => $cleanDigits($payload['nin'] ?? $payload['number'] ?? $payload['search_value'] ?? ''),
             ],
             default => [
@@ -1130,13 +1596,13 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 || !in_array($body['gender'] ?? '', ['m', 'f'], true)
                 || !preg_match('/^\d{2}-\d{2}-\d{4}$/', (string)($body['dob'] ?? ''))
             ) ? 'First name, last name, gender (m/f), and date of birth (DD-MM-YYYY) are required for demographic search.' : null,
-            '/ipe/', '/ipe/ipe-webhook.php', '/personalization/', '/personalization/personalization_check.php' => (
+            '/ipe/', '/ipe/ipe-webhook.php', '/personalization/', '/expresspersonalization/', '/personalization/personalization_check.php' => (
                 trim((string)($body['tracking_id'] ?? '')) !== ''
                 && preg_match('/^[A-Za-z0-9\-_]{1,20}$/', trim((string)($body['tracking_id'] ?? ''))) === 1
             )
                 ? null
                 : 'A single valid tracking ID (1–20 alphanumeric characters) is required per upstream request.',
-            '/validation/', '/validation/val-webhook.php' => strlen((string)($body['nin'] ?? '')) === 11
+            '/validation/', '/validation/check.php', '/validation/val-webhook.php' => strlen((string)($body['nin'] ?? '')) === 11
                 ? null
                 : 'A valid 11-digit NIN is required.',
             default => null,
@@ -1220,10 +1686,21 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
             $raw = curl_exec($ch);
             $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $contentType = strtolower(trim((string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE)));
             $errno = curl_errno($ch);
             $err = curl_error($ch);
             curl_close($ch);
             $latencyMs = (int)round((microtime(true) - $start) * 1000);
+
+            $responseMeta = [
+                'provider' => 'thegreendome',
+                'endpoint' => $ep,
+                'http_status' => $code,
+                'content_type' => $contentType,
+                'latency_ms' => $latencyMs,
+                'curl_errno' => $errno,
+                'reference' => $reference,
+            ];
 
             $this->logTransaction(
                 $ep,
@@ -1236,20 +1713,32 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             );
 
             if ($raw === false) {
+                $preConnectErrnos = [
+                    CURLE_COULDNT_RESOLVE_PROXY,
+                    CURLE_COULDNT_RESOLVE_HOST,
+                    CURLE_COULDNT_CONNECT,
+                    CURLE_SSL_CONNECT_ERROR,
+                ];
+                $isPreConnect = in_array($errno, $preConnectErrnos, true);
                 if ($attempt < $maxAttempts) {
                     usleep(250000);
                     continue;
                 }
+                $diag = "TheGreenDome connection error (cURL {$errno}) on {$ep}: {$err}";
+                Security::logPrivateError('TheGreenDomeGateway', $diag, $responseMeta);
                 return [
                     'transport_error' => true,
                     'upstream_failed_text' => false,
                     'invalid_json' => false,
                     'upstream_unavailable' => true,
-                    'failure_stage' => 'transport_curl',
+                    'uncertain_outcome' => !$isPreConnect,
+                    'failure_stage' => $isPreConnect ? 'transport_pre_connect' : 'transport_curl_ambiguous',
                     'curl_errno' => $errno,
-                    'code' => 502,
+                    'code' => $errno === CURLE_OPERATION_TIMEDOUT ? 504 : 502,
                     'latency_ms' => $latencyMs,
-                    'error_message' => "TheGreenDome connection error (cURL {$errno}): " . $err,
+                    'error_message' => $isPreConnect ? Security::ERR_SERVICE_UNAVAILABLE : Security::ERR_COMM_UNKNOWN,
+                    'diagnostic_message' => $diag,
+                    'response_meta' => $responseMeta,
                     'raw_body' => $err,
                     'decoded' => null,
                 ];
@@ -1259,58 +1748,92 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             $decoded = $this->extractJsonPayload($rawStr);
 
             if (!is_array($decoded)) {
+                $isHtml = preg_match('/<!doctype\s+html|<html\b|<head\b|<body\b/i', $rawStr) === 1 || str_contains($contentType, 'text/html');
                 $isPlainUpstreamOutage = preg_match('/connection\s+failed|sqlstate|too\s+many\s+connections|server\s+has\s+gone\s+away|service\s+unavailable|bad\s+gateway|gateway\s+time-?out/i', $rawStr) === 1;
-                if ($attempt < $maxAttempts) {
+                $isEndpointMissingHtml = ($code === 404 || $code === 405) && $isHtml;
+                if ($attempt < $maxAttempts && !$isEndpointMissingHtml) {
                     usleep(250000);
                     continue;
                 }
-                if ($isPlainUpstreamOutage) {
-                    return [
-                        'transport_error' => false,
-                        'upstream_failed_text' => true,
-                        'invalid_json' => false,
-                        'upstream_unavailable' => true,
-                        'failure_stage' => 'upstream_application_db',
-                        'curl_errno' => $errno,
-                        'code' => $code >= 400 ? $code : 503,
-                        'latency_ms' => $latencyMs,
-                        'error_message' => 'TheGreenDome gateway upstream error: ' . mb_substr($rawStr, 0, 180),
-                        'raw_body' => $rawStr,
-                        'decoded' => null,
-                    ];
-                }
+                $stage = $rawStr === ''
+                    ? 'empty_body'
+                    : ($isEndpointMissingHtml ? 'endpoint_not_found_html' : ($isPlainUpstreamOutage ? 'upstream_application_db' : ($isHtml ? 'unexpected_html' : 'invalid_json')));
+                $isUncertain = !$isEndpointMissingHtml && !in_array($code, [401, 403, 405, 422], true);
+                $diag = sprintf(
+                    'TheGreenDome %s on %s (HTTP %d, Content-Type: %s, len=%d, json_err=%s)',
+                    $stage,
+                    $ep,
+                    $code,
+                    $contentType !== '' ? $contentType : 'none',
+                    strlen($rawStr),
+                    json_last_error_msg()
+                );
+                Security::logPrivateError('TheGreenDomeGateway', $diag, $responseMeta);
                 return [
                     'transport_error' => false,
-                    'upstream_failed_text' => false,
-                    'invalid_json' => true,
+                    'upstream_failed_text' => $isPlainUpstreamOutage,
+                    'invalid_json' => !$isPlainUpstreamOutage,
                     'upstream_unavailable' => true,
-                    'failure_stage' => 'invalid_json',
+                    'uncertain_outcome' => $isUncertain,
+                    'failure_stage' => $stage,
                     'curl_errno' => $errno,
                     'code' => $code >= 400 ? $code : 502,
                     'latency_ms' => $latencyMs,
-                    'error_message' => 'Invalid non-JSON response received from TheGreenDome gateway.',
+                    'error_message' => $isUncertain ? Security::ERR_COMM_UNKNOWN : Security::ERR_SERVICE_UNAVAILABLE,
+                    'diagnostic_message' => $diag,
+                    'response_meta' => $responseMeta,
                     'raw_body' => $rawStr,
                     'decoded' => null,
                 ];
             }
 
             $decodedErrText = (string)($decoded['message'] ?? $decoded['error'] ?? '');
+            $isExplicitNoCharge503 = $code === 503
+                && strtolower((string)($decoded['status'] ?? '')) !== 'success'
+                && preg_match('/not\s+(?:been\s+)?charged|no\s+charge|zero\s+charge/i', $decodedErrText) === 1;
+            if ($isExplicitNoCharge503) {
+                $diag = "TheGreenDome confirmed HTTP 503 no-charge unavailability on {$ep}: " . mb_substr($decodedErrText, 0, 180);
+                Security::logPrivateError('TheGreenDomeGateway', $diag, $responseMeta);
+                return [
+                    'transport_error' => false,
+                    'upstream_failed_text' => true,
+                    'invalid_json' => false,
+                    'upstream_unavailable' => true,
+                    'confirmed_no_charge' => true,
+                    'uncertain_outcome' => false,
+                    'failure_stage' => 'upstream_503_no_charge',
+                    'curl_errno' => $errno,
+                    'code' => 503,
+                    'latency_ms' => $latencyMs,
+                    'error_message' => Security::ERR_SERVICE_UNAVAILABLE,
+                    'diagnostic_message' => $diag,
+                    'response_meta' => $responseMeta,
+                    'raw_body' => $rawStr,
+                    'decoded' => $decoded,
+                ];
+            }
             if (preg_match('/connection\s+failed|sqlstate|too\s+many\s+connections|server\s+has\s+gone\s+away|temporarily\s+unavailable/i', $decodedErrText) === 1
                 && strtolower((string)($decoded['status'] ?? '')) !== 'success') {
                 if ($attempt < $maxAttempts) {
                     usleep(250000);
                     continue;
                 }
+                $diag = "TheGreenDome upstream DB/availability error on {$ep} (HTTP {$code}): " . mb_substr($decodedErrText, 0, 180);
+                Security::logPrivateError('TheGreenDomeGateway', $diag, $responseMeta);
                 return [
                     'transport_error' => false,
                     'upstream_failed_text' => true,
                     'invalid_json' => false,
                     'upstream_unavailable' => true,
+                    'confirmed_no_charge' => false,
+                    'uncertain_outcome' => $code >= 500 || $code === 200,
                     'failure_stage' => 'upstream_application_db',
                     'curl_errno' => $errno,
                     'code' => $code >= 400 ? $code : 503,
                     'latency_ms' => $latencyMs,
-                    'error_message' => $decodedErrText !== '' ? $decodedErrText : 'TheGreenDome upstream connection failure.',
+                    'error_message' => Security::ERR_SERVICE_UNAVAILABLE,
+                    'diagnostic_message' => $diag,
+                    'response_meta' => $responseMeta,
                     'raw_body' => $rawStr,
                     'decoded' => $decoded,
                 ];
@@ -1326,11 +1849,14 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'upstream_failed_text' => false,
                 'invalid_json' => false,
                 'upstream_unavailable' => $code >= 500,
+                'uncertain_outcome' => $code >= 500,
                 'failure_stage' => $code >= 400 ? 'http_error' : 'ok',
                 'curl_errno' => $errno,
                 'code' => $code,
                 'latency_ms' => $latencyMs,
                 'error_message' => '',
+                'diagnostic_message' => '',
+                'response_meta' => $responseMeta,
                 'raw_body' => $rawStr,
                 'decoded' => $decoded,
             ];
@@ -1341,11 +1867,14 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             'upstream_failed_text' => false,
             'invalid_json' => false,
             'upstream_unavailable' => true,
+            'uncertain_outcome' => true,
             'failure_stage' => 'transport_exhausted',
             'curl_errno' => 0,
             'code' => 503,
             'latency_ms' => 0,
-            'error_message' => 'TheGreenDome gateway request exhausted retries.',
+            'error_message' => Security::ERR_COMM_UNKNOWN,
+            'diagnostic_message' => "TheGreenDome gateway request exhausted retries on {$ep}.",
+            'response_meta' => ['provider' => 'thegreendome', 'endpoint' => $ep, 'reference' => $reference],
             'raw_body' => '',
             'decoded' => null,
         ];

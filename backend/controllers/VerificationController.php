@@ -394,8 +394,8 @@ class VerificationController
 
         $tgdSupported = ($serviceKey === '')
             || \HambakTech\Services\FulfilmentRouterService::isSupportedByTheGreenDome($serviceKey, $categoryKey);
-        $tgdFallbackSupported = $tgdSupported
-            || in_array($skLower, ['nin_v1', 'nin_v2', 'nin_v3', 'phone_v1', 'phone_v2', 'phone_v3', 'demo_v1', 'demo_v2', 'demo_v3', 'bvn_v1', 'bvn_v2', 'bvn_v3'], true);
+        // Never allow silent cross-subtype failover (e.g., nin_v2/v3 -> nin_v1, bvn_v2/v3 -> bvn_v1)
+        $tgdFallbackSupported = $tgdSupported;
 
         $usable = [
             '2sureverify' => $activeMap['2sureverify'] && $twoSure->hasCredentials(),
@@ -429,7 +429,10 @@ class VerificationController
             $autoFallback = filter_var($autoFallbackRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
             $autoFallback = $autoFallback === null ? true : $autoFallback;
             $fallback = strtolower(trim((string)($settings['bvn_fallback_provider'] ?? ($primary === '2sureverify' ? 'thegreendome' : '2sureverify'))));
-            if ($fallback === 'none') {
+            if ($requirePdfProvider) {
+                // PDF-required orders must NEVER silently fail over to non-PDF providers.
+                $fallbackCandidates = [];
+            } elseif ($fallback === 'none') {
                 $fallbackCandidates = [];
             } elseif ($primary === '2sureverify' && $isInstantBvnSku) {
                 $fallbackCandidates = array_values(array_unique(array_filter(
@@ -455,7 +458,10 @@ class VerificationController
             $autoFallback = filter_var($autoFallbackRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
             $autoFallback = $autoFallback === null ? true : $autoFallback;
             $cfgFb = strtolower(trim((string)($integ['fallback_identity_provider'] ?? '')));
-            if ($primary === '2sureverify' && $isInstantNinSku) {
+            if ($requirePdfProvider) {
+                // Never silently fail over a PDF-required order to TheGreenDome or Veripine (no PDF slip output).
+                $fallbackCandidates = $primary === '2sureverify' ? [] : ['2sureverify'];
+            } elseif ($primary === '2sureverify' && $isInstantNinSku) {
                 if ($cfgFb === 'none') {
                     $fallbackCandidates = [];
                 } elseif ($skLower === 'vnin_verification') {
@@ -466,12 +472,6 @@ class VerificationController
                         static fn (string $c): bool => $c !== '' && $c !== 'none'
                     )));
                 }
-            } elseif ($requirePdfProvider) {
-                $fallbackCandidates = match ($primary) {
-                    'veripine' => ['2sureverify', 'thegreendome'],
-                    'thegreendome' => ['2sureverify'],
-                    default => $tgdSupported ? ['thegreendome'] : [],
-                };
             } else {
                 $fallbackCandidates = array_values(array_unique(array_filter(
                     [$cfgFb !== '' ? $cfgFb : ($primary === '2sureverify' ? 'veripine' : '2sureverify'), '2sureverify', 'thegreendome', 'veripine'],
@@ -497,9 +497,11 @@ class VerificationController
         }
         // If configured primary is unconfigured/inactive, fall back to any active configured identity adapter
         if (empty($chain)) {
-            $candidates = ($isInstantNinSku || $isInstantBvnSku)
-                ? ['2sureverify', 'thegreendome', 'veripine']
-                : ($requirePdfProvider ? ['2sureverify', 'thegreendome'] : ['2sureverify', 'veripine', 'thegreendome']);
+            $candidates = $requirePdfProvider
+                ? ['2sureverify']
+                : (($isInstantNinSku || $isInstantBvnSku)
+                    ? ['2sureverify', 'thegreendome', 'veripine']
+                    : ['2sureverify', 'veripine', 'thegreendome']);
             foreach ($candidates as $cand) {
                 if (!empty($usableFallback[$cand])) {
                     $chain[] = $cand;
@@ -878,6 +880,9 @@ class VerificationController
 
         $resultMeta = ResultDocumentService::formatResultMetadata($this->db, $record, 'verification', $isAdmin);
         $record = array_merge($record, $resultMeta);
+        if (!$isAdmin) {
+            unset($record['provider']);
+        }
         $record['has_result_document'] = !empty($resultMeta['has_result_document']);
         $record['has_original_pdf'] = !empty($resultMeta['has_result_document']) || $hasLegacyPdf;
         if (!$customerResultReleased) {
@@ -2042,6 +2047,8 @@ class VerificationController
             $lastErrorMsg = 'Upstream identity verification failed.';
             $primaryErrorMsg = null;
             $attemptErrors = [];
+            $failoverTrace = [];
+            $origProviderId = $providerChain[0] ?? $usedProvider;
 
             foreach ($providerChain as $idx => $candidateProv) {
                 $usedProvider = $candidateProv;
@@ -2065,12 +2072,15 @@ class VerificationController
                     }
                 }
                 $attemptPayload = $payload;
-                if ($idx > 0) {
-                    $attemptPayload['reference'] = $reference . '_FB' . $idx;
-                }
+                $attemptRef = $idx > 0 ? ($reference . '_FB' . $idx) : $reference;
+                $attemptPayload['reference'] = $attemptRef;
                 $attemptRes = $candidateAdapter->verify($candEndpoint, $attemptPayload);
                 $candStatusLower = strtolower((string)($attemptRes['status'] ?? ''));
-                $attemptOk = (!isset($attemptRes['success']) || (bool)$attemptRes['success'] === true)
+                $candUncertain = !empty($attemptRes['uncertain_outcome'])
+                    || (array_key_exists('pre_acceptance_failure', $attemptRes) && empty($attemptRes['pre_acceptance_failure']) && empty($attemptRes['success']) && empty($attemptRes['pending']));
+
+                $attemptOk = !$candUncertain
+                    && (!isset($attemptRes['success']) || (bool)$attemptRes['success'] === true)
                     && empty($attemptRes['is_simulated'])
                     && !in_array($candStatusLower, ['failed', 'error', 'not_found', 'no_record', 'rejected'], true);
 
@@ -2079,10 +2089,37 @@ class VerificationController
                     || in_array($candStatusLower, ['pending', 'processing', 'queued', 'submitted', 'in_progress'], true)
                 );
 
+                if ($candUncertain) {
+                    // Timeout / malformed / non-JSON: NEVER resubmit to another provider and NEVER auto-refund!
+                    $failoverTrace[] = [
+                        'original_provider' => $origProviderId,
+                        'selected_provider' => $candidateProv,
+                        'attempt_reference' => $attemptRef,
+                        'attempt_status' => 'uncertain_pending_reconciliation',
+                        'reason' => (string)($attemptRes['diagnostic_message'] ?? $attemptRes['message'] ?? 'Uncertain upstream response'),
+                        'final_provider' => $candidateProv,
+                        'api_cost' => 0.0,
+                    ];
+                    $attemptRes['pending'] = true;
+                    $attemptRes['uncertain_outcome'] = true;
+                    $attemptRes['provider_status'] = 'unknown_pending_reconciliation';
+                    $attemptRes['message'] = Security::ERR_COMM_UNKNOWN;
+                    $providerPending = $attemptRes;
+                    break;
+                }
+
                 if ($attemptOk) {
                     $candidateNormalized = $this->extractNormalizedIdentity($attemptRes, $isBvnVerification, $isNinVerification);
                     $hasSubstantive = $this->hasSubstantiveIdentityData($candidateNormalized, $isBvnVerification);
                     if ($isAsyncAccepted || ($isAsyncRoute && !$hasSubstantive)) {
+                        $failoverTrace[] = [
+                            'original_provider' => $origProviderId,
+                            'selected_provider' => $candidateProv,
+                            'attempt_reference' => $attemptRef,
+                            'attempt_status' => 'accepted_pending',
+                            'reason' => $idx > 0 ? 'Previous provider pre-acceptance failure' : 'Primary dispatch',
+                            'final_provider' => $candidateProv,
+                        ];
                         $providerPending = $attemptRes;
                         break;
                     }
@@ -2094,12 +2131,29 @@ class VerificationController
                 }
 
                 if ($attemptOk) {
+                    $failoverTrace[] = [
+                        'original_provider' => $origProviderId,
+                        'selected_provider' => $candidateProv,
+                        'attempt_reference' => $attemptRef,
+                        'attempt_status' => 'completed',
+                        'reason' => $idx > 0 ? 'Previous provider pre-acceptance failure' : 'Primary dispatch',
+                        'final_provider' => $candidateProv,
+                    ];
                     $providerResult = $attemptRes;
                     break;
                 }
                 $rawCandMsg = trim((string)($attemptRes['message'] ?? 'Verification failed'));
                 $candCode = (int)($attemptRes['code'] ?? 502);
                 $attemptErrors[] = "[{$candidateProv} HTTP {$candCode}] {$rawCandMsg}";
+                $failoverTrace[] = [
+                    'original_provider' => $origProviderId,
+                    'selected_provider' => $candidateProv,
+                    'attempt_reference' => $attemptRef,
+                    'attempt_status' => 'failed_pre_acceptance',
+                    'http_code' => $candCode,
+                    'reason' => mb_substr($rawCandMsg, 0, 240),
+                    'final_provider' => null,
+                ];
 
                 $candidateMsg = $rawCandMsg;
                 if ($idx === 0 && $candidateMsg !== '') {
@@ -2125,9 +2179,10 @@ class VerificationController
 
             if ($providerPending !== null) {
                 $nestedP = is_array($providerPending['data'] ?? null) ? $providerPending['data'] : [];
+                $isPendingUncertain = !empty($providerPending['uncertain_outcome']);
                 $provRef = trim((string)($providerPending['reference'] ?? $nestedP['reference'] ?? $reference));
                 $provTxId = trim((string)($providerPending['provider_transaction_id'] ?? $providerPending['transaction_id'] ?? $nestedP['transaction_id'] ?? ''));
-                $provStat = trim((string)($providerPending['provider_status'] ?? $providerPending['status'] ?? 'pending'));
+                $provStat = trim((string)($providerPending['provider_status'] ?? $providerPending['status'] ?? ($isPendingUncertain ? 'unknown_pending_reconciliation' : 'pending')));
                 $costExtractionPending = ProviderCostExtractor::extract(
                     $usedProvider,
                     $providerPending,
@@ -2135,20 +2190,33 @@ class VerificationController
                     $cost,
                     $orderMeta
                 );
-                $estCost = (float)$costExtractionPending['external_provider_cost'];
+                $estCost = $isPendingUncertain ? 0.0 : (float)$costExtractionPending['external_provider_cost'];
                 $normPending = StatusNormalizationService::normalizeFromProvider($provStat, ['pending' => true]);
+                $rawPendingForHist = $providerPending['raw'] ?? $providerPending;
+                if (!is_array($rawPendingForHist)) {
+                    $rawPendingForHist = ['raw_value' => (string)$rawPendingForHist];
+                }
+                if ($isPendingUncertain) {
+                    $rawPendingForHist['_uncertain_outcome'] = true;
+                }
+                if (!empty($failoverTrace)) {
+                    $rawPendingForHist['_failover_trace'] = $failoverTrace;
+                }
                 $sanitizedPendingResp = ProviderResponseSanitizer::appendEventHistory(
                     null,
-                    'initial_submit',
-                    $providerPending['raw'] ?? $providerPending,
+                    $isPendingUncertain ? 'initial_submit_uncertain' : 'initial_submit',
+                    $rawPendingForHist,
                     $provStat !== '' ? $provStat : 'pending'
                 );
 
                 $pendingSnapshot = [
                     'status' => 'pending',
                     'pending' => true,
+                    'pending_reconciliation' => $isPendingUncertain,
                     'fulfilment_mode' => $orderMeta['fulfilment_mode'],
-                    'message' => trim((string)($providerPending['message'] ?? 'Request submitted and awaiting registry completion.')),
+                    'message' => $isPendingUncertain
+                        ? Security::ERR_COMM_UNKNOWN
+                        : trim((string)($providerPending['message'] ?? 'Request submitted and awaiting registry completion.')),
                     'provider_reference' => $provRef,
                     'provider_transaction_id' => $provTxId !== '' ? $provTxId : null,
                 ];
@@ -2285,10 +2353,17 @@ class VerificationController
             $provRefCompleted = trim((string)($providerResult['reference'] ?? $reference));
             $provTxCompleted = trim((string)($providerResult['provider_transaction_id'] ?? $providerResult['transaction_id'] ?? ''));
             $provStatCompleted = trim((string)($providerResult['provider_status'] ?? $providerResult['status'] ?? 'completed'));
+            $rawCompletedForHist = $providerResult['raw'] ?? $providerResult;
+            if (!is_array($rawCompletedForHist)) {
+                $rawCompletedForHist = ['raw_value' => (string)$rawCompletedForHist];
+            }
+            if (!empty($failoverTrace)) {
+                $rawCompletedForHist['_failover_trace'] = $failoverTrace;
+            }
             $sanitizedSyncResp = ProviderResponseSanitizer::appendEventHistory(
                 null,
                 'initial_submit',
-                $providerResult['raw'] ?? $providerResult,
+                $rawCompletedForHist,
                 $provStatCompleted !== '' ? $provStatCompleted : 'completed'
             );
 
@@ -2309,6 +2384,8 @@ class VerificationController
                         'id' => $recordId,
                         'user_id' => (string)$user['id'],
                         'reference' => $reference,
+                        'provider' => $usedProvider,
+                        'service_key' => $serviceKey,
                         'provider_reference' => $provRefCompleted,
                         'result_document_id' => null,
                     ],
@@ -2495,7 +2572,13 @@ class VerificationController
                 'has_result_document' => $hasResultDoc,
                 'result_document' => $resultMeta['result_document'] ?? null,
                 'result_availability_state' => $resultMeta['result_availability_state'] ?? ($hasOriginalPdf ? 'document_available' : 'result_available'),
+                'result_availability_message' => $resultMeta['result_availability_message'] ?? null,
                 'result_retrieval_status' => $storedVerifDoc !== null ? 'ready' : $pdfRetrievalStatus,
+                'document_status' => $resultMeta['document_status'] ?? ($storedVerifDoc !== null ? ResultDocumentService::DOC_STATUS_AVAILABLE : $pdfRetrievalStatus),
+                'document_status_label' => $resultMeta['document_status_label'] ?? null,
+                'document_status_message' => $resultMeta['document_status_message'] ?? null,
+                'provider_supports_slip' => $resultMeta['provider_supports_slip'] ?? ResultDocumentService::providerSupportsOfficialDocument($usedProvider, $serviceKey, 'verification'),
+                'document_type' => $resultMeta['document_type'] ?? 'none',
                 'verified_at' => $verifiedAt,
                 'result' => $customerSafeResult,
                 'service' => [
@@ -2663,8 +2746,8 @@ class VerificationController
         $isAdmin = Auth::isAdmin($user) && (Auth::hasPermission($user, 'services') || Auth::hasPermission($user, 'manual_fulfilment'));
 
         $selectCols = $isAdmin
-            ? 'id, user_id, type, service_key, search_value, provider, cost, provider_cost, internal_fulfilment_cost, fulfilment_mode, sla_due_at, result_document_id, result_source, provider_tracking_id, result_payload, result_retrieval_status, result_retrieval_error, result_retrieved_at, awaiting_admin_review, provider_status, provider_response, normalized_status, supporting_documents, requested_corrections, clarification_deadline, additional_info_history, document_review_checklist, assigned_to, assigned_by, assigned_staff_name, assigned_at, assignment_accepted_at, claimed_by, claimed_at, result_verification_status, result_verified_by, result_verified_at, result_verification_notes, completion_approved_by, completion_approved_at, cancelled_at, cancelled_by, cancellation_reason, admin_notes, status, reference, slip_type, has_slip, result_data as result, created_at, completed_at, updated_at'
-            : 'id, user_id, type, service_key, search_value, cost, fulfilment_mode, sla_due_at, result_document_id, result_source, provider_tracking_id, result_payload, result_retrieval_status, result_retrieved_at, result_verification_status, normalized_status, supporting_documents, requested_corrections, clarification_deadline, additional_info_history, document_review_checklist, cancelled_at, cancellation_reason, status, reference, slip_type, has_slip, result_data as result, created_at, completed_at, updated_at';
+            ? 'id, user_id, type, service_key, search_value, provider, provider_reference, cost, provider_cost, internal_fulfilment_cost, fulfilment_mode, sla_due_at, result_document_id, result_source, provider_tracking_id, result_payload, result_retrieval_status, result_retrieval_error, result_retrieved_at, awaiting_admin_review, provider_status, provider_response, normalized_status, supporting_documents, requested_corrections, clarification_deadline, additional_info_history, document_review_checklist, assigned_to, assigned_by, assigned_staff_name, assigned_at, assignment_accepted_at, claimed_by, claimed_at, result_verification_status, result_verified_by, result_verified_at, result_verification_notes, completion_approved_by, completion_approved_at, cancelled_at, cancelled_by, cancellation_reason, admin_notes, status, reference, slip_type, has_slip, result_data as result, created_at, completed_at, updated_at'
+            : 'id, user_id, type, service_key, search_value, provider, cost, fulfilment_mode, sla_due_at, result_document_id, result_source, provider_tracking_id, result_payload, result_retrieval_status, result_retrieved_at, result_verification_status, normalized_status, supporting_documents, requested_corrections, clarification_deadline, additional_info_history, document_review_checklist, cancelled_at, cancellation_reason, status, reference, slip_type, has_slip, result_data as result, created_at, completed_at, updated_at';
 
         $whereSql = 'WHERE user_id = :uid ';
         $params = ['uid' => $user['id']];
@@ -3036,6 +3119,8 @@ class VerificationController
                                 'id' => (string)$record['id'],
                                 'user_id' => (string)$record['user_id'],
                                 'reference' => (string)$record['reference'],
+                                'provider' => (string)($record['provider'] ?? ''),
+                                'service_key' => (string)($record['service_key'] ?? ''),
                                 'provider_reference' => $provRef,
                                 'result_document_id' => $record['result_document_id'] ?? null,
                             ],
@@ -3195,7 +3280,13 @@ class VerificationController
                         'has_result_document' => $hasResultDoc,
                         'result_document' => $asyncMeta['result_document'] ?? null,
                         'result_availability_state' => $asyncMeta['result_availability_state'] ?? ($hasOriginalPdf ? 'document_available' : 'result_available'),
+                        'result_availability_message' => $asyncMeta['result_availability_message'] ?? null,
                         'result_retrieval_status' => $storedAsyncDoc !== null ? 'ready' : $asyncPdfStatus,
+                        'document_status' => $asyncMeta['document_status'] ?? ($storedAsyncDoc !== null ? ResultDocumentService::DOC_STATUS_AVAILABLE : $asyncPdfStatus),
+                        'document_status_label' => $asyncMeta['document_status_label'] ?? null,
+                        'document_status_message' => $asyncMeta['document_status_message'] ?? null,
+                        'provider_supports_slip' => $asyncMeta['provider_supports_slip'] ?? ResultDocumentService::providerSupportsOfficialDocument((string)($record['provider'] ?? ''), (string)($record['service_key'] ?? ''), 'verification'),
+                        'document_type' => $asyncMeta['document_type'] ?? 'none',
                     ], 'Verification completed successfully!');
                     return;
                 }
@@ -3865,8 +3956,9 @@ class VerificationController
         $isStaff = Auth::isAdmin($user) && (Auth::hasPermission($user, 'services') || Auth::hasPermission($user, 'manual_fulfilment'));
 
         $record = $this->db->fetchOne(
-            'SELECT id, user_id, type, service_key, reference, status, result_document_id, result_data,
-                    fulfilment_mode, provider, assigned_to, claimed_by, result_verification_status, awaiting_admin_review
+            'SELECT id, user_id, type, service_key, reference, provider_reference, status, result_document_id, result_data,
+                    fulfilment_mode, provider, assigned_to, claimed_by, result_verification_status, awaiting_admin_review,
+                    result_retrieval_status, result_retrieval_error, result_retrieved_at
              FROM verification_records WHERE id = :id OR reference = :ref LIMIT 1',
             ['id' => $id, 'ref' => $id]
         );
@@ -3905,6 +3997,48 @@ class VerificationController
         $extracted = is_array($decoded) ? ResultDocumentService::extractProviderResult($decoded) : ['extracted_files' => [], 'result_urls' => []];
         $binary = null;
 
+        // If stored result_data still carries a valid provider PDF/URL, persist it once privately so future reads stream from disk.
+        $recProv = strtolower(trim((string)($record['provider'] ?? '')));
+        if (is_array($decoded) && (!empty($extracted['extracted_files']) || !empty($extracted['result_urls']))) {
+            try {
+                $hdrs = ($recProv === '2sureverify' && class_exists(TwoSureVerifyAdapter::class))
+                    ? (new TwoSureVerifyAdapter())->getAuthHeaders()
+                    : [];
+                $lazySync = ResultDocumentService::syncVerificationPdfFromProvider(
+                    $this->db,
+                    [
+                        'id' => (string)$record['id'],
+                        'user_id' => (string)$record['user_id'],
+                        'reference' => (string)($record['reference'] ?: $record['id']),
+                        'provider' => $recProv,
+                        'service_key' => (string)($record['service_key'] ?? ''),
+                        'provider_reference' => (string)($record['provider_reference'] ?? $record['reference'] ?? ''),
+                        'result_document_id' => null,
+                    ],
+                    $decoded,
+                    $hdrs,
+                    true
+                );
+                if (!empty($lazySync['document']['id'])) {
+                    $this->db->execute(
+                        'UPDATE verification_records
+                         SET result_document_id = :docid, result_source = :rsrc, has_slip = 1,
+                             result_retrieval_status = "ready", result_retrieval_error = NULL, result_retrieved_at = NOW()
+                         WHERE id = :id',
+                        [
+                            'docid' => $lazySync['document']['id'],
+                            'rsrc' => $lazySync['document']['document_source'] ?? 'provider_base64',
+                            'id' => $record['id'],
+                        ]
+                    );
+                    ResultDocumentService::streamResultDocument($this->db, $user, 'verification', (string)$record['id'], $forceDownload);
+                    return;
+                }
+            } catch (Throwable $lazyEx) {
+                Security::logPrivateError('VerificationPdfLazyPersist', $lazyEx, ['record_id' => $record['id']]);
+            }
+        }
+
         foreach ($extracted['extracted_files'] ?? [] as $ef) {
             if (!empty($ef['base64']) && is_string($ef['base64'])) {
                 $validated = ResultDocumentService::decodeAndValidatePdfBase64($ef['base64'], (string)($ef['mime'] ?? 'application/pdf'));
@@ -3916,7 +4050,6 @@ class VerificationController
         }
 
         if ($binary === null && !empty($extracted['result_urls'])) {
-            $recProv = strtolower(trim((string)($record['provider'] ?? '2sureverify')));
             $adapter = $recProv === 'thegreendome'
                 ? new TheGreenDomeAdapter()
                 : new TwoSureVerifyAdapter();
@@ -3931,6 +4064,9 @@ class VerificationController
         }
 
         if ($binary === null) {
+            if (!ResultDocumentService::providerSupportsOfficialDocument($recProv, (string)($record['service_key'] ?? ''), 'verification')) {
+                Response::notFound('The verification provider for this order does not issue a downloadable PDF slip. Your verified record details remain available in the report view.');
+            }
             Response::notFound('The official PDF slip is not available for this record.');
         }
 

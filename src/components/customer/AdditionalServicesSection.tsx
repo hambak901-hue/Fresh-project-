@@ -504,8 +504,10 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
         'ipe_clearance',
         'nin_personalization',
         'nin_personalization_2',
+        'nin_express_personalization',
         'personalization',
         'personalization_2',
+        'express_personalization',
       ].includes(selectedService.service_key)
   );
   const trackingFieldKey = useMemo(() => {
@@ -1396,10 +1398,14 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                     ? 'Select the validation issue type, provide the exact 11-digit NIN or Tracking ID, and verify all details carefully before authorizing.'
                     : selectedService.service_key === 'ipe_clearance'
                     ? 'Enter one or multiple NIMC Tracking IDs (up to 100, separated by commas or newlines) to run IPE clearance and recover cleared identity records.'
-                    : selectedService.service_key.startsWith('nin_personalization')
-                    ? `Choose your preferred Personalisation processing tier (${visibleCatalogServices
-                        .map(s => `${s.name}: ₦${getEffectiveAdditionalCharge(s).toLocaleString('en-NG')}`)
-                        .join(' · ')}) and enter one or multiple Tracking IDs (up to 100).`
+                    : selectedService.service_key.includes('personalization')
+                    ? effectiveProviderIdLower === 'thegreendome'
+                      ? `Choose your preferred Personalisation option (${visibleCatalogServices
+                          .map(s => `${s.name}: ₦${getEffectiveAdditionalCharge(s).toLocaleString('en-NG')}`)
+                          .join(' · ')}) and enter one or multiple Tracking IDs (up to 100). Note: returns personalisation details only (no downloadable PDF slip).`
+                      : `Choose your preferred Personalisation processing tier (${visibleCatalogServices
+                          .map(s => `${s.name}: ₦${getEffectiveAdditionalCharge(s).toLocaleString('en-NG')}`)
+                          .join(' · ')}) and enter one or multiple Tracking IDs (up to 100).`
                     : selectedService.description || 'Complete every required field carefully before authorizing your request.'
                 }
                 exampleLabel={selectedService.service_key.includes('ipe') || selectedService.service_key.includes('personalization') ? 'Tracking ID Format' : 'Service Turnaround'}

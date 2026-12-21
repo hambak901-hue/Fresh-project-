@@ -4,7 +4,7 @@
  * and optional server-side phone validation.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { api } from '../../../lib/api';
 import { analyzeNigerianPhone, CarrierCode } from './types';
 import { AlertCircle, CheckCircle2, Loader2, RefreshCw } from 'lucide-react';
@@ -20,6 +20,7 @@ interface TelecomPhoneFieldProps {
   useServerValidation?: boolean;
   placeholder?: string;
   helperText?: string;
+  disabled?: boolean;
 }
 
 export const TelecomPhoneField: React.FC<TelecomPhoneFieldProps> = ({
@@ -33,9 +34,12 @@ export const TelecomPhoneField: React.FC<TelecomPhoneFieldProps> = ({
   useServerValidation = false,
   placeholder = '0803 123 4567 or +234 803 123 4567',
   helperText,
+  disabled = false,
 }) => {
+  const inputId = useId();
   const analysis = analyzeNigerianPhone(value);
   const [validating, setValidating] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
   const [serverResult, setServerResult] = useState<{
     valid: boolean;
     matches_network: boolean;
@@ -46,11 +50,13 @@ export const TelecomPhoneField: React.FC<TelecomPhoneFieldProps> = ({
   useEffect(() => {
     if (!useServerValidation || value.replace(/\D+/g, '').length < 10) {
       setServerResult(null);
+      setServerError(null);
       return;
     }
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       setValidating(true);
+      setServerError(null);
       try {
         const res = await api.validateTelecomPhone(selectedNetwork, value, ported);
         if (!cancelled) {
@@ -61,12 +67,20 @@ export const TelecomPhoneField: React.FC<TelecomPhoneFieldProps> = ({
             message: res.message,
           });
         }
-      } catch {
-        if (!cancelled) setServerResult(null);
+      } catch (err: any) {
+        if (!cancelled) {
+          setServerResult(null);
+          const status = Number(err?.statusCode);
+          if (status === 401 || status === 403) {
+            setServerError('Session expired — please sign in again for live number validation.');
+          } else {
+            setServerError('Live number validation is currently unreachable; using local prefix check.');
+          }
+        }
       } finally {
         if (!cancelled) setValidating(false);
       }
-    }, 300);
+    }, 350);
 
     return () => {
       cancelled = true;
@@ -75,20 +89,27 @@ export const TelecomPhoneField: React.FC<TelecomPhoneFieldProps> = ({
   }, [value, selectedNetwork, ported, useServerValidation]);
 
   const isValid = serverResult ? serverResult.valid : analysis.valid;
+  const serverRejected = Boolean(serverResult && !serverResult.valid);
   const detectedNetwork = serverResult?.detected_network ?? analysis.detectedNetwork;
-  const networkMismatch = isValid && detectedNetwork !== null && detectedNetwork !== selectedNetwork;
+  const networkMismatch =
+    isValid &&
+    ((serverResult && !serverResult.matches_network) ||
+      (detectedNetwork !== null && detectedNetwork !== selectedNetwork));
 
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+        <label
+          htmlFor={inputId}
+          className="block text-xs font-semibold text-slate-700 dark:text-slate-300"
+        >
           {label}
         </label>
-        {analysis.valid && analysis.normalized !== value.trim() && (
+        {analysis.valid && analysis.normalized !== value.trim() && !disabled && (
           <button
             type="button"
             onClick={() => onChange(analysis.normalized)}
-            className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline font-mono tabular-nums"
+            className="text-[11px] font-semibold text-blue-700 dark:text-blue-400 hover:underline font-mono tabular-nums focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 rounded"
           >
             Format as {analysis.normalized}
           </button>
@@ -96,15 +117,17 @@ export const TelecomPhoneField: React.FC<TelecomPhoneFieldProps> = ({
       </div>
 
       <input
+        id={inputId}
         type="tel"
         inputMode="tel"
+        disabled={disabled}
         value={value}
         onChange={(e) => {
           onChange(e.target.value);
           if (ported) onPortedChange(false);
         }}
         placeholder={placeholder}
-        className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:border-blue-600 dark:focus:border-emerald-500 focus:ring-2 focus:ring-blue-600/15 dark:focus:ring-emerald-500/20 text-sm font-mono text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none transition tabular-nums"
+        className="w-full min-h-[46px] px-4 py-3 rounded-xl bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 focus:border-blue-600 dark:focus:border-emerald-500 focus:ring-2 focus:ring-blue-600/15 dark:focus:ring-emerald-500/20 text-sm font-mono text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 outline-none transition tabular-nums disabled:opacity-50"
         required
       />
 
@@ -119,21 +142,34 @@ export const TelecomPhoneField: React.FC<TelecomPhoneFieldProps> = ({
         </div>
       )}
 
-      {value.trim().length > 0 && !analysis.valid && (
+      {value.trim().length > 0 && (!analysis.valid || serverRejected) && (
         <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-300 flex items-start gap-2">
           <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-          <span>{analysis.reason}</span>
+          <span>
+            {serverRejected
+              ? serverResult?.message || analysis.reason || 'Number could not be validated.'
+              : analysis.reason}
+          </span>
         </div>
       )}
 
+      {serverError && analysis.valid && (
+        <p className="text-[11px] text-amber-700 dark:text-amber-400">{serverError}</p>
+      )}
+
       {isValid && !networkMismatch && (
-        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>
-              Valid <strong className="font-mono tabular-nums">{analysis.normalized}</strong> ({selectedNetwork}
-              {detectedNetwork ? ` • prefix matches ${detectedNetwork}` : ''})
-            </span>
+        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 text-xs text-emerald-800 dark:text-emerald-300 flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            <div>
+              <span>
+                Valid <strong className="font-mono tabular-nums">{analysis.normalized}</strong> ({selectedNetwork}
+                {detectedNetwork ? ` · prefix matches ${detectedNetwork}` : ''})
+              </span>
+              <p className="text-[11px] opacity-80 mt-0.5">
+                Prefix check confirms format only and does not guarantee live line status.
+              </p>
+            </div>
           </div>
         </div>
       )}

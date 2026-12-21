@@ -924,6 +924,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     'nin_validation', 'validation',
     'nin_personalization', 'personalization',
     'nin_personalization_2', 'personalization_2',
+    'nin_express_personalization', 'express_personalization',
   ]);
 
   const VERIPINE_SUPPORTED_KEYS = new Set([
@@ -945,11 +946,19 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
     nin_personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
     personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
+    nin_express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 0 },
+    express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 0 },
   };
 
   const resolveMappedProviderSpec = (providerId: string, serviceKey: string) => {
     const pid = String(providerId || '').trim().toLowerCase();
     const sk = String(serviceKey || '').trim().toLowerCase();
+    if (
+      ['nin_express_personalization', 'express_personalization', 'expresspersonalization'].includes(sk) &&
+      pid !== 'thegreendome'
+    ) {
+      return null;
+    }
     if (pid === 'thegreendome' && !THEGREENDOME_SUPPORTED_KEYS.has(sk)) {
       return null;
     }
@@ -977,6 +986,12 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     const sk = String(srv.key || srv.service_key || '').trim().toLowerCase();
     const cat = String(srv.category || srv.category_code || '').trim().toLowerCase();
     if (!sk) return true;
+    if (
+      ['nin_express_personalization', 'express_personalization', 'expresspersonalization'].includes(sk) &&
+      !['thegreendome', 'hambak_manual'].includes(pid)
+    ) {
+      return false;
+    }
     if (pid === 'thegreendome') {
       const blockedCats = new Set(['nin_modification', 'bvn_modification', 'enrolment', 'nin_enrolment', 'bvn_enrolment', 'printing']);
       if (blockedCats.has(cat)) return false;
@@ -2569,10 +2584,16 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                       </div>
                     </div>
                     {provider.id === 'thegreendome' && (
-                      <div className="bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-500/20 rounded-xl p-3 text-[11px] text-slate-700 dark:text-slate-300 space-y-1">
-                        <div className="font-semibold text-indigo-800 dark:text-indigo-300">Supported TheGreenDome Endpoints (OpenAPI 3.0)</div>
+                      <div className="bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/80 dark:border-indigo-500/20 rounded-xl p-3 text-[11px] text-slate-700 dark:text-slate-300 space-y-1.5">
+                        <div className="font-semibold text-indigo-800 dark:text-indigo-300">Documented TheGreenDome Endpoints (OpenAPI 3.0)</div>
                         <div className="font-mono text-[10px] text-slate-600 dark:text-slate-400">
-                          /bvn/ (₦55) &bull; /nin/ (₦90) &bull; /phone/ (₦80) &bull; /demographic/ (₦90) &bull; /ipe/ (₦295) &bull; /validation/ (₦350) &bull; /personalization/ (₦140) + 3 Free Webhooks
+                          /bvn/ (₦55) &bull; /nin/ (₦90) &bull; /phone/ (₦80) &bull; /demographic/ (₦90) &bull; /ipe/ (₦295) &bull; /validation/ (₦350) &bull; /personalization/ (₦140)
+                        </div>
+                        <div className="text-[10px] text-slate-600 dark:text-slate-400">
+                          Verified free status checks: <span className="font-mono">/ipe/ipe-webhook.php</span>, <span className="font-mono">/validation/check.php</span> (docs&rsquo; <span className="font-mono">/validation/val-webhook.php</span> returns 404), <span className="font-mono">/personalization/personalization_check.php</span>.
+                        </div>
+                        <div className="text-[10px] text-amber-700 dark:text-amber-300">
+                          Express Personalisation is not in the supplied OpenAPI docs and remains inactive until endpoint &amp; wholesale cost are confirmed.
                         </div>
                       </div>
                     )}

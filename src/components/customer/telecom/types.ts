@@ -23,7 +23,115 @@ export type CarrierCode = 'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE';
 
 export type WorkflowStep = 'form' | 'review' | 'result' | 'receipt';
 
-export type ExecutionOutcome = 'processing' | 'successful' | 'pending' | 'failed';
+export type ExecutionOutcome = 'processing' | 'successful' | 'pending' | 'failed' | 'refunded';
+
+export type CatalogLoadStatus =
+  | 'idle'
+  | 'loading'
+  | 'ready'
+  | 'empty'
+  | 'unavailable'
+  | 'error'
+  | 'auth_expired'
+  | 'invalid';
+
+export interface CatalogStatusInfo {
+  status: CatalogLoadStatus;
+  message?: string;
+  httpStatus?: number;
+}
+
+export interface ServiceAvailabilityInfo {
+  available: boolean;
+  status:
+    | 'available'
+    | 'loading'
+    | 'empty'
+    | 'out_of_stock'
+    | 'unavailable'
+    | 'error'
+    | 'auth_expired'
+    | 'info';
+  label: string;
+  reason?: string;
+}
+
+export interface AirtimeDraft {
+  network: CarrierCode;
+  phone: string;
+  ported: boolean;
+  amount: number;
+}
+
+export interface DataDraft {
+  network: CarrierCode;
+  category: string;
+  selectedPlanId: string;
+  phone: string;
+  ported: boolean;
+}
+
+export interface AirtimePinDraft {
+  network: CarrierCode;
+  selectedId: string;
+  quantity: number;
+  businessName: string;
+}
+
+export interface DataPinDraft {
+  network: CarrierCode;
+  selectedId: string;
+  quantity: number;
+  businessName: string;
+}
+
+export interface AirtimeSwapDraft {
+  network: CarrierCode;
+  phone: string;
+  ported: boolean;
+  amount: number;
+  payoutMethod: 'wallet' | 'bank';
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+}
+
+export interface CableDraft {
+  provider: string;
+  smartcardNumber: string;
+  selectedPkgId: string;
+}
+
+export interface ElectricityDraft {
+  discoId: string;
+  meterType: 'prepaid' | 'postpaid';
+  meterNumber: string;
+  amount: number;
+}
+
+export interface ExamDraft {
+  examId: string;
+  quantity: number;
+}
+
+export interface BulkSmsDraft {
+  senderId: string;
+  senderEdited: boolean;
+  recipientsText: string;
+  message: string;
+}
+
+export interface TelecomDraftStore {
+  airtime: AirtimeDraft;
+  data: DataDraft;
+  airtime_pin: AirtimePinDraft;
+  data_pin: DataPinDraft;
+  airtime_swap: AirtimeSwapDraft;
+  cable: CableDraft;
+  electricity: ElectricityDraft;
+  exam: ExamDraft;
+  bulksms: BulkSmsDraft;
+}
 
 export interface CustomerAccountSnapshot {
   walletBalance: number;
@@ -92,6 +200,8 @@ export interface TransactionExecutionResult {
     recipientCount?: number;
   };
   requerySupported?: boolean;
+  warningBanner?: string;
+  receiptNote?: string;
 }
 
 export const CARRIERS: Array<{
@@ -276,3 +386,133 @@ export function createIdempotencyKey(prefix: string): string {
   return generateIdempotencyKey(prefix);
 }
 
+export const TELECOM_TAB_IDS: ReadonlySet<TelecomTab> = new Set<TelecomTab>([
+  'airtime',
+  'data',
+  'airtime_pin',
+  'data_pin',
+  'airtime_swap',
+  'cable',
+  'electricity',
+  'exam',
+  'bulksms',
+  'history',
+]);
+
+export function isValidTelecomTab(value: string | null | undefined): value is TelecomTab {
+  if (!value) return false;
+  return TELECOM_TAB_IDS.has(value.trim().toLowerCase() as TelecomTab);
+}
+
+export function createInitialTelecomDrafts(defaultCustomerName = ''): TelecomDraftStore {
+  return {
+    airtime: {
+      network: 'MTN',
+      phone: '',
+      ported: false,
+      amount: 1000,
+    },
+    data: {
+      network: 'MTN',
+      category: '',
+      selectedPlanId: '',
+      phone: '',
+      ported: false,
+    },
+    airtime_pin: {
+      network: 'MTN',
+      selectedId: '',
+      quantity: 1,
+      businessName: defaultCustomerName || 'HAMBAKTECH',
+    },
+    data_pin: {
+      network: 'MTN',
+      selectedId: '',
+      quantity: 1,
+      businessName: defaultCustomerName || 'HAMBAKTECH',
+    },
+    airtime_swap: {
+      network: 'MTN',
+      phone: '',
+      ported: false,
+      amount: 1000,
+      payoutMethod: 'wallet',
+      bankName: '',
+      accountNumber: '',
+      accountName: '',
+    },
+    cable: {
+      provider: 'GOTV',
+      smartcardNumber: '',
+      selectedPkgId: '',
+    },
+    electricity: {
+      discoId: '',
+      meterType: 'prepaid',
+      meterNumber: '',
+      amount: 2000,
+    },
+    exam: {
+      examId: '',
+      quantity: 1,
+    },
+    bulksms: {
+      senderId: '',
+      senderEdited: false,
+      recipientsText: '',
+      message: '',
+    },
+  };
+}
+
+export function classifyApiError(
+  err: unknown,
+  fallbackMessage = 'Unable to load service data. Please try again.'
+): CatalogStatusInfo {
+  const e = err && typeof err === 'object' ? (err as Record<string, any>) : null;
+  const httpStatus = Number(e?.statusCode);
+  const rawMsg = typeof e?.message === 'string' && e.message.trim() ? e.message.trim() : fallbackMessage;
+  if (httpStatus === 401 || httpStatus === 403) {
+    return {
+      status: 'auth_expired',
+      httpStatus,
+      message: 'Your session has expired or requires re-authentication. Please sign in again.',
+    };
+  }
+  return {
+    status: 'error',
+    httpStatus: Number.isFinite(httpStatus) ? httpStatus : undefined,
+    message: rawMsg,
+  };
+}
+
+export function normalizeOrderOutcome(
+  rawStatus?: string | null,
+  normalizedStatus?: string | null
+): Exclude<ExecutionOutcome, 'processing'> {
+  const candidate = String(normalizedStatus || rawStatus || '').trim().toLowerCase();
+  if (candidate === 'refunded' || candidate === 'reversed') return 'refunded';
+  if (candidate === 'successful' || candidate === 'completed' || candidate === 'delivered' || candidate === 'success') {
+    return 'successful';
+  }
+  if (
+    candidate === 'pending' ||
+    candidate === 'processing' ||
+    candidate === 'queued' ||
+    candidate === 'submitted' ||
+    candidate === 'awaiting_transfer'
+  ) {
+    return 'pending';
+  }
+  return 'failed';
+}
+
+export function formatOrderTimestamp(iso?: string | null): string {
+  if (!iso) return '—';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '—';
+  return dt.toLocaleString('en-NG', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+}

@@ -110,6 +110,9 @@ class IdentityNormalizationService
         $fullName = !empty($parts) ? implode(' ', $parts) : $nameOnCard;
 
         $nin = self::pickNonEmpty($m, ['nin', 'NIN']);
+        if ($nin === null && !$isBvnContext) {
+            $nin = self::pickNonEmpty($m, ['idNumber', 'id_number']);
+        }
         $bvn = self::pickNonEmpty($m, ['bvn', 'BVN']);
         if ($bvn === null && $isBvnContext) {
             $bvn = self::pickNonEmpty($m, ['idNumber', 'id_number']);

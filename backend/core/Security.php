@@ -284,6 +284,9 @@ class Security
     public const ERR_PROVIDER_WALLET = 'This service is temporarily unavailable. Please try again later, or contact support on WhatsApp for faster assistance.';
     public const ERR_PROVIDER_UNAVAILABLE = 'We could not process your request at this time. Please try again later, or contact support on WhatsApp for faster assistance.';
     public const ERR_PROVIDER_AUTH = 'This service is temporarily unavailable. Please contact support if the issue persists.';
+    public const ERR_COMM_UNKNOWN = 'We are currently verifying the status of your transaction with the service provider. Please check back shortly before retrying.';
+    public const ERR_SERVICE_UNAVAILABLE = 'This service is temporarily unavailable. Please try again later.';
+    public const ERR_NO_SUPPORTED_PROVIDER = 'This service is currently unavailable. Please contact support for assistance.';
     public const ERR_CUSTOMER_WALLET = 'Your wallet balance is insufficient to complete this transaction. Please fund your wallet and try again.';
     public const ERR_TXN_REFUNDED = 'Your transaction could not be completed. Your wallet has been refunded.';
     public const ERR_TXN_REFUND_PENDING = 'Your transaction could not be completed. Your refund is being processed. Please check your transaction history.';
@@ -295,6 +298,22 @@ class Security
     public const ERR_FORBIDDEN = "You don't have permission to access this feature.";
     public const ERR_NOT_FOUND = "We couldn't find what you were looking for.";
     public const ERR_GENERIC = 'Something went wrong while processing your request. Please try again shortly.';
+
+    /**
+     * Detect whether a message contains internal gateway, PHP, JSON, HTML, or provider jargon
+     * that must never be displayed directly to customers or persisted as customer-facing remarks.
+     */
+    public static function isInternalErrorMessage(?string $message): bool
+    {
+        $msg = trim((string)$message);
+        if ($msg === '') {
+            return false;
+        }
+        return preg_match(
+            '/(?:invalid\s+non-?json|non-?json\s+response|json\s+decode|malformed\s+json|upstream\s+configuration\s+error|configuration\s+error|s8v\s+credentials|gateway\s+(?:exception|error|timeout|returned|rejection)|provider\s+(?:endpoint|error|timeout|exception|returned|rejected|unavailable)|undefined\s+(?:index|array\s+key|variable|property)|php\s+(?:warning|notice|fatal|error|deprecated)|stack\s+trace|sqlstate|pdoexception|<!doctype\s+html|<html\b|<title>.*404|404\s+not\s+found|thegreendome|2sureverify|twosureverify|veripine|curl\s+(?:errno|error)|failed\s+to\s+open\s+stream|http\s*(?:4\d\d|5\d\d))/i',
+            $msg
+        ) === 1;
+    }
 
     public static function logPrivateError(string $scope, \Throwable|string $error, array $context = []): void
     {
@@ -454,13 +473,18 @@ class Security
             return self::ERR_DATA_UNAVAILABLE;
         }
 
-        // Normalize invalid payload / validation exception wording
-        if (preg_match('/\b(?:invalid\s+payload|malformed\s+json|json\s+decode|validation\s+exception)\b/i', $msg) === 1) {
+        // Normalize invalid/non-JSON gateway responses cleanly (never blame customer input)
+        if (preg_match('/\b(?:invalid\s+non-?json|non-?json\s+response|malformed\s+json|json\s+decode|unexpected\s+non-?json|s8v\s+credentials|upstream\s+configuration\s+error|configuration\s+error)\b|<!doctype\s+html|<html\b|<title>/i', $msg) === 1) {
+            return self::ERR_COMM_UNKNOWN;
+        }
+
+        // Normalize invalid customer payload / validation exception wording
+        if (preg_match('/\b(?:invalid\s+payload|validation\s+exception)\b/i', $msg) === 1) {
             return self::ERR_INVALID_INPUT;
         }
 
-        // Normalize generic backend / server / internal errors
-        if (preg_match('/\b(?:internal\s+server\s+error|server\s+error|backend\s+error|production\s+backend|uncaught\s+(?:exception|error|throwable)|fatal\s+error|stack\s+trace|exception\s+thrown)\b/i', $msg) === 1) {
+        // Normalize PHP notices/warnings/undefined indexes & generic backend/server/internal errors
+        if (preg_match('/\b(?:internal\s+server\s+error|server\s+error|backend\s+error|production\s+backend|uncaught\s+(?:exception|error|throwable)|fatal\s+error|php\s+(?:warning|notice|deprecated|error)|undefined\s+(?:index|array\s+key|variable|property)|stack\s+trace|exception\s+thrown|gateway\s+exception)\b/i', $msg) === 1) {
             return self::ERR_GENERIC;
         }
 
@@ -487,7 +511,7 @@ class Security
             '/\bbs_(?:live|test)_[a-z0-9]+/i',
             '/\b(?:api[_\s-]?key|secret[_\s-]?key|public[_\s-]?key|client[_\s-]?secret|client[_\s-]?id|bearer|authorization|webhook[_\s-]?hash|encryption[_\s-]?key|smtp|phpmailer)\b/i',
             '/\b(?:curl|guzzle|pdoexception|sqlstate|mariadb|mysql|syntax\s+error|stack\s+trace|uncaught|ssl|tls|socket|connection\s+(?:timed\s+out|refused|reset|failed)|could\s+not\s+resolve\s+host|empty\s+reply|failed\s+to\s+open\s+stream|errno\s*=?\s*\d+)\b/i',
-            '/\b(?:upstream|merchant\s+wallet|provider\s+(?:error|timeout|balance|wallet|rejected|failed|unavailable|status|api|route|cost|endpoint)|selected\s+provider|active\s+provider|api\s+(?:error|provider|route|cost|endpoint|key|credentials)|backend|fulfillment\s+endpoint|payment\s+gateway|gateway\s+(?:credentials|error|timeout|returned|rejection)|endpoint\s+(?:not\s+found|is\s+not)|internal_manual|webhook)\b/i',
+            '/\b(?:upstream|merchant\s+wallet|provider\s+(?:error|timeout|balance|wallet|rejected|failed|unavailable|status|api|route|cost|endpoint|exception)|selected\s+provider|active\s+provider|api\s+(?:error|provider|route|cost|endpoint|key|credentials)|backend|fulfillment\s+endpoint|payment\s+gateway|gateway\s+(?:credentials|error|timeout|returned|rejection|exception)|endpoint\s+(?:not\s+found|is\s+not)|internal_manual|webhook)\b/i',
             '/(?:\/home\/|\/var\/|\/app\/|\/usr\/|C:\\\\|\.php(?::\d+)?)/i',
             '/\b(?:table|column|duplicate\s+entry|foreign\s+key\s+constraint|integrity\s+constraint)\b/i',
             '/\bhttp\s*(?:4\d\d|5\d\d|status\s*\d+)\b/i',

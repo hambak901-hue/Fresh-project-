@@ -12,9 +12,12 @@
 import React, { useState } from 'react';
 import { useCms } from '../../../context/CmsContext';
 import { BrandLogo } from '../../common/BrandLogo';
+import { CarrierLogo } from './CarrierLogo';
 import {
+  CatalogStatusInfo,
   CustomerAccountSnapshot,
   formatNaira,
+  formatOrderTimestamp,
   ReviewDraft,
   TransactionExecutionResult,
   WorkflowStep,
@@ -125,7 +128,7 @@ export const TelecomStepProgress: React.FC<{
   const currentIdx = steps.findIndex((s) => s.key === step);
 
   return (
-    <div className="no-print grid grid-cols-2 sm:grid-cols-4 gap-2">
+    <nav aria-label="Transaction workflow steps" className="no-print grid grid-cols-2 sm:grid-cols-4 gap-2">
       {steps.map((s, idx) => {
         const isCurrent = s.key === step;
         const isDone = idx < currentIdx;
@@ -134,6 +137,7 @@ export const TelecomStepProgress: React.FC<{
         return (
           <div
             key={s.key}
+            aria-current={isCurrent ? 'step' : undefined}
             className={`px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center gap-2.5 transition ${
               isCurrent
                 ? 'bg-blue-700 dark:bg-emerald-600 border-blue-700 dark:border-emerald-600 text-white shadow-sm'
@@ -159,6 +163,82 @@ export const TelecomStepProgress: React.FC<{
           </div>
         );
       })}
+    </nav>
+  );
+};
+
+interface CatalogNoticeProps {
+  status: CatalogStatusInfo;
+  serviceLabel: string;
+  emptyMessage?: string;
+  unavailableMessage?: string;
+  onRetry?: () => void;
+}
+
+export const TelecomCatalogNotice: React.FC<CatalogNoticeProps> = ({
+  status,
+  serviceLabel,
+  emptyMessage,
+  unavailableMessage,
+  onRetry,
+}) => {
+  if (status.status === 'idle' || status.status === 'ready') return null;
+
+  if (status.status === 'loading') {
+    return (
+      <div
+        role="status"
+        className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 flex items-center gap-2.5"
+      >
+        <RefreshCw className="w-4 h-4 animate-spin text-blue-700 dark:text-emerald-400 shrink-0" />
+        <span>Loading live {serviceLabel} availability and pricing...</span>
+      </div>
+    );
+  }
+
+  const isAuth = status.status === 'auth_expired';
+  const isError = status.status === 'error' || status.status === 'invalid';
+  const toneClass =
+    isAuth || isError
+      ? 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/60 text-rose-800 dark:text-rose-200'
+      : 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200';
+
+  const title = isAuth
+    ? 'Session Expired'
+    : isError
+    ? `Unable to Load ${serviceLabel}`
+    : status.status === 'unavailable'
+    ? `${serviceLabel} Temporarily Unavailable`
+    : `No Active ${serviceLabel} Items Available`;
+
+  const description =
+    status.message ||
+    (status.status === 'unavailable'
+      ? unavailableMessage || `${serviceLabel} is currently unavailable. Please check back later.`
+      : emptyMessage || `No confirmed ${serviceLabel} packages are currently available from the live catalogue.`);
+
+  return (
+    <div
+      role="alert"
+      className={`p-4 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${toneClass}`}
+    >
+      <div className="flex items-start gap-2.5 min-w-0">
+        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+        <div className="min-w-0">
+          <div className="font-bold">{title}</div>
+          <p className="mt-0.5 opacity-90">{description}</p>
+        </div>
+      </div>
+      {onRetry && !isAuth && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 font-bold text-xs inline-flex items-center justify-center gap-1.5 shrink-0 hover:opacity-90 transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>Retry</span>
+        </button>
+      )}
     </div>
   );
 };
@@ -188,8 +268,9 @@ export const TelecomReviewPage: React.FC<ReviewPageProps> = ({
           <p className="text-xs font-bold uppercase tracking-wider text-blue-700 dark:text-emerald-400">
             Step 2 &bull; Review Transaction
           </p>
-          <h2 className="text-xl font-extrabold text-slate-900 dark:text-white mt-1">
-            {draft.serviceTitle}
+          <h2 className="text-xl font-extrabold text-slate-900 dark:text-white mt-1 flex items-center gap-2.5">
+            <CarrierLogo carrier={draft.networkOrProvider} size="sm" />
+            <span>{draft.serviceTitle}</span>
           </h2>
           <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{draft.summarySubtitle}</p>
         </div>
@@ -308,11 +389,18 @@ export const TelecomResultPage: React.FC<ResultPageProps> = ({
   onOpenHistory,
 }) => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copyError, setCopyError] = useState<string | null>(null);
 
-  const handleCopy = (val: string, key: string) => {
-    navigator.clipboard.writeText(val);
-    setCopiedKey(key);
-    window.setTimeout(() => setCopiedKey(null), 2000);
+  const handleCopy = async (val: string, key: string) => {
+    setCopyError(null);
+    try {
+      await navigator.clipboard.writeText(val);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey(null), 2200);
+    } catch {
+      setCopyError('Copy blocked by browser permissions. Please select and copy manually.');
+      window.setTimeout(() => setCopyError(null), 3500);
+    }
   };
 
   if (result.outcome === 'processing') {
@@ -325,7 +413,7 @@ export const TelecomResultPage: React.FC<ResultPageProps> = ({
           Processing {result.serviceTitle}...
         </h2>
         <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400">
-          Please wait while your wallet debit is verified and your request is delivered. Do not close or refresh this window.
+          Please wait while your wallet debit is verified and your request is submitted. Do not close, refresh, or submit this order again.
         </p>
       </div>
     );
@@ -333,6 +421,7 @@ export const TelecomResultPage: React.FC<ResultPageProps> = ({
 
   const isSuccess = result.outcome === 'successful';
   const isPending = result.outcome === 'pending';
+  const isRefunded = result.outcome === 'refunded';
 
   return (
     <div className="max-w-2xl mx-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 shadow-sm space-y-6">
@@ -343,6 +432,8 @@ export const TelecomResultPage: React.FC<ResultPageProps> = ({
               ? 'bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400'
               : isPending
               ? 'bg-amber-100 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400'
+              : isRefunded
+              ? 'bg-sky-100 dark:bg-sky-950/50 text-sky-700 dark:text-sky-400'
               : 'bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-400'
           }`}
         >
@@ -350,6 +441,8 @@ export const TelecomResultPage: React.FC<ResultPageProps> = ({
             <CheckCircle2 className="w-8 h-8" />
           ) : isPending ? (
             <Clock className="w-8 h-8" />
+          ) : isRefunded ? (
+            <RotateCcw className="w-8 h-8" />
           ) : (
             <AlertCircle className="w-8 h-8" />
           )}
@@ -361,6 +454,8 @@ export const TelecomResultPage: React.FC<ResultPageProps> = ({
                 ? 'text-emerald-700 dark:text-emerald-400'
                 : isPending
                 ? 'text-amber-700 dark:text-amber-400'
+                : isRefunded
+                ? 'text-sky-700 dark:text-sky-400'
                 : 'text-rose-700 dark:text-rose-400'
             }`}
           >
@@ -368,6 +463,8 @@ export const TelecomResultPage: React.FC<ResultPageProps> = ({
               ? 'Transaction Successful'
               : isPending
               ? 'Transaction Pending Confirmation'
+              : isRefunded
+              ? 'Transaction Refunded'
               : 'Transaction Failed'}
           </p>
           <h2 className="text-xl font-extrabold text-slate-900 dark:text-white mt-0.5">
@@ -376,6 +473,19 @@ export const TelecomResultPage: React.FC<ResultPageProps> = ({
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 mt-1">{result.message}</p>
         </div>
       </div>
+
+      {copyError && (
+        <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-300">
+          {copyError}
+        </div>
+      )}
+
+      {result.warningBanner && (
+        <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
+          <span>{result.warningBanner}</span>
+        </div>
+      )}
 
       {/* Reference & Amount Summary */}
       <div className="rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 divide-y divide-slate-200 dark:divide-slate-800 text-xs sm:text-sm">
@@ -402,7 +512,10 @@ export const TelecomResultPage: React.FC<ResultPageProps> = ({
         </div>
         <div className="px-4 py-3 flex items-center justify-between gap-3">
           <span className="text-slate-500 dark:text-slate-400">Service / Package</span>
-          <span className="font-semibold text-slate-900 dark:text-white text-right">{result.planOrDescription}</span>
+          <span className="font-semibold text-slate-900 dark:text-white text-right inline-flex items-center gap-2">
+            <CarrierLogo carrier={result.networkOrProvider} size="xs" />
+            <span>{result.planOrDescription}</span>
+          </span>
         </div>
         <div className="px-4 py-3 flex items-center justify-between gap-3">
           <span className="text-slate-500 dark:text-slate-400">Amount Charged</span>
@@ -528,17 +641,31 @@ export const TelecomResultPage: React.FC<ResultPageProps> = ({
       {result.swapDetails && (
         <div className="p-5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 space-y-2 text-xs sm:text-sm">
           <div className="font-bold text-amber-900 dark:text-amber-300">
-            Next Step: Complete Airtime Transfer
+            Next Step: Complete Manual Airtime Transfer
           </div>
           {result.swapDetails.transfer_number && (
             <p className="text-slate-800 dark:text-slate-200">
               Transfer airtime to merchant line:{' '}
-              <strong className="font-mono text-base">{result.swapDetails.transfer_number}</strong>
+              <strong className="font-mono text-base tabular-nums">{result.swapDetails.transfer_number}</strong>
+            </p>
+          )}
+          {result.swapDetails.ussd_template && (
+            <p className="text-slate-800 dark:text-slate-200">
+              USSD code: <strong className="font-mono">{result.swapDetails.ussd_template}</strong>
+            </p>
+          )}
+          {typeof result.swapDetails.expected_credit === 'number' && result.swapDetails.expected_credit > 0 && (
+            <p className="text-slate-800 dark:text-slate-200 tabular-nums">
+              Estimated credit upon verification:{' '}
+              <strong className="font-mono">{formatNaira(result.swapDetails.expected_credit)}</strong>
             </p>
           )}
           {result.swapDetails.instructions && (
             <p className="text-slate-700 dark:text-slate-300">{result.swapDetails.instructions}</p>
           )}
+          <p className="text-[11px] text-amber-900/85 dark:text-amber-200/85 pt-1">
+            Do not treat this as an instant credit. Your wallet or bank payout is processed only after the airtime transfer is verified.
+          </p>
         </div>
       )}
 
@@ -547,8 +674,20 @@ export const TelecomResultPage: React.FC<ResultPageProps> = ({
         <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-900 dark:text-amber-200 space-y-1">
           <p className="font-bold">Official receipt is locked until confirmation succeeds</p>
           <p>
-            This order is currently awaiting confirmation. Use &ldquo;Check Status Now&rdquo; below or track it inside Orders &amp; Receipts.
+            Please do <strong>not</strong> place a duplicate purchase while this order is pending. Use &ldquo;Check Status Now&rdquo; below or track it inside Orders &amp; Receipts.
           </p>
+        </div>
+      )}
+
+      {/* Refunded / Failed Notice */}
+      {isRefunded && (
+        <div className="p-4 rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800/60 text-xs text-sky-900 dark:text-sky-200">
+          This order is recorded as refunded by the backend. Please confirm the reversal in your wallet transaction ledger.
+        </div>
+      )}
+      {!isSuccess && !isPending && !isRefunded && (
+        <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300">
+          No receipt is issued for failed transactions. Check your wallet ledger or Orders &amp; Receipts for confirmed balance and reversal status before retrying.
         </div>
       )}
 
@@ -685,8 +824,12 @@ export const TelecomReceiptPage: React.FC<ReceiptPageProps> = ({
       } catch {}
     }
 
-    navigator.clipboard.writeText(summaryText);
-    setShareNote('Receipt summary copied to clipboard for sharing.');
+    try {
+      await navigator.clipboard.writeText(summaryText);
+      setShareNote('Receipt summary copied to clipboard for sharing.');
+    } catch {
+      setShareNote('Clipboard access blocked. Use Print / Save PDF to keep this receipt.');
+    }
     window.setTimeout(() => setShareNote(null), 3000);
   };
 
@@ -784,7 +927,7 @@ export const TelecomReceiptPage: React.FC<ReceiptPageProps> = ({
           </div>
           <div className="py-2.5 flex justify-between gap-4">
             <span className="text-slate-500 dark:text-slate-400">Date &amp; Time</span>
-            <span className="font-mono text-right">{new Date(result.timestamp).toLocaleString()}</span>
+            <span className="font-mono text-right tabular-nums">{formatOrderTimestamp(result.timestamp)}</span>
           </div>
           <div className="py-2.5 flex justify-between gap-4">
             <span className="text-slate-500 dark:text-slate-400">Customer Name</span>
@@ -796,7 +939,10 @@ export const TelecomReceiptPage: React.FC<ReceiptPageProps> = ({
           </div>
           <div className="py-2.5 flex justify-between gap-4">
             <span className="text-slate-500 dark:text-slate-400">Network / Service</span>
-            <span className="font-semibold text-right">{result.networkOrProvider}</span>
+            <span className="font-semibold text-right inline-flex items-center gap-2">
+              <CarrierLogo carrier={result.networkOrProvider} size="xs" />
+              <span>{result.networkOrProvider}</span>
+            </span>
           </div>
           <div className="py-2.5 flex justify-between gap-4">
             <span className="text-slate-500 dark:text-slate-400">{result.recipientLabel}</span>
@@ -899,6 +1045,12 @@ export const TelecomReceiptPage: React.FC<ReceiptPageProps> = ({
                 </tbody>
               </table>
             </div>
+          </div>
+        )}
+
+        {result.receiptNote && (
+          <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-900 dark:text-amber-200">
+            {result.receiptNote}
           </div>
         )}
 

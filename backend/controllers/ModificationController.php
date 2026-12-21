@@ -931,7 +931,7 @@ class ModificationController
                 ];
             }
 
-            $refundConfirmed = !empty($refundRes['confirmed']);
+            $refundConfirmed = !empty($refundRes['confirmed']) && empty($refundRes['blocked']);
             $balanceAfter = $refundRes['balance_after'] ?? null;
             if ($refundConfirmed && !empty($refundRes['refund_reference'])) {
                 $refundRef = (string)$refundRes['refund_reference'];
@@ -945,6 +945,7 @@ class ModificationController
                 'UPDATE modification_requests
                  SET status = :st,
                      refund_reference = :rref,
+                     refunded_at = CASE WHEN :raf = 1 THEN COALESCE(refunded_at, NOW()) ELSE refunded_at END,
                      provider_remarks = COALESCE(NULLIF(:rem, ""), provider_remarks),
                      provider_cost = 0.00,
                      profit = 0.00,
@@ -955,6 +956,7 @@ class ModificationController
                 [
                     'st' => $finalStatus,
                     'rref' => $refundConfirmed ? $refundRef : null,
+                    'raf' => ($refundConfirmed && $finalStatus === 'refunded') ? 1 : 0,
                     'rem' => $safeRem,
                     'rby' => $actorId,
                     'rby2' => $actorId,
@@ -965,8 +967,8 @@ class ModificationController
             return [
                 'refunded' => $refundConfirmed,
                 'refund_pending' => !$refundConfirmed,
-                'already_refunded' => false,
-                'refund_reference' => $refundRef,
+                'already_refunded' => !empty($refundRes['already_refunded']),
+                'refund_reference' => $refundConfirmed ? $refundRef : null,
                 'balance_after' => $balanceAfter,
             ];
         });
@@ -1964,9 +1966,14 @@ class ModificationController
         );
 
         $failoverTrace = [];
-        $isPreAcceptanceFail = empty($providerRes['success'])
+        $origProviderId = $providerId;
+        $isUncertain = !empty($providerRes['uncertain_outcome']);
+        $isPreAcceptanceFail = !$isUncertain
+            && empty($providerRes['success'])
             && empty($providerRes['pending'])
-            && empty($providerRes['accepted']);
+            && empty($providerRes['accepted'])
+            && (!array_key_exists('pre_acceptance_failure', $providerRes) || !empty($providerRes['pre_acceptance_failure']));
+
         if ($isPreAcceptanceFail && in_array(strtolower($providerId), ['thegreendome', '2sureverify'], true)) {
             $altPid = strtolower($providerId) === 'thegreendome' ? '2sureverify' : 'thegreendome';
             $modCat = $serviceDomain === 'BVN' ? 'bvn_modification' : 'nin_modification';
@@ -1996,23 +2003,30 @@ class ModificationController
                                 'include_referral_commission' => true,
                             ]);
                             if (!empty($altSg['allowed'])) {
-                                $failoverTrace[] = [
-                                    'from_provider' => $providerId,
-                                    'to_provider' => $altPid,
-                                    'reason' => (string)($providerRes['message'] ?? 'Pre-acceptance failure'),
-                                ];
+                                $fbRef = $paymentRef . '_FB1';
                                 $altAdapter = $this->resolveAdapter($altPid);
                                 $altEndpoint = trim((string)($altMap['provider_endpoint'] ?? $endpoint)) ?: $endpoint;
                                 $altRes = $altAdapter->submitModification(
                                     $altEndpoint,
                                     $providerPayload,
                                     $attachedFiles,
-                                    $paymentRef . '_FB1',
+                                    $fbRef,
                                     $serviceKey,
                                     $formSchema,
                                     $requiredDocsSchema
                                 );
-                                if (!empty($altRes['success']) || !empty($altRes['pending']) || !empty($altRes['accepted'])) {
+                                $altAccepted = !empty($altRes['success']) || !empty($altRes['pending']) || !empty($altRes['accepted']) || !empty($altRes['uncertain_outcome']);
+                                $failoverTrace[] = [
+                                    'original_provider' => $origProviderId,
+                                    'from_provider' => $providerId,
+                                    'to_provider' => $altPid,
+                                    'attempt_reference' => $fbRef,
+                                    'attempt_status' => !empty($altRes['uncertain_outcome']) ? 'uncertain' : ($altAccepted ? 'accepted' : 'failed'),
+                                    'reason' => (string)($providerRes['diagnostic_message'] ?? $providerRes['message'] ?? 'Pre-acceptance failure'),
+                                    'final_provider' => $altAccepted ? $altPid : $providerId,
+                                    'api_cost' => $altAccepted ? $altWholesale : 0.0,
+                                ];
+                                if ($altAccepted) {
                                     $adapter = $altAdapter;
                                     $providerId = $altPid;
                                     $endpoint = $altEndpoint;
@@ -2028,37 +2042,55 @@ class ModificationController
             }
         }
 
+        $isUncertain = !empty($providerRes['uncertain_outcome']);
         $routerService->releaseDispatchLock(
             'modification_requests',
             $requestId,
-            empty($providerRes['success']) && empty($providerRes['pending']) ? (string)($providerRes['message'] ?? '') : null
+            (!$isUncertain && empty($providerRes['success']) && empty($providerRes['pending'])) ? (string)($providerRes['message'] ?? '') : null
         );
 
-        // 10. Evaluate provider response: PENDING MUST STAY PENDING & NEVER AUTO-REFUND!
+        // 10. Evaluate provider response: PENDING & UNCERTAIN MUST STAY PENDING & NEVER AUTO-REFUND!
         $provRef = (string)($providerRes['reference'] ?? $paymentRef);
         $provTxId = !empty($providerRes['provider_transaction_id']) ? (string)$providerRes['provider_transaction_id'] : null;
         $costInfo = ProviderCostExtractor::extract($providerId, $providerRes, $expectedWholesale, $customerPrice, $orderMeta);
-        $actualCost = (float)$costInfo['external_provider_cost'];
-        $actualProfit = (float)$costInfo['hambak_margin'];
-        $provMsg = (string)($providerRes['message'] ?? '');
+        $actualCost = $isUncertain ? 0.0 : (float)$costInfo['external_provider_cost'];
+        $actualProfit = $isUncertain ? 0.0 : (float)$costInfo['hambak_margin'];
+        $provMsgRaw = (string)($providerRes['message'] ?? '');
+        $provMsg = ($isUncertain || ($provMsgRaw !== '' && Security::isInternalErrorMessage($provMsgRaw)))
+            ? Security::ERR_COMM_UNKNOWN
+            : $provMsgRaw;
         $rawHistPayload = $providerRes['raw'] ?? $providerRes;
-        if (!empty($failoverTrace) && is_array($rawHistPayload)) {
+        if (!is_array($rawHistPayload)) {
+            $rawHistPayload = ['raw_value' => (string)$rawHistPayload];
+        }
+        if ($isUncertain) {
+            $rawHistPayload['_uncertain_outcome'] = true;
+            if (!empty($providerRes['diagnostic_message'])) {
+                $rawHistPayload['_diagnostic_message'] = (string)$providerRes['diagnostic_message'];
+            }
+        }
+        if (!empty($failoverTrace)) {
             $rawHistPayload['_failover_trace'] = $failoverTrace;
         }
         $sanitizedInitResp = ProviderResponseSanitizer::appendEventHistory(
             null,
-            'initial_submit',
+            $isUncertain ? 'initial_submit_uncertain' : 'initial_submit',
             $rawHistPayload,
-            (string)($providerRes['provider_status'] ?? $providerRes['status'] ?? 'pending')
+            $isUncertain ? 'unknown_pending_reconciliation' : (string)($providerRes['provider_status'] ?? $providerRes['status'] ?? 'pending')
         );
 
-        if (!empty($providerRes['pending']) || !empty($providerRes['success'])) {
-            $normSubmit = StatusNormalizationService::normalizeFromProvider(
-                (string)($providerRes['status'] ?? $providerRes['provider_status'] ?? 'pending'),
-                ['pending' => !empty($providerRes['pending'])]
-            );
-            $newStatus = $normSubmit === StatusNormalizationService::STATUS_COMPLETED ? 'completed' : 'pending';
-            $provStatus = (string)($providerRes['provider_status'] ?? $newStatus);
+        if (!empty($providerRes['pending']) || !empty($providerRes['success']) || $isUncertain) {
+            if ($isUncertain) {
+                $newStatus = 'pending';
+                $provStatus = 'unknown_pending_reconciliation';
+            } else {
+                $normSubmit = StatusNormalizationService::normalizeFromProvider(
+                    (string)($providerRes['status'] ?? $providerRes['provider_status'] ?? 'pending'),
+                    ['pending' => !empty($providerRes['pending'])]
+                );
+                $newStatus = $normSubmit === StatusNormalizationService::STATUS_COMPLETED ? 'completed' : 'pending';
+                $provStatus = (string)($providerRes['provider_status'] ?? $newStatus);
+            }
 
             $this->db->execute(
                 'UPDATE modification_requests

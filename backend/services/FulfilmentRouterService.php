@@ -76,6 +76,8 @@ class FulfilmentRouterService
             'nin_personalization',
             'personalization_2',
             'nin_personalization_2',
+            'express_personalization',
+            'nin_express_personalization',
         ];
         return in_array($sk, $allowedKeys, true);
     }
@@ -405,6 +407,26 @@ class FulfilmentRouterService
                 'reason' => "External provider 'thegreendome' does not support service '{$sk}' ({$catCode}).",
                 'customer_message' => 'This service is temporarily unavailable for external automated dispatch. Please contact support.',
             ];
+        }
+
+        $skLower = strtolower(trim($sk));
+        if (in_array($skLower, ['express_personalization', 'nin_express_personalization', 'expresspersonalization'], true)) {
+            if ($pid !== 'thegreendome') {
+                return [
+                    'allowed' => false,
+                    'code' => 503,
+                    'reason' => "External provider '{$pid}' does not support Express Personalization ('{$sk}').",
+                    'customer_message' => 'Express Personalisation is currently unavailable.',
+                ];
+            }
+            if ((float)($route['wholesale_cost'] ?? 0) <= 0) {
+                return [
+                    'allowed' => false,
+                    'code' => 503,
+                    'reason' => "Express Personalization ('{$sk}') endpoint and wholesale cost are not confirmed.",
+                    'customer_message' => 'Express Personalisation is currently unavailable pending tariff confirmation.',
+                ];
+            }
         }
 
         if (!in_array($mode, ['provider_instant', 'provider_async'], true)) {
@@ -999,6 +1021,25 @@ class FulfilmentRouterService
         }
         if ($targetMode !== 'internal_manual') {
             $catLower = strtolower(trim((string)($current['category_code'] ?? '')));
+            if (in_array(strtolower($sk), ['nin_express_personalization', 'express_personalization', 'expresspersonalization'], true)) {
+                if (strtolower($targetProvider) !== 'thegreendome') {
+                    return [
+                        'ok' => false,
+                        'code' => 422,
+                        'message' => 'Express Personalisation cannot be routed to ' . $targetProvider . '. It remains unconfirmed and inactive pending exact endpoint and wholesale tariff verification.',
+                    ];
+                }
+                $targetExpressCost = array_key_exists('wholesale_cost', $payload)
+                    ? (float)$payload['wholesale_cost']
+                    : (float)($current['wholesale_cost'] ?? 0);
+                if (!empty($payload['is_active']) && $targetExpressCost <= 0) {
+                    return [
+                        'ok' => false,
+                        'code' => 422,
+                        'message' => 'Express Personalisation cannot be activated until exact endpoint and positive wholesale cost are confirmed.',
+                    ];
+                }
+            }
             if (strtolower($targetProvider) === 'veripine' && !in_array($sk, self::INSTANT_REGISTRY_KEYS, true)) {
                 return [
                     'ok' => false,
@@ -1140,7 +1181,9 @@ class FulfilmentRouterService
             $targetActive,
             $reason,
             $actor,
-            $ipAddress
+            $ipAddress,
+            $providerSwitched,
+            $wholesaleExplicitlyChanged
         ): void {
             $this->db->execute(
                 'UPDATE service_catalogue

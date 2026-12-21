@@ -314,6 +314,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
 
         $responseBody = curl_exec($ch);
         $statusCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $contentType = strtolower(trim((string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE)));
         $curlErrno = curl_errno($ch);
         $curlError = curl_error($ch);
         curl_close($ch);
@@ -324,12 +325,15 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         if ($responseBody && $statusCode >= 200 && $statusCode < 300) {
             $decoded = json_decode($responseBody, true);
             if (!is_array($decoded)) {
+                Security::logPrivateError('TwoSureVerifyGateway', "Non-JSON response on {$epNorm} (HTTP {$statusCode}, Content-Type: {$contentType})", ['reference' => $reference]);
                 return [
                     'status' => 'failed',
                     'success' => false,
                     'upstream_unavailable' => true,
+                    'uncertain_outcome' => true,
                     'code' => 502,
-                    'message' => '2SureVerify gateway returned an invalid non-JSON response.',
+                    'message' => Security::ERR_COMM_UNKNOWN,
+                    'diagnostic_message' => "2SureVerify non-JSON response on {$epNorm} (HTTP {$statusCode}, ct={$contentType})",
                     'reference' => $reference,
                     'raw_error' => $responseBody,
                 ];
@@ -446,24 +450,54 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             }
         }
 
-        $errorMsg = 'Provider verification request failed';
+        $preConnectErrnos = [
+            CURLE_COULDNT_RESOLVE_HOST,
+            CURLE_COULDNT_CONNECT,
+            CURLE_SSL_CONNECT_ERROR,
+        ];
+        $isPreConnectFail = ($curlErrno !== 0 && in_array($curlErrno, $preConnectErrnos, true));
+        $isUncertain = !$isPreConnectFail && (
+            $curlErrno === CURLE_OPERATION_TIMEDOUT
+            || ($curlErrno !== 0)
+            || $statusCode === 0
+            || $statusCode >= 500
+        );
+
+        $diagnosticMsg = '2SureVerify request failed';
+        $errorMsg = 'Verification request could not be completed. Please try again.';
         if ($curlErrno === CURLE_OPERATION_TIMEDOUT) {
-            $errorMsg = 'Verification gateway timed out while waiting for identity registry response.';
+            $diagnosticMsg = '2SureVerify timeout on ' . $epNorm . ': ' . $curlError;
+            $errorMsg = Security::ERR_COMM_UNKNOWN;
+        } elseif ($isPreConnectFail) {
+            $diagnosticMsg = '2SureVerify pre-connect failure on ' . $epNorm . ': ' . $curlError;
+            $errorMsg = 'Identity gateway service is temporarily unavailable.';
         } elseif ($responseBody) {
             $decodedErr = json_decode($responseBody, true);
             if (is_array($decodedErr) && !empty($decodedErr['message'])) {
-                $errorMsg = (string)$decodedErr['message'];
+                $diagnosticMsg = (string)$decodedErr['message'];
+                $errorMsg = $isUncertain ? Security::ERR_COMM_UNKNOWN : (string)$decodedErr['message'];
+            } elseif ($isUncertain) {
+                $diagnosticMsg = "2SureVerify non-JSON HTTP {$statusCode} on {$epNorm} (ct={$contentType})";
+                $errorMsg = Security::ERR_COMM_UNKNOWN;
             }
         } elseif ($curlError) {
-            $errorMsg = 'Connection error: ' . $curlError;
+            $diagnosticMsg = '2SureVerify cURL error (' . $curlErrno . ') on ' . $epNorm . ': ' . $curlError;
+            $errorMsg = $isUncertain ? Security::ERR_COMM_UNKNOWN : 'Identity gateway service is temporarily unavailable.';
+        }
+
+        if ($isUncertain) {
+            Security::logPrivateError('TwoSureVerifyGatewayUncertain', $diagnosticMsg, ['reference' => $reference, 'http_code' => $statusCode, 'curl_errno' => $curlErrno]);
         }
 
         return [
             'status' => 'failed',
             'success' => false,
             'upstream_unavailable' => ($curlErrno !== 0 || $statusCode >= 500 || $statusCode === 0),
+            'uncertain_outcome' => $isUncertain,
+            'pre_acceptance_failure' => !$isUncertain,
             'code' => $curlErrno === CURLE_OPERATION_TIMEDOUT ? 504 : ($statusCode ?: 502),
             'message' => $errorMsg,
+            'diagnostic_message' => $diagnosticMsg,
             'reference' => $reference,
             'raw_error' => $responseBody ?: $curlError,
         ];
@@ -2520,6 +2554,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
 
         $responseBody = curl_exec($ch);
         $statusCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $contentType = strtolower(trim((string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE)));
         $curlErrno = curl_errno($ch);
         $curlError = curl_error($ch);
         curl_close($ch);
@@ -2565,17 +2600,21 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                 $acceptedByProvider = ($providerCost > 0) || ($provTxId !== '') || ($provRef !== '' && $provRef !== $ref);
 
                 if ($isFailed) {
+                    $rawFailMsg = (string)($decoded['message'] ?? $decoded['error'] ?? 'Service request could not be completed.');
                     return [
                         'success' => false,
                         'accepted' => $acceptedByProvider,
                         'pending' => false,
+                        'uncertain_outcome' => false,
+                        'pre_acceptance_failure' => !$acceptedByProvider,
                         'status' => 'failed',
                         'code' => $statusCode,
                         'reference' => $provRef,
                         'provider_transaction_id' => $provTxId !== '' ? $provTxId : null,
                         'provider_cost' => $providerCost,
                         'provider_refunded' => $providerRefunded,
-                        'message' => (string)($decoded['message'] ?? $decoded['error'] ?? 'Provider rejected service request.'),
+                        'message' => Security::sanitizeCustomerError($rawFailMsg, Security::ERR_SERVICE_UNAVAILABLE),
+                        'diagnostic_message' => $rawFailMsg,
                         'raw' => $decoded,
                     ];
                 }
@@ -2598,29 +2637,69 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                     'provider_transaction_id' => $provTxId !== '' ? $provTxId : null,
                     'provider_cost' => $providerCost,
                     'provider_refunded' => $providerRefunded,
-                    'message' => (string)($decoded['message'] ?? 'Service request submitted to 2SureVerify.'),
+                    'message' => (string)($decoded['message'] ?? 'Your request has been received and is being processed.'),
                     'raw' => $decoded,
                 ];
             }
+            // Non-JSON 2xx response after POST was accepted by upstream server -> uncertain outcome!
+            $diag = "2SureVerify non-JSON 2xx response on {$epNorm} (HTTP {$statusCode}, ct={$contentType})";
+            Security::logPrivateError('TwoSureVerifyGateway', $diag, ['reference' => $ref]);
+            return [
+                'success' => false,
+                'accepted' => null,
+                'pending' => true,
+                'uncertain_outcome' => true,
+                'pre_acceptance_failure' => false,
+                'upstream_unavailable' => true,
+                'status' => 'pending',
+                'provider_status' => 'unknown_pending_reconciliation',
+                'code' => 502,
+                'message' => Security::ERR_COMM_UNKNOWN,
+                'diagnostic_message' => $diag,
+                'reference' => $ref,
+                'raw_error' => $responseBody,
+            ];
         }
 
-        $errorMsg = 'Provider additional service request failed.';
+        $preConnectErrnos = [
+            CURLE_COULDNT_RESOLVE_PROXY,
+            CURLE_COULDNT_RESOLVE_HOST,
+            CURLE_COULDNT_CONNECT,
+            CURLE_SSL_CONNECT_ERROR,
+        ];
+        $isPreConnect = in_array($curlErrno, $preConnectErrnos, true);
         $decodedErr = $responseBody ? json_decode((string)$responseBody, true) : null;
+        $isUncertain = !$isPreConnect && (
+            $curlErrno === CURLE_OPERATION_TIMEDOUT
+            || $curlErrno === CURLE_GOT_NOTHING
+            || $curlErrno === CURLE_RECV_ERROR
+            || $statusCode >= 500
+            || ($statusCode >= 200 && $statusCode < 300 && !is_array($decodedErr))
+        );
+        $diagMsg = 'Provider additional service request failed.';
         if ($curlErrno === CURLE_OPERATION_TIMEDOUT) {
-            $errorMsg = 'Gateway timed out while submitting request.';
+            $diagMsg = "2SureVerify gateway timed out on {$epNorm}.";
         } elseif (is_array($decodedErr) && !empty($decodedErr['message'])) {
-            $errorMsg = (string)$decodedErr['message'];
+            $diagMsg = (string)$decodedErr['message'];
         } elseif ($curlError) {
-            $errorMsg = 'Connection error: ' . $curlError;
+            $diagMsg = "2SureVerify connection error (cURL {$curlErrno}) on {$epNorm}: {$curlError}";
+        } else {
+            $diagMsg = "2SureVerify HTTP {$statusCode} (ct={$contentType}) on {$epNorm}";
         }
+        Security::logPrivateError('TwoSureVerifyGateway', $diagMsg, ['reference' => $ref, 'http_status' => $statusCode]);
 
         return [
             'success' => false,
-            'accepted' => false,
-            'pending' => false,
-            'status' => 'failed',
+            'accepted' => $isUncertain ? null : false,
+            'pending' => $isUncertain,
+            'uncertain_outcome' => $isUncertain,
+            'pre_acceptance_failure' => !$isUncertain,
+            'upstream_unavailable' => ($curlErrno !== 0 || $statusCode >= 500 || $statusCode === 0),
+            'status' => $isUncertain ? 'pending' : 'failed',
+            'provider_status' => $isUncertain ? 'unknown_pending_reconciliation' : 'failed',
             'code' => $curlErrno === CURLE_OPERATION_TIMEDOUT ? 504 : ($statusCode ?: 502),
-            'message' => $errorMsg,
+            'message' => $isUncertain ? Security::ERR_COMM_UNKNOWN : Security::sanitizeCustomerError($diagMsg, Security::ERR_SERVICE_UNAVAILABLE),
+            'diagnostic_message' => $diagMsg,
             'reference' => $ref,
             'raw_error' => $responseBody ?: $curlError,
         ];

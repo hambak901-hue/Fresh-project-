@@ -924,16 +924,17 @@ class ManualCostAndAuditService
                         continue;
                     }
                     $spec = $tgdTariffs[$sk];
+                    $isUnconfirmed = !empty($spec['unconfirmed']) || (float)$spec['wholesale_cost'] <= 0;
                     $this->upsertAuditSnapshot(
                         'thegreendome',
                         'TheGreenDome Identity & NIMC Gateway',
                         (string)$cr['service_key'],
                         (string)$cr['name'],
                         (string)$spec['endpoint'],
-                        $isOp ? (float)$spec['wholesale_cost'] : null,
-                        $isOp ? 'AVAILABLE' : 'ERROR',
-                        $pingErr,
-                        ['documented_tariff_ngn' => (float)$spec['wholesale_cost'], 'gateway_status' => $pingRes['status'] ?? 'error']
+                        ($isOp && !$isUnconfirmed) ? (float)$spec['wholesale_cost'] : null,
+                        $isUnconfirmed ? 'NOT AVAILABLE' : ($isOp ? 'AVAILABLE' : 'ERROR'),
+                        $isUnconfirmed ? 'Unconfirmed endpoint & wholesale cost — not present in supplied TheGreenDome OpenAPI 3.0 documentation.' : $pingErr,
+                        ['documented_tariff_ngn' => $isUnconfirmed ? null : (float)$spec['wholesale_cost'], 'unconfirmed' => $isUnconfirmed, 'gateway_status' => $pingRes['status'] ?? 'error']
                     );
                 }
             } catch (Throwable $e) {

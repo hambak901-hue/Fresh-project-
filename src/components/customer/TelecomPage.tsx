@@ -1,18 +1,18 @@
 /**
  * @file TelecomPage.tsx
- * HAMBAKTECH Fintech Telecommunications Customer Hub.
- * Combines the fintech wallet + 3x3 pastel service hub + referral promo + recent activity feed
- * with the dedicated 4-step modular telecom workflows and official receipt generator.
+ * HAMBAKTECH Fintech Telecommunications Customer Hub & SPA Workspace.
+ * Integrates hash URL routing, per-user in-memory draft store, honest per-endpoint
+ * catalog/error/availability states, refunded status display, responsive 3x3 service grid
+ * (all 9 services visible with honest status badges), and dedicated 4-step workflows.
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { useCms } from '../../context/CmsContext';
 import { BrandLogo } from '../common/BrandLogo';
 import { TransactionPinModal } from './TransactionPinModal';
 import { getInitialsAvatar } from '../../lib/avatar';
-const referralFriendsImg = '/assets/images/referral_promo_friends_1797214713429.jpg';
 import {
   AirtimePinDenomination,
   AirtimeSwapConfigItem,
@@ -26,8 +26,15 @@ import {
 } from '../../types';
 import {
   CarrierCode,
+  CatalogStatusInfo,
+  classifyApiError,
+  createInitialTelecomDrafts,
   CustomerAccountSnapshot,
   formatNaira,
+  isValidTelecomTab,
+  normalizeOrderOutcome,
+  ServiceAvailabilityInfo,
+  TelecomDraftStore,
   TelecomTab,
 } from './telecom/types';
 import { AirtimeServiceView } from './telecom/AirtimeServiceView';
@@ -44,13 +51,12 @@ import {
   ExamCardsServiceView,
 } from './telecom/UtilityBillsViews';
 import { OrdersReceiptsView } from './telecom/OrdersReceiptsView';
-import { CustomerPortalFooter } from './telecom/TelecomShared';
+import { CustomerPortalFooter, TelecomCatalogNotice } from './telecom/TelecomShared';
+import { CarrierLogo } from './telecom/CarrierLogo';
 import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
-  Banknote,
-  Building2,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -65,16 +71,15 @@ import {
   Home,
   LayoutGrid,
   MessageSquare,
-  MoreHorizontal,
   Phone,
   Plus,
   Printer,
   Receipt,
   RefreshCw,
   Repeat,
+  RotateCcw,
   ShieldCheck,
   Signal,
-  Smartphone,
   Tv,
   User as UserIcon,
   Wallet,
@@ -90,10 +95,10 @@ export interface TelecomPageProps {
 }
 
 type ActiveView = 'hub' | TelecomTab;
+type PurchaseServiceKey = Exclude<TelecomTab, 'history'>;
 
 interface ServiceTileConfig {
-  id: TelecomTab | 'more';
-  categoryKey?: TelecomTab;
+  id: PurchaseServiceKey;
   label: string;
   tileBg: string;
   circleBg: string;
@@ -103,7 +108,6 @@ interface ServiceTileConfig {
 const SERVICE_TILES: ServiceTileConfig[] = [
   {
     id: 'airtime',
-    categoryKey: 'airtime',
     label: 'Airtime',
     tileBg: 'bg-rose-50/90 hover:bg-rose-100/80 dark:bg-rose-950/35 dark:hover:bg-rose-950/55 border-rose-200/70 dark:border-rose-900/50',
     circleBg: 'bg-rose-600 text-white',
@@ -111,7 +115,6 @@ const SERVICE_TILES: ServiceTileConfig[] = [
   },
   {
     id: 'data',
-    categoryKey: 'data',
     label: 'Data',
     tileBg: 'bg-sky-50/90 hover:bg-sky-100/80 dark:bg-sky-950/35 dark:hover:bg-sky-950/55 border-sky-200/70 dark:border-sky-900/50',
     circleBg: 'bg-cyan-600 text-white',
@@ -119,7 +122,6 @@ const SERVICE_TILES: ServiceTileConfig[] = [
   },
   {
     id: 'electricity',
-    categoryKey: 'electricity',
     label: 'Electricity',
     tileBg: 'bg-lime-50/90 hover:bg-lime-100/80 dark:bg-lime-950/35 dark:hover:bg-lime-950/55 border-lime-200/70 dark:border-lime-900/50',
     circleBg: 'bg-lime-600 text-white',
@@ -127,7 +129,6 @@ const SERVICE_TILES: ServiceTileConfig[] = [
   },
   {
     id: 'data_pin',
-    categoryKey: 'data_pin',
     label: 'Data Pin',
     tileBg: 'bg-red-50/90 hover:bg-red-100/80 dark:bg-red-950/35 dark:hover:bg-red-950/55 border-red-200/70 dark:border-red-900/50',
     circleBg: 'bg-red-500 text-white',
@@ -135,7 +136,6 @@ const SERVICE_TILES: ServiceTileConfig[] = [
   },
   {
     id: 'exam',
-    categoryKey: 'exam',
     label: 'Exam Pin',
     tileBg: 'bg-amber-50/90 hover:bg-amber-100/80 dark:bg-amber-950/35 dark:hover:bg-amber-950/55 border-amber-200/70 dark:border-amber-900/50',
     circleBg: 'bg-amber-500 text-white',
@@ -143,7 +143,6 @@ const SERVICE_TILES: ServiceTileConfig[] = [
   },
   {
     id: 'cable',
-    categoryKey: 'cable',
     label: 'Cable',
     tileBg: 'bg-blue-50/90 hover:bg-blue-100/80 dark:bg-blue-950/35 dark:hover:bg-blue-950/55 border-blue-200/70 dark:border-blue-900/50',
     circleBg: 'bg-sky-500 text-white',
@@ -151,7 +150,6 @@ const SERVICE_TILES: ServiceTileConfig[] = [
   },
   {
     id: 'airtime_pin',
-    categoryKey: 'airtime_pin',
     label: 'Airtime Pin',
     tileBg: 'bg-teal-50/90 hover:bg-teal-100/80 dark:bg-teal-950/35 dark:hover:bg-teal-950/55 border-teal-200/70 dark:border-teal-900/50',
     circleBg: 'bg-teal-600 text-white',
@@ -159,7 +157,6 @@ const SERVICE_TILES: ServiceTileConfig[] = [
   },
   {
     id: 'airtime_swap',
-    categoryKey: 'airtime_swap',
     label: 'Airtime2Cash',
     tileBg: 'bg-orange-50/90 hover:bg-orange-100/80 dark:bg-orange-950/35 dark:hover:bg-orange-950/55 border-orange-200/70 dark:border-orange-900/50',
     circleBg: 'bg-orange-600 text-white',
@@ -167,7 +164,6 @@ const SERVICE_TILES: ServiceTileConfig[] = [
   },
   {
     id: 'bulksms',
-    categoryKey: 'bulksms',
     label: 'Bulk SMS',
     tileBg: 'bg-violet-50/90 hover:bg-violet-100/80 dark:bg-violet-950/35 dark:hover:bg-violet-950/55 border-violet-200/70 dark:border-violet-900/50',
     circleBg: 'bg-purple-600 text-white',
@@ -188,6 +184,52 @@ const QUICK_SWITCH_TABS: Array<{ id: TelecomTab; label: string }> = [
   { id: 'history', label: 'History' },
 ];
 
+function readServiceFromHash(): { view: ActiveView; invalidValue: string | null } {
+  try {
+    const rawHash = window.location.hash || '';
+    const qIdx = rawHash.indexOf('?');
+    if (qIdx === -1) return { view: 'hub', invalidValue: null };
+    const params = new URLSearchParams(rawHash.slice(qIdx + 1));
+    const service = params.get('service');
+    if (!service || service.trim().toLowerCase() === 'hub') {
+      return { view: 'hub', invalidValue: null };
+    }
+    if (isValidTelecomTab(service)) {
+      return { view: service.trim().toLowerCase() as TelecomTab, invalidValue: null };
+    }
+    return { view: 'hub', invalidValue: service };
+  } catch {
+    return { view: 'hub', invalidValue: null };
+  }
+}
+
+function writeServiceToHash(view: ActiveView, mode: 'push' | 'replace' = 'push'): void {
+  try {
+    const rawHash = window.location.hash || '#portal?tab=telecom';
+    const qIdx = rawHash.indexOf('?');
+    const base = qIdx === -1 ? rawHash || '#portal' : rawHash.slice(0, qIdx);
+    const params = new URLSearchParams(qIdx === -1 ? '' : rawHash.slice(qIdx + 1));
+    if (!params.get('tab')) {
+      params.set('tab', 'telecom');
+    }
+    if (view === 'hub') {
+      params.delete('service');
+    } else {
+      params.set('service', view);
+    }
+    const qs = params.toString();
+    const nextHash = qs ? `${base}?${qs}` : base;
+    if (window.location.hash === nextHash) return;
+    if (mode === 'replace') {
+      window.history.replaceState(window.history.state, '', nextHash);
+    } else {
+      window.history.pushState(window.history.state, '', nextHash);
+    }
+  } catch {
+    // ignore environments where history API is restricted
+  }
+}
+
 function getActivityMeta(serviceRaw?: string): {
   title: string;
   icon: React.FC<{ className?: string }>;
@@ -195,73 +237,43 @@ function getActivityMeta(serviceRaw?: string): {
 } {
   const s = String(serviceRaw || '').toLowerCase();
   if (s === 'data') {
-    return {
-      title: 'Data',
-      icon: Signal,
-      iconBoxClass: 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300',
-    };
+    return { title: 'Data', icon: Signal, iconBoxClass: 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300' };
   }
   if (s === 'airtime') {
-    return {
-      title: 'Airtime',
-      icon: Phone,
-      iconBoxClass: 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300',
-    };
+    return { title: 'Airtime', icon: Phone, iconBoxClass: 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300' };
   }
   if (s === 'electricity') {
-    return {
-      title: 'Electricity',
-      icon: Zap,
-      iconBoxClass: 'bg-lime-50 dark:bg-lime-950/50 text-lime-700 dark:text-lime-300',
-    };
+    return { title: 'Electricity', icon: Zap, iconBoxClass: 'bg-lime-50 dark:bg-lime-950/50 text-lime-700 dark:text-lime-300' };
   }
   if (s === 'cable') {
-    return {
-      title: 'Cable TV',
-      icon: Tv,
-      iconBoxClass: 'bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300',
-    };
+    return { title: 'Cable TV', icon: Tv, iconBoxClass: 'bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300' };
   }
   if (s === 'exam') {
-    return {
-      title: 'Exam PIN',
-      icon: GraduationCap,
-      iconBoxClass: 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300',
-    };
+    return { title: 'Exam PIN', icon: GraduationCap, iconBoxClass: 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300' };
   }
   if (s === 'airtime_pin') {
-    return {
-      title: 'Airtime PIN',
-      icon: CreditCard,
-      iconBoxClass: 'bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300',
-    };
+    return { title: 'Airtime PIN', icon: CreditCard, iconBoxClass: 'bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300' };
   }
   if (s === 'data_pin') {
-    return {
-      title: 'Data PIN',
-      icon: Printer,
-      iconBoxClass: 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300',
-    };
+    return { title: 'Data PIN', icon: Printer, iconBoxClass: 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300' };
   }
   if (s === 'airtime_swap') {
-    return {
-      title: 'Airtime2Cash',
-      icon: Repeat,
-      iconBoxClass: 'bg-orange-50 dark:bg-orange-950/50 text-orange-700 dark:text-orange-300',
-    };
+    return { title: 'Airtime2Cash', icon: Repeat, iconBoxClass: 'bg-orange-50 dark:bg-orange-950/50 text-orange-700 dark:text-orange-300' };
   }
   if (s === 'bulksms') {
-    return {
-      title: 'Bulk SMS',
-      icon: MessageSquare,
-      iconBoxClass: 'bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300',
-    };
+    return { title: 'Bulk SMS', icon: MessageSquare, iconBoxClass: 'bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300' };
   }
-  return {
-    title: 'Telecom Order',
-    icon: Receipt,
-    iconBoxClass: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300',
-  };
+  return { title: 'Telecom Order', icon: Receipt, iconBoxClass: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300' };
+}
+
+function renderStatusTone(info: ServiceAvailabilityInfo): string {
+  if (info.status === 'available') return 'text-emerald-700 dark:text-emerald-400';
+  if (info.status === 'info') return 'text-sky-700 dark:text-sky-400';
+  if (info.status === 'loading') return 'text-slate-500 dark:text-slate-400';
+  if (info.status === 'out_of_stock' || info.status === 'empty' || info.status === 'unavailable') {
+    return 'text-amber-700 dark:text-amber-400';
+  }
+  return 'text-rose-700 dark:text-rose-400';
 }
 
 export const TelecomPage: React.FC<TelecomPageProps> = ({
@@ -271,7 +283,7 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
   const { user, refreshUser, openPinSetupModal } = useAuth();
   const { branding } = useCms();
 
-  const [activeView, setActiveView] = useState<ActiveView>('hub');
+  const [activeView, setActiveView] = useState<ActiveView>(() => readServiceFromHash().view);
   const [showMoreSheet, setShowMoreSheet] = useState<boolean>(false);
   const [hideBalance, setHideBalance] = useState<boolean>(() => {
     try {
@@ -281,13 +293,58 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
     }
   });
   const [copiedAccount, setCopiedAccount] = useState<boolean>(false);
-  const [promoImageFailed, setPromoImageFailed] = useState<boolean>(false);
+  const [avatarFailed, setAvatarFailed] = useState<boolean>(false);
+
+  // In-memory draft store (never persisted to localStorage/sessionStorage; cleared on user change/logout)
+  const [drafts, setDrafts] = useState<TelecomDraftStore>(() =>
+    createInitialTelecomDrafts(user?.full_name || '')
+  );
+  const prevUserIdRef = useRef<string | number | null>(user?.id ?? null);
+
+  useEffect(() => {
+    const currentId = user?.id ?? null;
+    if (prevUserIdRef.current !== currentId) {
+      prevUserIdRef.current = currentId;
+      setDrafts(createInitialTelecomDrafts(user?.full_name || ''));
+      setAvatarFailed(false);
+    }
+  }, [user?.id, user?.full_name]);
+
+  const updateDraft = useCallback(
+    <K extends keyof TelecomDraftStore>(key: K, patch: Partial<TelecomDraftStore[K]>) => {
+      setDrafts((prev) => ({
+        ...prev,
+        [key]: { ...prev[key], ...patch },
+      }));
+    },
+    []
+  );
+
+  const clearDraft = useCallback(
+    <K extends keyof TelecomDraftStore>(key: K) => {
+      const fresh = createInitialTelecomDrafts(user?.full_name || '');
+      setDrafts((prev) => ({
+        ...prev,
+        [key]: fresh[key],
+      }));
+    },
+    [user?.full_name]
+  );
 
   // Loading & feedback
-  const [catalogLoading, setCatalogLoading] = useState<boolean>(true);
-  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [refreshingHub, setRefreshingHub] = useState<boolean>(false);
   const [hubNotice, setHubNotice] = useState<string | null>(null);
+
+  // Per-endpoint truthful catalog statuses
+  const [plansStatus, setPlansStatus] = useState<CatalogStatusInfo>({ status: 'loading' });
+  const [configStatus, setConfigStatus] = useState<CatalogStatusInfo>({ status: 'loading' });
+  const [airtimePinStatus, setAirtimePinStatus] = useState<CatalogStatusInfo>({ status: 'loading' });
+  const [dataPinStatus, setDataPinStatus] = useState<CatalogStatusInfo>({ status: 'loading' });
+  const [swapStatus, setSwapStatus] = useState<CatalogStatusInfo>({ status: 'loading' });
+  const [cableStatus, setCableStatus] = useState<CatalogStatusInfo>({ status: 'loading' });
+  const [electricityStatus, setElectricityStatus] = useState<CatalogStatusInfo>({ status: 'loading' });
+  const [examStatus, setExamStatus] = useState<CatalogStatusInfo>({ status: 'loading' });
+  const [ordersStatus, setOrdersStatus] = useState<CatalogStatusInfo>({ status: 'loading' });
 
   // PIN authorization modal state
   const [isPinModalOpen, setIsPinModalOpen] = useState<boolean>(false);
@@ -324,16 +381,21 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
   const [dataPinCatalogueStatus, setDataPinCatalogueStatus] = useState<string>('');
 
   const [swapConfigs, setSwapConfigs] = useState<AirtimeSwapConfigItem[]>([]);
+  const [swapEndpointEnabled, setSwapEndpointEnabled] = useState<boolean>(false);
+  const [configSwapEnabled, setConfigSwapEnabled] = useState<boolean | null>(null);
+
   const [cablePackages, setCablePackages] = useState<Record<string, CablePackageItem[]>>({});
   const [discos, setDiscos] = useState<ElectricityDiscoItem[]>([]);
   const [examPackages, setExamPackages] = useState<ExamPackageItem[]>([]);
   const [bulkSmsConfig, setBulkSmsConfig] = useState<{
+    loaded: boolean;
     enabled: boolean;
     unit_price: number;
     max_recipients: number;
     default_sender: string;
   }>({
-    enabled: true,
+    loaded: false,
+    enabled: false,
     unit_price: 3.5,
     max_recipients: 500,
     default_sender: 'HAMBAK',
@@ -351,6 +413,38 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
   });
   const [orders, setOrders] = useState<TelecomOrder[]>([]);
   const [inspectOrder, setInspectOrder] = useState<TelecomOrder | null>(null);
+
+  // Sync URL on mount if ?service=... was invalid, and listen to browser back/forward
+  useEffect(() => {
+    const initial = readServiceFromHash();
+    if (initial.invalidValue) {
+      setHubNotice(`Unknown telecom service "${initial.invalidValue}". Returned to Telecom Hub.`);
+      writeServiceToHash('hub', 'replace');
+    }
+
+    const handleLocationSync = () => {
+      const next = readServiceFromHash();
+      if (next.invalidValue) {
+        setHubNotice(`Unknown telecom service "${next.invalidValue}". Returned to Telecom Hub.`);
+        setActiveView('hub');
+        writeServiceToHash('hub', 'replace');
+      } else {
+        setActiveView(next.view);
+      }
+    };
+
+    window.addEventListener('hashchange', handleLocationSync);
+    window.addEventListener('popstate', handleLocationSync);
+    return () => {
+      window.removeEventListener('hashchange', handleLocationSync);
+      window.removeEventListener('popstate', handleLocationSync);
+    };
+  }, []);
+
+  const navigateToView = useCallback((view: ActiveView) => {
+    setActiveView(view);
+    writeServiceToHash(view, 'push');
+  }, []);
 
   useEffect(() => {
     setAccountSnapshot((prev) => ({
@@ -371,10 +465,22 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
   };
 
   const loadOrders = useCallback(async () => {
+    setOrdersStatus({ status: 'loading' });
     try {
       const res = await api.getTelecomHistory();
-      setOrders(res.orders || []);
-    } catch {}
+      if (!res || !Array.isArray(res.orders)) {
+        setOrders([]);
+        setOrdersStatus({
+          status: 'invalid',
+          message: 'Unexpected order history response format.',
+        });
+        return;
+      }
+      setOrders(res.orders);
+      setOrdersStatus({ status: res.orders.length > 0 ? 'ready' : 'empty' });
+    } catch (err) {
+      setOrdersStatus(classifyApiError(err, 'Unable to load telecom order history.'));
+    }
   }, []);
 
   const loadHubExtras = useCallback(async () => {
@@ -414,39 +520,44 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
   }, [user?.tier, user?.wallet_balance]);
 
   const loadAllCatalogs = useCallback(async () => {
-    setCatalogError(null);
-    setCatalogLoading(true);
-    try {
-      const validNets: CarrierCode[] = ['MTN', 'AIRTEL', 'GLO', '9MOBILE'];
+    setPlansStatus({ status: 'loading' });
+    setConfigStatus({ status: 'loading' });
+    setAirtimePinStatus({ status: 'loading' });
+    setDataPinStatus({ status: 'loading' });
+    setSwapStatus({ status: 'loading' });
+    setCableStatus({ status: 'loading' });
+    setElectricityStatus({ status: 'loading' });
+    setExamStatus({ status: 'loading' });
 
-      const [
-        plansRes,
-        cfgRes,
-        airtimePinRes,
-        dataPinRes,
-        swapRes,
-        cableRes,
-        discosRes,
-        examRes,
-      ] = await Promise.all([
-        api.getTelecomPlans().catch((err: any) => {
-          setCatalogError(
-            err?.message || 'Unable to load live telecom catalog. Please check your connection and retry.'
-          );
-          return null;
-        }),
-        api.getTelecomConfig().catch(() => null),
-        api.getAirtimePinDenominations(false).catch(() => null),
-        api.getDataPinDenominations().catch(() => null),
-        api.getAirtimeSwapConfig().catch(() => null),
-        api.getCablePackages().catch(() => null),
-        api.getElectricityDiscos().catch(() => null),
-        api.getExamPackages().catch(() => null),
-      ]);
+    const validNets: CarrierCode[] = ['MTN', 'AIRTEL', 'GLO', '9MOBILE'];
 
-      if (plansRes) {
-        const resAny: any = plansRes;
-        setDataPlans(resAny.plans || []);
+    const [
+      plansOut,
+      cfgOut,
+      airtimePinOut,
+      dataPinOut,
+      swapOut,
+      cableOut,
+      discosOut,
+      examOut,
+    ] = await Promise.allSettled([
+      api.getTelecomPlans(),
+      api.getTelecomConfig(),
+      api.getAirtimePinDenominations(false),
+      api.getDataPinDenominations(),
+      api.getAirtimeSwapConfig(),
+      api.getCablePackages(),
+      api.getElectricityDiscos(),
+      api.getExamPackages(),
+    ]);
+
+    // 1. Plans & global categories
+    if (plansOut.status === 'fulfilled') {
+      const resAny: any = plansOut.value;
+      if (!resAny || typeof resAny !== 'object' || !Array.isArray(resAny.plans)) {
+        setPlansStatus({ status: 'invalid', message: 'Invalid telecom plans payload received.' });
+      } else {
+        setDataPlans(resAny.plans);
         setCategoriesByNetwork(resAny.categories_by_network || {});
         if (typeof resAny.airtime_discount_percent === 'number') {
           setAirtimeDiscountPercent(resAny.airtime_discount_percent);
@@ -468,55 +579,171 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
             .filter((n: string): n is CarrierCode => validNets.includes(n as CarrierCode));
           if (filteredData.length > 0) setAvailableDataNetworks(filteredData);
         }
+        setPlansStatus({ status: resAny.plans.length > 0 ? 'ready' : 'empty' });
       }
+    } else {
+      setPlansStatus(classifyApiError(plansOut.reason, 'Unable to load live telecom plans.'));
+    }
 
-      if (cfgRes) {
-        if (typeof cfgRes.airtime_discount_percent === 'number') {
-          setAirtimeDiscountPercent(cfgRes.airtime_discount_percent);
+    // 2. Telecom Config (Bulk SMS, Airtime discount, Swap flag)
+    if (cfgOut.status === 'fulfilled') {
+      const cfg = cfgOut.value;
+      if (!cfg || typeof cfg !== 'object') {
+        setConfigStatus({ status: 'invalid', message: 'Invalid telecom configuration received.' });
+      } else {
+        if (typeof cfg.airtime_discount_percent === 'number') {
+          setAirtimeDiscountPercent(cfg.airtime_discount_percent);
         }
-        if (cfgRes.bulksms) {
+        if (typeof (cfg as any).airtime_swap_enabled === 'boolean') {
+          setConfigSwapEnabled((cfg as any).airtime_swap_enabled);
+        }
+        if (cfg.bulksms && typeof cfg.bulksms === 'object') {
           setBulkSmsConfig({
-            enabled: Boolean(cfgRes.bulksms.enabled),
-            unit_price: Number(cfgRes.bulksms.unit_price ?? 3.5),
-            max_recipients: Number(cfgRes.bulksms.max_recipients ?? 500),
-            default_sender: String(cfgRes.bulksms.default_sender || 'HAMBAK'),
+            loaded: true,
+            enabled: Boolean(cfg.bulksms.enabled),
+            unit_price: Number(cfg.bulksms.unit_price ?? 3.5),
+            max_recipients: Number(cfg.bulksms.max_recipients ?? 500),
+            default_sender: String(cfg.bulksms.default_sender || 'HAMBAK'),
           });
+        } else {
+          setBulkSmsConfig((prev) => ({ ...prev, loaded: true, enabled: false }));
         }
+        setConfigStatus({ status: 'ready' });
       }
+    } else {
+      setBulkSmsConfig((prev) => ({ ...prev, loaded: false, enabled: false }));
+      setConfigStatus(classifyApiError(cfgOut.reason, 'Unable to load telecom service configuration.'));
+    }
 
-      if (airtimePinRes) {
-        setAirtimePinDenoms(airtimePinRes.denominations || []);
-        setAirtimePinCatalogueStatus(airtimePinRes.catalogue_status || '');
+    // 3. Airtime PIN denominations
+    if (airtimePinOut.status === 'fulfilled') {
+      const res = airtimePinOut.value;
+      if (!res || !Array.isArray(res.denominations)) {
+        setAirtimePinDenoms([]);
+        setAirtimePinStatus({ status: 'invalid', message: 'Invalid Airtime PIN response.' });
+      } else {
+        setAirtimePinDenoms(res.denominations);
+        setAirtimePinCatalogueStatus(res.catalogue_status || '');
+        const hasStock = res.denominations.some((d) => d.in_stock && d.available_stock > 0);
+        setAirtimePinStatus({
+          status: hasStock ? 'ready' : 'empty',
+          message: hasStock
+            ? undefined
+            : res.catalogue_status || 'No Airtime PIN stock is currently available.',
+        });
       }
+    } else {
+      setAirtimePinStatus(classifyApiError(airtimePinOut.reason, 'Unable to load Airtime PIN inventory.'));
+    }
 
-      if (dataPinRes) {
-        setDataPinDenoms(dataPinRes.denominations || []);
-        setDataPinAvailable(Boolean(dataPinRes.available_for_purchase));
-        setDataPinCatalogueStatus(dataPinRes.catalogue_status || '');
+    // 4. Data PIN denominations
+    if (dataPinOut.status === 'fulfilled') {
+      const res = dataPinOut.value;
+      if (!res || !Array.isArray(res.denominations)) {
+        setDataPinDenoms([]);
+        setDataPinAvailable(false);
+        setDataPinStatus({ status: 'invalid', message: 'Invalid Data PIN response.' });
+      } else {
+        const isAvailable = Boolean(res.available_for_purchase);
+        const hasStock = res.denominations.some((d) => d.in_stock && d.available_stock > 0);
+        setDataPinDenoms(res.denominations);
+        setDataPinAvailable(isAvailable);
+        setDataPinCatalogueStatus(res.catalogue_status || '');
+        setDataPinStatus({
+          status: isAvailable && hasStock ? 'ready' : 'empty',
+          message:
+            isAvailable && hasStock
+              ? undefined
+              : res.catalogue_status || 'No Data PIN stock is currently available.',
+        });
       }
+    } else {
+      setDataPinAvailable(false);
+      setDataPinStatus(classifyApiError(dataPinOut.reason, 'Unable to load Data PIN inventory.'));
+    }
 
-      if (swapRes) {
-        setSwapConfigs(swapRes.configs || []);
+    // 5. Airtime Swap config
+    if (swapOut.status === 'fulfilled') {
+      const res = swapOut.value;
+      if (!res || !Array.isArray(res.configs)) {
+        setSwapConfigs([]);
+        setSwapEndpointEnabled(false);
+        setSwapStatus({ status: 'invalid', message: 'Invalid Airtime-to-Cash configuration.' });
+      } else {
+        const enabledFlag = Boolean((res as any).enabled ?? true);
+        const activeConfigs = res.configs.filter((c) => c.enabled !== false);
+        setSwapConfigs(res.configs);
+        setSwapEndpointEnabled(enabledFlag);
+        setSwapStatus({
+          status: !enabledFlag ? 'unavailable' : activeConfigs.length > 0 ? 'ready' : 'empty',
+          message: !enabledFlag
+            ? 'Airtime-to-Cash is currently disabled.'
+            : activeConfigs.length === 0
+            ? 'No active Airtime-to-Cash networks are currently configured.'
+            : undefined,
+        });
       }
+    } else {
+      setSwapEndpointEnabled(false);
+      setSwapStatus(classifyApiError(swapOut.reason, 'Unable to load Airtime-to-Cash settings.'));
+    }
 
-      if (cableRes) {
-        const rawGroups = cableRes.packages || {};
+    // 6. Cable TV packages
+    if (cableOut.status === 'fulfilled') {
+      const res = cableOut.value;
+      if (!res || typeof res.packages !== 'object' || res.packages === null) {
+        setCablePackages({});
+        setCableStatus({ status: 'invalid', message: 'Invalid Cable TV bouquet response.' });
+      } else {
         const normalized: Record<string, CablePackageItem[]> = {};
-        Object.entries(rawGroups).forEach(([k, list]) => {
-          normalized[k.toUpperCase()] = Array.isArray(list) ? list : [];
+        let total = 0;
+        Object.entries(res.packages).forEach(([k, list]) => {
+          const arr = Array.isArray(list) ? list : [];
+          normalized[k.toUpperCase()] = arr;
+          total += arr.length;
         });
         setCablePackages(normalized);
+        setCableStatus({
+          status: total > 0 ? 'ready' : 'empty',
+          message: total > 0 ? undefined : 'No Cable TV bouquets are currently available.',
+        });
       }
+    } else {
+      setCableStatus(classifyApiError(cableOut.reason, 'Unable to load Cable TV packages.'));
+    }
 
-      if (discosRes) {
-        setDiscos(discosRes.discos || []);
+    // 7. Electricity discos
+    if (discosOut.status === 'fulfilled') {
+      const res = discosOut.value;
+      if (!res || !Array.isArray(res.discos)) {
+        setDiscos([]);
+        setElectricityStatus({ status: 'invalid', message: 'Invalid Electricity providers response.' });
+      } else {
+        setDiscos(res.discos);
+        setElectricityStatus({
+          status: res.discos.length > 0 ? 'ready' : 'empty',
+          message: res.discos.length > 0 ? undefined : 'No electricity Discos are currently configured.',
+        });
       }
+    } else {
+      setElectricityStatus(classifyApiError(discosOut.reason, 'Unable to load electricity providers.'));
+    }
 
-      if (examRes) {
-        setExamPackages(examRes.packages || []);
+    // 8. Exam packages
+    if (examOut.status === 'fulfilled') {
+      const res = examOut.value;
+      if (!res || !Array.isArray(res.packages)) {
+        setExamPackages([]);
+        setExamStatus({ status: 'invalid', message: 'Invalid Exam packages response.' });
+      } else {
+        setExamPackages(res.packages);
+        setExamStatus({
+          status: res.packages.length > 0 ? 'ready' : 'empty',
+          message: res.packages.length > 0 ? undefined : 'No Exam Card packages are currently available.',
+        });
       }
-    } finally {
-      setCatalogLoading(false);
+    } else {
+      setExamStatus(classifyApiError(examOut.reason, 'Unable to load Exam Card packages.'));
     }
   }, []);
 
@@ -526,12 +753,152 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
     void loadHubExtras();
   }, [loadAllCatalogs, loadOrders, loadHubExtras]);
 
+  // Authoritative per-service availability (reconciles plans, config, and endpoint responses honestly)
+  const serviceAvailability = useMemo<Record<PurchaseServiceKey, ServiceAvailabilityInfo>>(() => {
+    const catLoaded = availableCategories !== null;
+    const catHas = (key: string) => !catLoaded || availableCategories.has(key);
+
+    const airtimeAvail =
+      plansStatus.status === 'loading'
+        ? { available: false, status: 'loading' as const, label: 'Loading' }
+        : plansStatus.status === 'error' || plansStatus.status === 'auth_expired' || plansStatus.status === 'invalid'
+        ? { available: false, status: plansStatus.status === 'auth_expired' ? ('auth_expired' as const) : ('error' as const), label: 'Error', reason: plansStatus.message }
+        : !catHas('airtime')
+        ? { available: false, status: 'unavailable' as const, label: 'Unavailable', reason: 'Airtime recharge is not currently enabled.' }
+        : { available: true, status: 'available' as const, label: 'Active' };
+
+    const dataAvail =
+      plansStatus.status === 'loading'
+        ? { available: false, status: 'loading' as const, label: 'Loading' }
+        : plansStatus.status === 'error' || plansStatus.status === 'auth_expired' || plansStatus.status === 'invalid'
+        ? { available: false, status: plansStatus.status === 'auth_expired' ? ('auth_expired' as const) : ('error' as const), label: 'Error', reason: plansStatus.message }
+        : !catHas('data')
+        ? { available: false, status: 'unavailable' as const, label: 'Unavailable', reason: 'Data bundles are not currently enabled.' }
+        : dataPlans.length === 0
+        ? { available: false, status: 'empty' as const, label: 'No plans', reason: 'No active data plans are currently loaded.' }
+        : { available: true, status: 'available' as const, label: 'Active' };
+
+    const airtimePinHasStock = airtimePinDenoms.some((d) => d.in_stock && d.available_stock > 0);
+    const airtimePinAvail =
+      airtimePinStatus.status === 'loading'
+        ? { available: false, status: 'loading' as const, label: 'Loading' }
+        : airtimePinStatus.status === 'error' || airtimePinStatus.status === 'auth_expired' || airtimePinStatus.status === 'invalid'
+        ? { available: false, status: airtimePinStatus.status === 'auth_expired' ? ('auth_expired' as const) : ('error' as const), label: 'Error', reason: airtimePinStatus.message }
+        : !airtimePinHasStock
+        ? { available: false, status: 'out_of_stock' as const, label: 'Out of stock', reason: airtimePinCatalogueStatus || 'No Airtime PIN stock available.' }
+        : { available: true, status: 'available' as const, label: 'In stock' };
+
+    const dataPinHasStock = dataPinDenoms.some((d) => d.in_stock && d.available_stock > 0);
+    const dataPinAvail =
+      dataPinStatus.status === 'loading'
+        ? { available: false, status: 'loading' as const, label: 'Loading' }
+        : dataPinStatus.status === 'error' || dataPinStatus.status === 'auth_expired' || dataPinStatus.status === 'invalid'
+        ? { available: false, status: dataPinStatus.status === 'auth_expired' ? ('auth_expired' as const) : ('error' as const), label: 'Error', reason: dataPinStatus.message }
+        : !dataPinAvailable || !dataPinHasStock
+        ? { available: false, status: 'out_of_stock' as const, label: 'Out of stock', reason: dataPinCatalogueStatus || 'No Data PIN stock available.' }
+        : { available: true, status: 'available' as const, label: 'In stock' };
+
+    const activeSwapConfigs = swapConfigs.filter((c) => c.enabled !== false);
+    const swapFlagEnabled = (configSwapEnabled ?? true) && swapEndpointEnabled;
+    const swapOmittedFromPlans = catLoaded && !availableCategories.has('airtime_swap');
+    const swapAvail =
+      swapStatus.status === 'loading'
+        ? { available: false, status: 'loading' as const, label: 'Loading' }
+        : swapStatus.status === 'error' || swapStatus.status === 'auth_expired' || swapStatus.status === 'invalid'
+        ? { available: false, status: swapStatus.status === 'auth_expired' ? ('auth_expired' as const) : ('error' as const), label: 'Error', reason: swapStatus.message }
+        : !swapFlagEnabled
+        ? { available: false, status: 'unavailable' as const, label: 'Disabled', reason: 'Airtime-to-Cash is currently disabled.' }
+        : activeSwapConfigs.length === 0
+        ? { available: false, status: 'empty' as const, label: 'Unavailable', reason: 'No active Airtime-to-Cash networks configured.' }
+        : {
+            available: true,
+            status: 'info' as const,
+            label: 'Manual transfer',
+            reason: swapOmittedFromPlans
+              ? 'Manual transfer workflow is active per live Airtime-to-Cash config. Settlement happens after transfer confirmation.'
+              : undefined,
+          };
+
+    const totalCablePkgs = Object.values(cablePackages).reduce((sum, list) => sum + list.length, 0);
+    const cableAvail =
+      cableStatus.status === 'loading'
+        ? { available: false, status: 'loading' as const, label: 'Loading' }
+        : cableStatus.status === 'error' || cableStatus.status === 'auth_expired' || cableStatus.status === 'invalid'
+        ? { available: false, status: cableStatus.status === 'auth_expired' ? ('auth_expired' as const) : ('error' as const), label: 'Error', reason: cableStatus.message }
+        : !catHas('cable') || totalCablePkgs === 0
+        ? { available: false, status: 'unavailable' as const, label: 'Unavailable', reason: 'Cable TV bouquets are currently unavailable.' }
+        : { available: true, status: 'available' as const, label: 'Active' };
+
+    const eleAvail =
+      electricityStatus.status === 'loading'
+        ? { available: false, status: 'loading' as const, label: 'Loading' }
+        : electricityStatus.status === 'error' || electricityStatus.status === 'auth_expired' || electricityStatus.status === 'invalid'
+        ? { available: false, status: electricityStatus.status === 'auth_expired' ? ('auth_expired' as const) : ('error' as const), label: 'Error', reason: electricityStatus.message }
+        : !catHas('electricity') || discos.length === 0
+        ? { available: false, status: 'unavailable' as const, label: 'Unavailable', reason: 'Electricity providers are currently unavailable.' }
+        : { available: true, status: 'available' as const, label: 'Active' };
+
+    const examAvail =
+      examStatus.status === 'loading'
+        ? { available: false, status: 'loading' as const, label: 'Loading' }
+        : examStatus.status === 'error' || examStatus.status === 'auth_expired' || examStatus.status === 'invalid'
+        ? { available: false, status: examStatus.status === 'auth_expired' ? ('auth_expired' as const) : ('error' as const), label: 'Error', reason: examStatus.message }
+        : !catHas('exam') || examPackages.length === 0
+        ? { available: false, status: 'unavailable' as const, label: 'Unavailable', reason: 'Exam packages are currently unavailable.' }
+        : { available: true, status: 'available' as const, label: 'Active' };
+
+    const smsAvail =
+      configStatus.status === 'loading'
+        ? { available: false, status: 'loading' as const, label: 'Loading' }
+        : configStatus.status === 'error' || configStatus.status === 'auth_expired' || configStatus.status === 'invalid'
+        ? { available: false, status: configStatus.status === 'auth_expired' ? ('auth_expired' as const) : ('error' as const), label: 'Error', reason: configStatus.message }
+        : !bulkSmsConfig.loaded || !bulkSmsConfig.enabled || !catHas('bulksms')
+        ? { available: false, status: 'unavailable' as const, label: 'Unavailable', reason: 'Bulk SMS is currently disabled or unavailable.' }
+        : { available: true, status: 'available' as const, label: 'Active' };
+
+    return {
+      airtime: airtimeAvail,
+      data: dataAvail,
+      airtime_pin: airtimePinAvail,
+      data_pin: dataPinAvail,
+      airtime_swap: swapAvail,
+      cable: cableAvail,
+      electricity: eleAvail,
+      exam: examAvail,
+      bulksms: smsAvail,
+    };
+  }, [
+    availableCategories,
+    plansStatus,
+    dataPlans.length,
+    airtimePinStatus,
+    airtimePinDenoms,
+    airtimePinCatalogueStatus,
+    dataPinStatus,
+    dataPinDenoms,
+    dataPinAvailable,
+    dataPinCatalogueStatus,
+    swapStatus,
+    swapConfigs,
+    swapEndpointEnabled,
+    configSwapEnabled,
+    cableStatus,
+    cablePackages,
+    electricityStatus,
+    discos.length,
+    examStatus,
+    examPackages.length,
+    configStatus,
+    bulkSmsConfig.loaded,
+    bulkSmsConfig.enabled,
+  ]);
+
   const handleRefreshAll = async () => {
     setRefreshingHub(true);
     setHubNotice(null);
     try {
       await Promise.all([
-        refreshUser(),
+        refreshUser().catch(() => {}),
         loadOrders(),
         loadHubExtras(),
         loadAllCatalogs(),
@@ -578,7 +945,7 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
       onNavigateToPage('wallet');
       return;
     }
-    setHubNotice('Open My Wallet from the sidebar to fund your HAMBAKTECH balance via Paystack.');
+    setHubNotice('Open My Wallet from the sidebar to fund your HAMBAKTECH balance.');
   };
 
   const handleOpenReferrals = () => {
@@ -597,33 +964,21 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
     setHubNotice('Profile settings are available from the dashboard sidebar.');
   };
 
-  const handleCopyVirtualAccount = (accNum: string) => {
-    navigator.clipboard.writeText(accNum);
-    setCopiedAccount(true);
-    window.setTimeout(() => setCopiedAccount(false), 2200);
+  const handleCopyVirtualAccount = async (accNum: string) => {
+    try {
+      await navigator.clipboard.writeText(accNum);
+      setCopiedAccount(true);
+      window.setTimeout(() => setCopiedAccount(false), 2200);
+    } catch {
+      setHubNotice('Could not copy automatically. Please copy the account number manually.');
+    }
   };
 
-  // Build visible grid tiles filtered by backend availability; keep 3x3 balance with More tile
-  const visibleGridTiles = useMemo(() => {
-    const enabledServices = SERVICE_TILES.filter(
-      (t) => !t.categoryKey || !availableCategories || availableCategories.has(t.categoryKey)
-    );
-    const primaryEight = enabledServices.slice(0, 8);
-    const moreTile: ServiceTileConfig = {
-      id: 'more',
-      label: 'More',
-      tileBg: 'bg-purple-50/90 hover:bg-purple-100/80 dark:bg-purple-950/35 dark:hover:bg-purple-950/55 border-purple-200/70 dark:border-purple-900/50',
-      circleBg: 'bg-purple-600 text-white',
-      icon: MoreHorizontal,
-    };
-    return [...primaryEight, moreTile];
-  }, [availableCategories]);
-
-  const visibleQuickSwitchTabs = useMemo(() => {
-    return QUICK_SWITCH_TABS.filter(
-      (t) => t.id === 'history' || !availableCategories || availableCategories.has(t.id)
-    );
-  }, [availableCategories]);
+  const hasGlobalCatalogError =
+    plansStatus.status === 'error' ||
+    plansStatus.status === 'auth_expired' ||
+    configStatus.status === 'error' ||
+    configStatus.status === 'auth_expired';
 
   const companyShort = branding?.short_brand_name || 'HAMBAKTECH';
   const supportWhatsapp = branding?.whatsapp_number || '09155104724';
@@ -649,7 +1004,14 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
 
   const openOrderFromActivity = (order: TelecomOrder) => {
     setInspectOrder(order);
-    setActiveView('history');
+    navigateToView('history');
+  };
+
+  const statusIcon = (info: ServiceAvailabilityInfo) => {
+    if (info.status === 'available') return <CheckCircle2 className="w-3 h-3 shrink-0" />;
+    if (info.status === 'info') return <Clock className="w-3 h-3 shrink-0" />;
+    if (info.status === 'loading') return null;
+    return <AlertCircle className="w-3 h-3 shrink-0" />;
   };
 
   return (
@@ -671,19 +1033,30 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
         </div>
       )}
 
-      {catalogError && (
-        <div className="no-print flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200 text-xs">
-          <div className="flex items-center gap-2.5">
-            <AlertCircle className="w-4 h-4 shrink-0 text-amber-700 dark:text-amber-400" />
-            <span className="font-semibold">{catalogError}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void loadAllCatalogs()}
-            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold whitespace-nowrap"
-          >
-            Retry Load
-          </button>
+      {hasGlobalCatalogError && activeView === 'hub' && (
+        <div className="no-print">
+          <TelecomCatalogNotice
+            status={
+              plansStatus.status === 'auth_expired' || configStatus.status === 'auth_expired'
+                ? {
+                    status: 'auth_expired',
+                    message:
+                      plansStatus.status === 'auth_expired'
+                        ? plansStatus.message
+                        : configStatus.message,
+                  }
+                : {
+                    status: 'error',
+                    message:
+                      plansStatus.status === 'error'
+                        ? plansStatus.message
+                        : configStatus.message ||
+                          'Some telecom services could not be refreshed. Please retry.',
+                  }
+            }
+            serviceLabel="Telecom Catalogue"
+            onRetry={() => void loadAllCatalogs()}
+          />
         </div>
       )}
 
@@ -711,7 +1084,7 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                       type="button"
                       onClick={() => void handleRefreshAll()}
                       disabled={refreshingHub}
-                      className="min-h-[40px] min-w-[40px] rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center transition"
+                      className="min-h-[44px] min-w-[44px] rounded-full bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center transition"
                       aria-label="Refresh wallet and telecom catalog"
                       title="Refresh wallet"
                     >
@@ -722,23 +1095,21 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                     <button
                       type="button"
                       onClick={handleOpenProfile}
-                      className="min-h-[40px] min-w-[40px] rounded-full bg-white text-[#061244] overflow-hidden border-2 border-white/80 flex items-center justify-center shadow-xs"
+                      className="min-h-[44px] min-w-[44px] rounded-full bg-white text-[#061244] overflow-hidden border-2 border-white/80 flex items-center justify-center shadow-xs"
                       aria-label="Open profile"
                       title="My Profile"
                     >
-                      {user?.avatar_url ? (
-                        <img
-                          src={user.avatar_url}
-                          alt={customerName}
-                          className="w-9 h-9 object-cover"
-                        />
-                      ) : (
-                        <img
-                          src={getInitialsAvatar(customerName)}
-                          alt={customerName}
-                          className="w-9 h-9 object-cover"
-                        />
-                      )}
+                      <img
+                        src={
+                          user?.avatar_url && !avatarFailed
+                            ? user.avatar_url
+                            : getInitialsAvatar(customerName)
+                        }
+                        alt={customerName}
+                        referrerPolicy="no-referrer"
+                        onError={() => setAvatarFailed(true)}
+                        className="w-10 h-10 object-cover"
+                      />
                     </button>
                   </div>
                 </div>
@@ -826,8 +1197,8 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                       </span>
                       <button
                         type="button"
-                        onClick={() => handleCopyVirtualAccount(activeVa.account_number)}
-                        className="min-h-[38px] min-w-[38px] rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center transition"
+                        onClick={() => void handleCopyVirtualAccount(activeVa.account_number)}
+                        className="min-h-[40px] min-w-[40px] rounded-xl bg-white/15 hover:bg-white/25 flex items-center justify-center transition"
                         aria-label="Copy virtual account number"
                         title="Copy account number"
                       >
@@ -866,7 +1237,7 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
 
           {/* Overlapping Main Sheet */}
           <section className="-mt-5 sm:-mt-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-6 shadow-xs space-y-6">
-            {/* Primary Action Buttons: + Add Money & History */}
+            {/* Primary Action Buttons */}
             <div className="grid grid-cols-2 gap-3 max-w-2xl mx-auto lg:max-w-none lg:grid-cols-4 lg:items-center">
               <button
                 type="button"
@@ -880,7 +1251,7 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setActiveView('history');
+                  navigateToView('history');
                   void loadOrders();
                 }}
                 className="min-h-[48px] px-4 py-3 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition active:scale-[0.99] whitespace-nowrap"
@@ -889,10 +1260,9 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                 <span>History</span>
               </button>
 
-              {/* Notice Strip (spans remaining 2 cols on lg desktop, full width below buttons on mobile) */}
               <div className="col-span-2 text-center lg:text-right px-2 py-1">
-                <p className="text-xs font-bold tracking-wide text-rose-700 dark:text-rose-400">
-                  24/7 INSTANT DELIVERY &bull; WHATSAPP SUPPORT {supportWhatsapp}
+                <p className="text-xs font-bold tracking-wide text-slate-700 dark:text-slate-200">
+                  WHATSAPP SUPPORT {supportWhatsapp}
                 </p>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                   {companyShort} Telecom &bull; Helpdesk: {supportEmail}
@@ -900,48 +1270,53 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
               </div>
             </div>
 
-            {/* Responsive Two-Column Desktop Split (Mobile stacks vertically matching Reference Screenshots) */}
+            {/* Responsive Two-Column Desktop Split */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Left 7 Columns: 3x3 Pastel Service Grid + Referral Promo Banner */}
+              {/* Left 7 Columns: All 9 Services 3x3 Grid + Referral Promo Banner */}
               <div className="lg:col-span-7 space-y-6">
-                {/* 3x3 Pastel Service Grid */}
-                <div className="grid grid-cols-3 gap-3 sm:gap-4">
-                  {visibleGridTiles.map((tile) => {
+                <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
+                  {SERVICE_TILES.map((tile) => {
                     const Icon = tile.icon;
+                    const avail = serviceAvailability[tile.id];
+                    const dimmed =
+                      !avail.available &&
+                      avail.status !== 'loading';
                     return (
                       <button
                         key={tile.id}
                         type="button"
-                        onClick={() => {
-                          if (tile.id === 'more') {
-                            setShowMoreSheet(true);
-                          } else {
-                            setActiveView(tile.id);
-                          }
-                        }}
-                        className={`min-h-[104px] sm:min-h-[116px] p-3 rounded-2xl border flex flex-col items-center justify-center gap-2.5 transition active:scale-[0.98] ${tile.tileBg}`}
+                        onClick={() => navigateToView(tile.id)}
+                        className={`min-h-[108px] sm:min-h-[120px] p-2.5 sm:p-3 rounded-2xl border flex flex-col items-center justify-center gap-1.5 sm:gap-2 transition active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                          tile.tileBg
+                        } ${dimmed ? 'opacity-80' : ''}`}
                       >
                         <div
-                          className={`w-12 h-12 rounded-full flex items-center justify-center shadow-xs ${tile.circleBg}`}
+                          className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full flex items-center justify-center shadow-xs ${tile.circleBg}`}
                         >
                           <Icon className="w-5 h-5" />
                         </div>
                         <span className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap">
                           {tile.label}
                         </span>
+                        <span
+                          className={`inline-flex items-center gap-1 text-[10px] font-semibold leading-none ${renderStatusTone(avail)}`}
+                        >
+                          {statusIcon(avail)}
+                          <span>{avail.label}</span>
+                        </span>
                       </button>
                     );
                   })}
                 </div>
 
-                {/* HAMBAKTECH Referral Promo Banner */}
+                {/* HAMBAKTECH Branded Referral Promo Card (inline graphic, zero external asset dependency) */}
                 <button
                   type="button"
                   onClick={handleOpenReferrals}
                   className="w-full text-left rounded-2xl border border-slate-200 dark:border-slate-800 bg-gradient-to-r from-slate-50 via-white to-blue-50/70 dark:from-slate-950 dark:via-slate-900 dark:to-slate-800/80 overflow-hidden shadow-xs hover:border-blue-400 dark:hover:border-emerald-500 transition group"
                 >
                   <div className="grid grid-cols-12 items-stretch min-h-[126px]">
-                    <div className="col-span-7 sm:col-span-7 p-4 sm:p-5 flex flex-col justify-center space-y-1.5">
+                    <div className="col-span-7 sm:col-span-8 p-4 sm:p-5 flex flex-col justify-center space-y-1.5">
                       <div className="flex items-center gap-2">
                         <BrandLogo
                           src={branding?.logo_url}
@@ -962,26 +1337,29 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                         </span>
                       </h3>
                       <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 leading-snug">
-                        Join our Referral Program and earn cash rewards for every friend you invite to{' '}
+                        Share your referral link and earn rewards when friends complete eligible transactions on{' '}
                         <strong className="text-slate-900 dark:text-white">{companyShort}</strong>.
                       </p>
                     </div>
 
-                    <div className="col-span-5 sm:col-span-5 relative overflow-hidden bg-slate-100 dark:bg-slate-800/60">
-                      {!promoImageFailed ? (
-                        <img
-                          src={referralFriendsImg}
-                          alt={`Invite friends to ${companyShort}`}
-                          referrerPolicy="no-referrer"
-                          onError={() => setPromoImageFailed(true)}
-                          className="w-full h-full object-cover object-top group-hover:scale-[1.03] transition-transform duration-200"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center p-3 bg-gradient-to-br from-blue-700 to-emerald-600 text-white text-center">
-                          <Gift className="w-8 h-8 mb-1" />
-                          <span className="text-xs font-bold">Earn Cash Bonuses</span>
-                        </div>
-                      )}
+                    <div className="col-span-5 sm:col-span-4 relative overflow-hidden bg-gradient-to-br from-[#061244] via-[#0b2a7a] to-emerald-700 text-white p-4 flex flex-col items-center justify-center text-center">
+                      <div
+                        aria-hidden="true"
+                        className="absolute -right-6 -top-6 w-24 h-24 rounded-full bg-emerald-400/20"
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="absolute -left-5 -bottom-5 w-20 h-20 rounded-full bg-white/10"
+                      />
+                      <div className="relative z-10 w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center mb-2 group-hover:scale-105 transition-transform">
+                        <Gift className="w-6 h-6 text-emerald-200" />
+                      </div>
+                      <span className="relative z-10 text-xs font-extrabold tracking-tight">
+                        Refer &amp; Earn
+                      </span>
+                      <span className="relative z-10 text-[10px] text-blue-100/90 mt-0.5">
+                        Open Rewards
+                      </span>
                     </div>
                   </div>
                 </button>
@@ -996,7 +1374,7 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setActiveView('history');
+                      navigateToView('history');
                       void loadOrders();
                     }}
                     className="min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-bold text-[#0b2a7a] dark:text-emerald-400 hover:bg-blue-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 transition whitespace-nowrap"
@@ -1006,7 +1384,7 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                   </button>
                 </div>
 
-                {catalogLoading && orders.length === 0 ? (
+                {ordersStatus.status === 'loading' && orders.length === 0 ? (
                   <div className="space-y-2.5">
                     {[1, 2, 3, 4].map((idx) => (
                       <div
@@ -1015,6 +1393,15 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                       />
                     ))}
                   </div>
+                ) : (ordersStatus.status === 'error' ||
+                    ordersStatus.status === 'auth_expired' ||
+                    ordersStatus.status === 'invalid') &&
+                  orders.length === 0 ? (
+                  <TelecomCatalogNotice
+                    status={ordersStatus}
+                    serviceLabel="Recent Activity"
+                    onRetry={() => void loadOrders()}
+                  />
                 ) : orders.length === 0 ? (
                   <div className="p-6 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-center space-y-3">
                     <Receipt className="w-8 h-8 text-slate-400 mx-auto" />
@@ -1029,14 +1416,14 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                     <div className="flex flex-wrap items-center justify-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setActiveView('data')}
+                        onClick={() => navigateToView('data')}
                         className="min-h-[40px] px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-600 text-white text-xs font-bold"
                       >
                         Buy Data
                       </button>
                       <button
                         type="button"
-                        onClick={() => setActiveView('airtime')}
+                        onClick={() => navigateToView('airtime')}
                         className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 text-xs font-bold"
                       >
                         Buy Airtime
@@ -1049,9 +1436,13 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                       const srv = order.service_type || order.service;
                       const meta = getActivityMeta(srv);
                       const Icon = meta.icon;
-                      const statusLower = String(order.status || '').toLowerCase();
-                      const isSuccess = statusLower === 'successful';
-                      const isPending = statusLower === 'pending';
+                      const outcome = normalizeOrderOutcome(
+                        order.status,
+                        (order as any)?.normalized_status
+                      );
+                      const isSuccess = outcome === 'successful';
+                      const isPending = outcome === 'pending';
+                      const isRefunded = outcome === 'refunded';
                       const targetDesc = order.plan || order.network || 'Transaction';
                       const recipientText = order.phone || order.recipient || '';
                       const descLine = recipientText
@@ -1072,8 +1463,9 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                               <Icon className="w-4 h-4" />
                             </div>
                             <div className="min-w-0">
-                              <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                                {meta.title}
+                              <div className="text-sm font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                                <span>{meta.title}</span>
+                                <CarrierLogo carrier={order.network} size="xs" />
                               </div>
                               <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
                                 {descLine}
@@ -1083,7 +1475,7 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
 
                           <div className="text-right shrink-0 space-y-0.5">
                             <div className="text-sm font-extrabold font-mono text-slate-900 dark:text-white tabular-nums">
-                              -{formatNaira(order.amount)}
+                              {isRefunded ? '+' : '-'}{formatNaira(order.amount)}
                             </div>
                             <div
                               className={`inline-flex items-center justify-end gap-1 text-[11px] font-semibold ${
@@ -1091,6 +1483,8 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                                   ? 'text-emerald-700 dark:text-emerald-400'
                                   : isPending
                                   ? 'text-amber-700 dark:text-amber-400'
+                                  : isRefunded
+                                  ? 'text-sky-700 dark:text-sky-400'
                                   : 'text-rose-700 dark:text-rose-400'
                               }`}
                             >
@@ -1098,11 +1492,19 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                                 <CheckCircle2 className="w-3 h-3" />
                               ) : isPending ? (
                                 <Clock className="w-3 h-3" />
+                              ) : isRefunded ? (
+                                <RotateCcw className="w-3 h-3" />
                               ) : (
                                 <AlertCircle className="w-3 h-3" />
                               )}
                               <span>
-                                {isSuccess ? 'Successful' : isPending ? 'Pending' : 'Failed'}
+                                {isSuccess
+                                  ? 'Successful'
+                                  : isPending
+                                  ? 'Pending'
+                                  : isRefunded
+                                  ? 'Refunded'
+                                  : 'Failed'}
                               </span>
                             </div>
                           </div>
@@ -1127,7 +1529,7 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
-                onClick={() => setActiveView('hub')}
+                onClick={() => navigateToView('hub')}
                 className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-2 transition whitespace-nowrap"
               >
                 <ArrowLeft className="w-4 h-4" />
@@ -1140,7 +1542,7 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                     Wallet Balance
                   </div>
                   <div className="text-sm font-extrabold font-mono text-blue-800 dark:text-emerald-400 tabular-nums">
-                    ₦{formattedBalance}
+                    {hideBalance ? '₦••••••' : `₦${formattedBalance}`}
                   </div>
                 </div>
                 <button
@@ -1154,31 +1556,46 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
               </div>
             </div>
 
-            {/* Quick Service Switcher */}
-            <div className="overflow-x-auto pb-1 scrollbar-none">
+            {/* Quick Service Switcher (all services visible with status dot/state) */}
+            <nav aria-label="Telecom services" className="overflow-x-auto pb-1 scrollbar-none">
               <div className="flex items-center gap-1.5 w-max">
-                {visibleQuickSwitchTabs.map((tab) => {
+                {QUICK_SWITCH_TABS.map((tab) => {
                   const isActive = activeView === tab.id;
+                  const avail =
+                    tab.id !== 'history' ? serviceAvailability[tab.id] : null;
+                  const showAlert =
+                    avail &&
+                    !avail.available &&
+                    avail.status !== 'loading';
                   return (
                     <button
                       key={tab.id}
                       type="button"
                       onClick={() => {
-                        setActiveView(tab.id);
+                        navigateToView(tab.id);
                         if (tab.id === 'history') void loadOrders();
                       }}
-                      className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap inline-flex items-center gap-1.5 ${
                         isActive
                           ? 'bg-[#061244] dark:bg-emerald-600 text-white shadow-xs'
                           : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                       }`}
                     >
-                      {tab.label}
+                      <span>{tab.label}</span>
+                      {showAlert && (
+                        <AlertCircle
+                          className={`w-3 h-3 shrink-0 ${
+                            isActive ? 'text-amber-200' : 'text-amber-600 dark:text-amber-400'
+                          }`}
+                          aria-label={avail.label}
+                        />
+                      )}
                     </button>
                   );
                 })}
               </div>
-            </div>
+            </nav>
           </div>
 
           {activeView === 'airtime' && (
@@ -1188,10 +1605,17 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
               customerEmail={customerEmail}
               discountPercent={airtimeDiscountPercent}
               allowedNetworks={availableAirtimeNetworks}
+              draft={drafts.airtime}
+              onDraftChange={(patch) => updateDraft('airtime', patch)}
+              onClearDraft={() => clearDraft('airtime')}
+              catalogStatus={plansStatus}
+              serviceAvailable={serviceAvailability.airtime.available}
+              unavailableReason={serviceAvailability.airtime.reason}
+              onRetryCatalog={() => void loadAllCatalogs()}
               onAuthorizePin={launchWithPin}
               onTransactionComplete={handleTransactionComplete}
               onOpenHistory={() => {
-                setActiveView('history');
+                navigateToView('history');
                 void loadOrders();
               }}
             />
@@ -1205,10 +1629,17 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
               plans={dataPlans}
               categoriesByNetwork={categoriesByNetwork}
               allowedNetworks={availableDataNetworks}
+              draft={drafts.data}
+              onDraftChange={(patch) => updateDraft('data', patch)}
+              onClearDraft={() => clearDraft('data')}
+              catalogStatus={plansStatus}
+              serviceAvailable={serviceAvailability.data.available}
+              unavailableReason={serviceAvailability.data.reason}
+              onRetryCatalog={() => void loadAllCatalogs()}
               onAuthorizePin={launchWithPin}
               onTransactionComplete={handleTransactionComplete}
               onOpenHistory={() => {
-                setActiveView('history');
+                navigateToView('history');
                 void loadOrders();
               }}
             />
@@ -1221,10 +1652,17 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
               customerEmail={customerEmail}
               denominations={airtimePinDenoms}
               catalogueStatus={airtimePinCatalogueStatus}
+              draft={drafts.airtime_pin}
+              onDraftChange={(patch) => updateDraft('airtime_pin', patch)}
+              onClearDraft={() => clearDraft('airtime_pin')}
+              catalogStatus={airtimePinStatus}
+              serviceAvailable={serviceAvailability.airtime_pin.available}
+              unavailableReason={serviceAvailability.airtime_pin.reason}
+              onRetryCatalog={() => void loadAllCatalogs()}
               onAuthorizePin={launchWithPin}
               onTransactionComplete={handleTransactionComplete}
               onOpenHistory={() => {
-                setActiveView('history');
+                navigateToView('history');
                 void loadOrders();
               }}
             />
@@ -1238,10 +1676,16 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
               denominations={dataPinDenoms}
               available={dataPinAvailable}
               catalogueStatus={dataPinCatalogueStatus}
+              draft={drafts.data_pin}
+              onDraftChange={(patch) => updateDraft('data_pin', patch)}
+              onClearDraft={() => clearDraft('data_pin')}
+              catalogStatus={dataPinStatus}
+              unavailableReason={serviceAvailability.data_pin.reason}
+              onRetryCatalog={() => void loadAllCatalogs()}
               onAuthorizePin={launchWithPin}
               onTransactionComplete={handleTransactionComplete}
               onOpenHistory={() => {
-                setActiveView('history');
+                navigateToView('history');
                 void loadOrders();
               }}
             />
@@ -1253,10 +1697,17 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
               customerName={customerName}
               customerEmail={customerEmail}
               configs={swapConfigs}
+              serviceEnabled={serviceAvailability.airtime_swap.available}
+              catalogStatus={swapStatus}
+              unavailableReason={serviceAvailability.airtime_swap.reason}
+              onRetryCatalog={() => void loadAllCatalogs()}
+              draft={drafts.airtime_swap}
+              onDraftChange={(patch) => updateDraft('airtime_swap', patch)}
+              onClearDraft={() => clearDraft('airtime_swap')}
               onAuthorizePin={launchWithPin}
               onTransactionComplete={handleTransactionComplete}
               onOpenHistory={() => {
-                setActiveView('history');
+                navigateToView('history');
                 void loadOrders();
               }}
             />
@@ -1268,10 +1719,17 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
               customerName={customerName}
               customerEmail={customerEmail}
               packagesByProvider={cablePackages}
+              draft={drafts.cable}
+              onDraftChange={(patch) => updateDraft('cable', patch)}
+              onClearDraft={() => clearDraft('cable')}
+              catalogStatus={cableStatus}
+              serviceAvailable={serviceAvailability.cable.available}
+              unavailableReason={serviceAvailability.cable.reason}
+              onRetryCatalog={() => void loadAllCatalogs()}
               onAuthorizePin={launchWithPin}
               onTransactionComplete={handleTransactionComplete}
               onOpenHistory={() => {
-                setActiveView('history');
+                navigateToView('history');
                 void loadOrders();
               }}
             />
@@ -1283,10 +1741,17 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
               customerName={customerName}
               customerEmail={customerEmail}
               discos={discos}
+              draft={drafts.electricity}
+              onDraftChange={(patch) => updateDraft('electricity', patch)}
+              onClearDraft={() => clearDraft('electricity')}
+              catalogStatus={electricityStatus}
+              serviceAvailable={serviceAvailability.electricity.available}
+              unavailableReason={serviceAvailability.electricity.reason}
+              onRetryCatalog={() => void loadAllCatalogs()}
               onAuthorizePin={launchWithPin}
               onTransactionComplete={handleTransactionComplete}
               onOpenHistory={() => {
-                setActiveView('history');
+                navigateToView('history');
                 void loadOrders();
               }}
             />
@@ -1298,10 +1763,17 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
               customerName={customerName}
               customerEmail={customerEmail}
               packages={examPackages}
+              draft={drafts.exam}
+              onDraftChange={(patch) => updateDraft('exam', patch)}
+              onClearDraft={() => clearDraft('exam')}
+              catalogStatus={examStatus}
+              serviceAvailable={serviceAvailability.exam.available}
+              unavailableReason={serviceAvailability.exam.reason}
+              onRetryCatalog={() => void loadAllCatalogs()}
               onAuthorizePin={launchWithPin}
               onTransactionComplete={handleTransactionComplete}
               onOpenHistory={() => {
-                setActiveView('history');
+                navigateToView('history');
                 void loadOrders();
               }}
             />
@@ -1312,12 +1784,20 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
               account={accountSnapshot}
               customerName={customerName}
               customerEmail={customerEmail}
+              enabled={bulkSmsConfig.loaded && bulkSmsConfig.enabled}
               unitPrice={bulkSmsConfig.unit_price}
+              maxRecipients={bulkSmsConfig.max_recipients}
               defaultSenderId={bulkSmsConfig.default_sender}
+              draft={drafts.bulksms}
+              onDraftChange={(patch) => updateDraft('bulksms', patch)}
+              onClearDraft={() => clearDraft('bulksms')}
+              catalogStatus={configStatus}
+              unavailableReason={serviceAvailability.bulksms.reason}
+              onRetryCatalog={() => void loadAllCatalogs()}
               onAuthorizePin={launchWithPin}
               onTransactionComplete={handleTransactionComplete}
               onOpenHistory={() => {
-                setActiveView('history');
+                navigateToView('history');
                 void loadOrders();
               }}
             />
@@ -1329,6 +1809,7 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
               customerName={customerName}
               customerEmail={customerEmail}
               orders={orders}
+              ordersStatus={ordersStatus}
               onRefreshOrders={loadOrders}
               initialOrderToInspect={inspectOrder}
               onConsumeInitialOrder={() => setInspectOrder(null)}
@@ -1337,7 +1818,7 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
         </div>
       )}
 
-      {/* More Services Sheet / Modal */}
+      {/* Services Sheet / Modal (all 9 telecom services + portal links) */}
       {showMoreSheet && (
         <div
           className="no-print fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -1354,13 +1835,13 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                   All {companyShort} Telecom &amp; Portal Services
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Quickly launch any active utility or account service
+                  Launch any telecom service or portal module
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowMoreSheet(false)}
-                className="min-h-[38px] min-w-[38px] rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300"
+                className="min-h-[40px] min-w-[40px] rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-600 dark:text-slate-300"
                 aria-label="Close services drawer"
               >
                 <X className="w-4 h-4" />
@@ -1368,35 +1849,47 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
             </div>
 
             <div className="space-y-2 max-h-[60vh] overflow-y-auto">
-              {(!availableCategories || availableCategories.has('bulksms')) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowMoreSheet(false);
-                    setActiveView('bulksms');
-                  }}
-                  className="w-full p-3 rounded-2xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70 flex items-center justify-between gap-3 transition text-left"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-purple-600 text-white flex items-center justify-center shrink-0">
-                      <MessageSquare className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <div className="text-sm font-bold text-slate-900 dark:text-white">Bulk SMS</div>
-                      <div className="text-xs text-slate-500 dark:text-slate-400">
-                        Custom Sender ID &bull; {formatNaira(bulkSmsConfig.unit_price)}/unit
+              {SERVICE_TILES.map((tile) => {
+                const Icon = tile.icon;
+                const avail = serviceAvailability[tile.id];
+                return (
+                  <button
+                    key={tile.id}
+                    type="button"
+                    onClick={() => {
+                      setShowMoreSheet(false);
+                      navigateToView(tile.id);
+                    }}
+                    className="w-full p-3 rounded-2xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70 flex items-center justify-between gap-3 transition text-left"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${tile.circleBg}`}
+                      >
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          {tile.label}
+                        </div>
+                        <div
+                          className={`text-xs inline-flex items-center gap-1 ${renderStatusTone(avail)}`}
+                        >
+                          {statusIcon(avail)}
+                          <span>{avail.label}</span>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <ChevronRight className="w-4 h-4 text-slate-400" />
-                </button>
-              )}
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                  </button>
+                );
+              })}
 
               <button
                 type="button"
                 onClick={() => {
                   setShowMoreSheet(false);
-                  setActiveView('history');
+                  navigateToView('history');
                   void loadOrders();
                 }}
                 className="w-full p-3 rounded-2xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/70 flex items-center justify-between gap-3 transition text-left"
@@ -1473,14 +1966,15 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
         </div>
       )}
 
-      {/* Mobile Bottom Thumb Navigation Bar (Compact 56px, <= 15% Sticky Cap) */}
+      {/* Mobile Bottom Thumb Navigation Bar (Compact 56px) */}
       <nav
         aria-label="Telecom quick navigation"
         className="no-print md:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 grid grid-cols-5 items-center"
       >
         <button
           type="button"
-          onClick={() => setActiveView('hub')}
+          onClick={() => navigateToView('hub')}
+          aria-current={activeView === 'hub' ? 'page' : undefined}
           className={`flex flex-col items-center justify-center h-full text-[10px] font-semibold ${
             activeView === 'hub'
               ? 'text-[#0b2a7a] dark:text-emerald-400'
@@ -1503,9 +1997,10 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
         <button
           type="button"
           onClick={() => {
-            setActiveView('history');
+            navigateToView('history');
             void loadOrders();
           }}
+          aria-current={activeView === 'history' ? 'page' : undefined}
           className={`flex flex-col items-center justify-center h-full text-[10px] font-semibold ${
             activeView === 'history'
               ? 'text-[#0b2a7a] dark:text-emerald-400'
@@ -1541,15 +2036,19 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
       {/* Transaction PIN Modal */}
       <TransactionPinModal
         isOpen={isPinModalOpen}
-        onClose={() => setIsPinModalOpen(false)}
+        onClose={() => {
+          setIsPinModalOpen(false);
+          setPendingPinAction(null);
+        }}
         title={pinModalTitle}
         description={pinModalDesc}
         amount={pinModalAmount}
         onSuccess={async (verifiedPin?: string) => {
           setIsPinModalOpen(false);
-          if (pendingPinAction) {
-            await pendingPinAction(verifiedPin);
-            setPendingPinAction(null);
+          const fn = pendingPinAction;
+          setPendingPinAction(null);
+          if (fn) {
+            await fn(verifiedPin);
           }
         }}
       />

@@ -1747,7 +1747,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       ) : dedicatedService === 'nin_personalization' ? (
         <AdditionalServicesSection
           key="dedicated-nin-personalization"
-          allowedServiceKeys={['nin_personalization', 'nin_personalization_2']}
+          allowedServiceKeys={['nin_personalization', 'nin_personalization_2', 'nin_express_personalization']}
           serviceTitleOverride="NIN Personalisation"
           onBackToHub={() => openDedicatedService(null)}
           onRequestUpdated={() => {

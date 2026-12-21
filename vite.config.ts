@@ -81,6 +81,7 @@ export default defineConfig(() => {
             'assets/vendor-icons-*.js',
             'assets/api-*.js',
             'assets/startupDiagnostics-*.js',
+            'assets/telecom/*.svg',
           ],
           globIgnores: ['**/downloads/**', '**/*.apk', '**/backups*/**', '**/assets/aistudio/**'],
         },

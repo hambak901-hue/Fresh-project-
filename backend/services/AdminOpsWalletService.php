@@ -1017,18 +1017,34 @@ class AdminOpsWalletService
     public function findOpsTransactionForRefund(string $refundReference, ?array $metadata = null): ?array
     {
         $candidates = [];
+        $pushWithBase = static function (string $raw) use (&$candidates): void {
+            $trimmed = trim($raw);
+            if ($trimmed === '') {
+                return;
+            }
+            $candidates[] = $trimmed;
+            // Strip common RFD_ / REF_ / REFUND_ prefix
+            $clean = preg_replace('/^(RFD_|REF_|REFUND_)/i', '', $trimmed) ?? $trimmed;
+            if ($clean !== '') {
+                $candidates[] = $clean;
+                // Also match parent batch transaction reference when item ref carries _001, _002, ... suffix
+                if (preg_match('/^(ADDBATCH_[A-Za-z0-9_]+?)_\d{2,4}$/i', $clean, $m)) {
+                    $candidates[] = $m[1];
+                } elseif (preg_match('/^([A-Za-z]+_[A-Za-z0-9_]+?)_\d{2,4}$/', $clean, $m)) {
+                    $candidates[] = $m[1];
+                }
+            }
+        };
+
         if (is_array($metadata)) {
             foreach (['original_reference', 'payment_reference', 'reference', 'request_reference', 'order_reference'] as $k) {
                 if (!empty($metadata[$k])) {
-                    $candidates[] = trim((string)$metadata[$k]);
+                    $pushWithBase((string)$metadata[$k]);
                 }
             }
         }
-        // Strip common RFD_ / REF_ prefix
-        $cleanRef = preg_replace('/^(RFD_|REF_|REFUND_)/i', '', trim($refundReference)) ?? trim($refundReference);
-        if ($cleanRef !== '') {
-            $candidates[] = $cleanRef;
-        }
+        $pushWithBase($refundReference);
+
         $candidates = array_values(array_unique(array_filter($candidates)));
         if (empty($candidates)) {
             return null;
@@ -1042,8 +1058,10 @@ class AdminOpsWalletService
     }
 
     /**
-     * Atomically refunds a failed ADMIN_INTERNAL transaction back to the Admin Operations Wallet.
-     * Strictly single-refund guarded and never touches customer wallets.
+     * Atomically refunds a failed ADMIN_INTERNAL transaction (single or batch item)
+     * back to the Admin Operations Wallet.
+     * Strictly idempotent per item refund reference, enforces total batch debit cap,
+     * only marks parent status="refunded" once full debit is refunded, and never touches customer wallets.
      */
     public function refundForFailedService(
         string $opsTxId,
@@ -1053,31 +1071,82 @@ class AdminOpsWalletService
         ?string $actorId = null
     ): array {
         $amount = round($amount, 2);
-        if ($amount <= 0) {
-            return ['confirmed' => false, 'already_refunded' => false, 'refund_reference' => $refundReference, 'balance_after' => null];
+        $refundReference = trim($refundReference);
+        if ($amount <= 0 || $refundReference === '') {
+            return [
+                'confirmed' => false,
+                'already_refunded' => false,
+                'blocked' => false,
+                'refund_reference' => $refundReference,
+                'balance_after' => null,
+            ];
         }
 
         return $this->db->withTransaction(function (Database $db) use ($opsTxId, $amount, $refundReference, $reason, $actorId) {
             $tx = $db->fetchOne('SELECT * FROM admin_ops_transactions WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => $opsTxId]);
             if (!$tx) {
-                return ['confirmed' => false, 'already_refunded' => false, 'refund_reference' => $refundReference, 'balance_after' => null];
+                return [
+                    'confirmed' => false,
+                    'already_refunded' => false,
+                    'blocked' => false,
+                    'refund_reference' => $refundReference,
+                    'balance_after' => null,
+                ];
             }
 
-            if (!empty($tx['refund_ledger_id']) || (float)$tx['refund_amount'] >= (float)$tx['wallet_debited']) {
+            // Key idempotency strictly by the specific refund item reference (NOT parent batch opsTxId)
+            $idempKey = 'opsrfd:' . mb_substr($refundReference, 0, 90);
+
+            // 1. Check whether THIS exact refund reference was already credited in the immutable ledger
+            $existingItemLedger = $db->fetchOne(
+                'SELECT id, amount, balance_after, reference FROM admin_ops_wallet_ledger
+                 WHERE ops_tx_id = :otx AND entry_type = "REFUND"
+                   AND (reference = :ref OR idempotency_key = :ikey)
+                 LIMIT 1 FOR UPDATE',
+                ['otx' => $opsTxId, 'ref' => $refundReference, 'ikey' => $idempKey]
+            );
+            if ($existingItemLedger) {
                 $w = $db->fetchOne('SELECT balance FROM admin_ops_wallets WHERE id = :id LIMIT 1', ['id' => $tx['wallet_id']]);
                 return [
                     'confirmed' => true,
                     'already_refunded' => true,
+                    'blocked' => false,
+                    'ledger_id' => $existingItemLedger['id'],
+                    'refund_reference' => (string)$existingItemLedger['reference'],
+                    'amount' => (float)$existingItemLedger['amount'],
+                    'balance_after' => $w ? (float)$w['balance'] : (float)$existingItemLedger['balance_after'],
+                    'execution_context' => 'ADMIN_INTERNAL',
+                ];
+            }
+
+            // 2. Enforce parent debit cap — NEVER exceed wallet_debited, and NEVER claim confirmed if capped with no credit!
+            $totalDebited = round((float)$tx['wallet_debited'], 2);
+            $alreadyRefundedTotal = round((float)$tx['refund_amount'], 2);
+            $refundableMax = round($totalDebited - $alreadyRefundedTotal, 2);
+            if ($refundableMax <= 0.009) {
+                $w = $db->fetchOne('SELECT balance FROM admin_ops_wallets WHERE id = :id LIMIT 1', ['id' => $tx['wallet_id']]);
+                return [
+                    'confirmed' => false,
+                    'already_refunded' => false,
+                    'blocked' => true,
+                    'reason' => 'Parent transaction refund cap already reached with no ledger credit for this item reference.',
                     'refund_reference' => $refundReference,
                     'balance_after' => $w ? (float)$w['balance'] : null,
                     'execution_context' => 'ADMIN_INTERNAL',
                 ];
             }
 
-            $refundableMax = round((float)$tx['wallet_debited'] - (float)$tx['refund_amount'], 2);
-            $actualRefund = min($amount, $refundableMax);
+            $actualRefund = round(min($amount, $refundableMax), 2);
             if ($actualRefund <= 0) {
-                return ['confirmed' => false, 'already_refunded' => true, 'refund_reference' => $refundReference, 'balance_after' => null];
+                return [
+                    'confirmed' => false,
+                    'already_refunded' => false,
+                    'blocked' => true,
+                    'reason' => 'Calculated refund amount is zero.',
+                    'refund_reference' => $refundReference,
+                    'balance_after' => null,
+                    'execution_context' => 'ADMIN_INTERNAL',
+                ];
             }
 
             $wallet = $db->fetchOne('SELECT * FROM admin_ops_wallets WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => $tx['wallet_id']]);
@@ -1098,7 +1167,6 @@ class AdminOpsWalletService
             );
 
             $ledgerId = Security::generateUuid();
-            $idempKey = 'opsrfd:' . mb_substr($opsTxId, 0, 90);
             $db->execute(
                 'INSERT INTO admin_ops_wallet_ledger
                  (id, wallet_id, user_id, entry_type, amount, balance_before, balance_after, reference, idempotency_key, category, execution_context, provider_id, service_key, actor_user_id, ops_tx_id, description, metadata, created_at)
@@ -1118,18 +1186,29 @@ class AdminOpsWalletService
                     'actor' => $actorId ?? $tx['user_id'],
                     'otx' => $opsTxId,
                     'descr' => '[ADMIN_INTERNAL REFUND] ' . $reason,
-                    'meta' => json_encode(['original_reference' => $tx['reference'], 'reason' => $reason]),
+                    'meta' => json_encode(['original_reference' => $tx['reference'], 'item_refund_reference' => $refundReference, 'reason' => $reason]),
                 ]
             );
 
-            $totalDebited = max(0.01, (float)$tx['wallet_debited']);
-            $newTotalRefunded = round((float)$tx['refund_amount'] + $actualRefund, 2);
+            // Confirm ledger row persisted before marking transaction or returning confirmed=true
+            $verifyLedger = $db->fetchOne(
+                'SELECT id FROM admin_ops_wallet_ledger WHERE id = :id AND ops_tx_id = :otx LIMIT 1',
+                ['id' => $ledgerId, 'otx' => $opsTxId]
+            );
+            if (!$verifyLedger) {
+                throw new RuntimeException('Failed to confirm immutable Admin Operations Wallet refund ledger entry.');
+            }
+
+            $totalDebitedSafe = max(0.01, $totalDebited);
+            $newTotalRefunded = round($alreadyRefundedTotal + $actualRefund, 2);
             $origMarkup = round((float)($tx['markup_amount'] ?? 0.0), 2);
-            $origProviderCost = round((float)($tx['provider_cost'] ?? $totalDebited), 2);
-            $refundRatio = min(1.0, $newTotalRefunded / $totalDebited);
+            $origProviderCost = round((float)($tx['provider_cost'] ?? $totalDebitedSafe), 2);
+            $refundRatio = min(1.0, $newTotalRefunded / $totalDebitedSafe);
             $markupRefundedTotal = round($origMarkup * $refundRatio, 2);
             $providerRefundedTotal = round(min($origProviderCost, max(0.0, $newTotalRefunded - $markupRefundedTotal)), 2);
             $remainingProfit = round(max(0.0, $origMarkup - $markupRefundedTotal), 2);
+            $isFullyRefunded = ($newTotalRefunded >= $totalDebited - 0.009);
+            $nextStatus = $isFullyRefunded ? 'refunded' : ((string)($tx['status'] ?? 'pending') === 'refunded' ? 'pending' : (string)($tx['status'] ?? 'pending'));
 
             $db->execute(
                 'UPDATE admin_ops_transactions
@@ -1138,7 +1217,7 @@ class AdminOpsWalletService
                      markup_refunded = :mr,
                      company_profit_realized = :prof,
                      refund_ledger_id = :lid,
-                     status = "refunded",
+                     status = :st,
                      updated_at = NOW()
                  WHERE id = :id',
                 [
@@ -1147,6 +1226,7 @@ class AdminOpsWalletService
                     'mr' => $markupRefundedTotal,
                     'prof' => $remainingProfit,
                     'lid' => $ledgerId,
+                    'st' => $nextStatus,
                     'id' => $opsTxId,
                 ]
             );
@@ -1160,15 +1240,18 @@ class AdminOpsWalletService
                 $opsTxId,
                 'success',
                 $refundReference,
-                ['amount' => $actualRefund, 'balance_after' => $after, 'reason' => $reason]
+                ['amount' => $actualRefund, 'balance_after' => $after, 'fully_refunded' => $isFullyRefunded, 'total_refunded_on_tx' => $newTotalRefunded, 'reason' => $reason]
             );
 
             return [
                 'confirmed' => true,
                 'already_refunded' => false,
+                'blocked' => false,
+                'ledger_id' => $ledgerId,
                 'refund_reference' => $refundReference,
                 'balance_after' => $after,
                 'amount' => $actualRefund,
+                'fully_refunded' => $isFullyRefunded,
                 'execution_context' => 'ADMIN_INTERNAL',
             ];
         });

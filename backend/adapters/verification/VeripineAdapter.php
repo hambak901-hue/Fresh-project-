@@ -195,32 +195,51 @@ class VeripineAdapter implements VerificationAdapterInterface
 
         $raw = curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlErrno = curl_errno($ch);
         $err = curl_error($ch);
         curl_close($ch);
         $latencyMs = (int)round((microtime(true) - $start) * 1000);
 
         $this->logTransaction($resolvedEndpoint, 'POST', $requestBody, $raw === false ? $err : (string)$raw, $code, $latencyMs, $reference);
 
+        $preConnectErrnos = [
+            CURLE_COULDNT_RESOLVE_HOST,
+            CURLE_COULDNT_CONNECT,
+            CURLE_SSL_CONNECT_ERROR,
+        ];
         if ($raw === false) {
-            $errMsg = 'Veripine network error: ' . $err;
+            $isPreConnect = ($curlErrno !== 0 && in_array($curlErrno, $preConnectErrnos, true));
+            $diagMsg = 'Veripine network error (' . $curlErrno . '): ' . $err;
+            Security::logPrivateError('VeripineGateway', $diagMsg, ['reference' => $reference, 'endpoint' => $resolvedEndpoint]);
             return [
                 'status' => 'failed',
                 'success' => false,
+                'upstream_unavailable' => true,
+                'uncertain_outcome' => !$isPreConnect,
+                'pre_acceptance_failure' => $isPreConnect,
                 'code' => str_contains(strtolower($err), 'timed out') ? 504 : 502,
-                'error_type' => IdentityNormalizationService::classifyProviderError($errMsg, 0),
-                'message' => $errMsg,
+                'error_type' => IdentityNormalizationService::classifyProviderError($diagMsg, 0),
+                'message' => $isPreConnect ? 'Identity gateway service is temporarily unavailable.' : Security::ERR_COMM_UNKNOWN,
+                'diagnostic_message' => $diagMsg,
                 'reference' => $reference,
             ];
         }
 
         $decoded = json_decode((string)$raw, true);
         if (!is_array($decoded)) {
+            $diagMsg = "Veripine non-JSON response on {$resolvedEndpoint} (HTTP {$code})";
+            Security::logPrivateError('VeripineGateway', $diagMsg, ['reference' => $reference]);
+            $isUncertain = ($code >= 500 || $code === 200 || $code === 0);
             return [
                 'status' => 'failed',
                 'success' => false,
+                'upstream_unavailable' => true,
+                'uncertain_outcome' => $isUncertain,
+                'pre_acceptance_failure' => !$isUncertain,
                 'code' => $code ?: 502,
                 'error_type' => 'provider_error',
-                'message' => 'Invalid JSON response from Veripine.',
+                'message' => Security::ERR_COMM_UNKNOWN,
+                'diagnostic_message' => $diagMsg,
                 'reference' => $reference,
                 'raw_error' => (string)$raw,
             ];
@@ -230,13 +249,21 @@ class VeripineAdapter implements VerificationAdapterInterface
         $isOk = ($code >= 200 && $code < 300) && ($statusLower === 'success' || ($decoded['success'] ?? false) === true);
 
         if (!$isOk) {
-            $errMsg = (string)($decoded['message'] ?? $decoded['error'] ?? 'Veripine verification failed.');
+            $rawErrMsg = (string)($decoded['message'] ?? $decoded['error'] ?? 'Verification failed.');
+            $isUncertain = ($code >= 500);
+            $safeMsg = $isUncertain
+                ? Security::ERR_COMM_UNKNOWN
+                : (Security::isInternalErrorMessage($rawErrMsg) ? 'Identity verification could not be completed. Please try again.' : $rawErrMsg);
             return [
                 'status' => 'failed',
                 'success' => false,
+                'upstream_unavailable' => $code >= 500,
+                'uncertain_outcome' => $isUncertain,
+                'pre_acceptance_failure' => !$isUncertain,
                 'code' => $code ?: 400,
-                'error_type' => IdentityNormalizationService::classifyProviderError($errMsg, $code, $decoded),
-                'message' => $errMsg,
+                'error_type' => IdentityNormalizationService::classifyProviderError($rawErrMsg, $code, $decoded),
+                'message' => $safeMsg,
+                'diagnostic_message' => $rawErrMsg,
                 'reference' => $decoded['reference_id'] ?? $decoded['reference'] ?? $reference,
                 'raw_error' => $decoded,
             ];

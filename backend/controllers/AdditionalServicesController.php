@@ -468,7 +468,11 @@ class AdditionalServicesController
             'category' => 'additional_services',
             'identity_type' => 'ADDITIONAL',
             'name' => (string)($row['name'] ?? ''),
-            'description' => (string)($row['description'] ?? ''),
+            'description' => ($providerId === 'thegreendome' && in_array($serviceKey, ['nin_personalization_2', 'personalization_2'], true))
+                ? 'Retrieve NIN personalisation details using your NIMC enrolment Tracking ID via TheGreenDome (no slip-tier or downloadable PDF slip). Note: Non-refundable once submitted.'
+                : (($providerId === 'thegreendome' && in_array($serviceKey, ['nin_personalization', 'personalization'], true))
+                    ? 'Retrieve NIN personalisation details using your NIMC enrolment Tracking ID via TheGreenDome (no downloadable PDF slip). Note: Non-refundable once submitted.'
+                    : (string)($row['description'] ?? '')),
             'selling_price' => $selling,
             'price' => $selling,
             'is_active' => (bool)($row['is_active'] ?? true),
@@ -726,6 +730,9 @@ class AdditionalServicesController
                 ? ProviderResponseSanitizer::sanitizePayload($decodedProvResp)
                 : [];
             $item['cost_breakdown'] = ProviderCostExtractor::buildOrderCostBreakdown($row, 'additional_services');
+            if (!empty($item['provider_remarks']) && Security::isInternalErrorMessage((string)$item['provider_remarks'])) {
+                $item['provider_remarks'] = $this->sanitizeCustomerError((string)$item['provider_remarks']);
+            }
         } else {
             if (!empty($item['provider_remarks'])) {
                 $item['provider_remarks'] = $this->sanitizeCustomerError((string)$item['provider_remarks']);
@@ -886,7 +893,7 @@ class AdditionalServicesController
                 ];
             }
 
-            $refundConfirmed = !empty($refundRes['confirmed']);
+            $refundConfirmed = !empty($refundRes['confirmed']) && empty($refundRes['blocked']);
             $balanceAfter = $refundRes['balance_after'] ?? null;
             if ($refundConfirmed && !empty($refundRes['refund_reference'])) {
                 $refundRef = (string)$refundRes['refund_reference'];
@@ -900,6 +907,7 @@ class AdditionalServicesController
                 'UPDATE modification_requests
                  SET status = :st,
                      refund_reference = :rref,
+                     refunded_at = CASE WHEN :raf = 1 THEN COALESCE(refunded_at, NOW()) ELSE refunded_at END,
                      provider_remarks = COALESCE(NULLIF(:rem, ""), provider_remarks),
                      provider_cost = 0.00,
                      profit = 0.00,
@@ -910,6 +918,7 @@ class AdditionalServicesController
                 [
                     'st' => $finalStatus,
                     'rref' => $refundConfirmed ? $refundRef : null,
+                    'raf' => ($refundConfirmed && $finalStatus === 'refunded') ? 1 : 0,
                     'rem' => $safeRem,
                     'rby' => $actorId,
                     'rby2' => $actorId,
@@ -920,8 +929,8 @@ class AdditionalServicesController
             return [
                 'refunded' => $refundConfirmed,
                 'refund_pending' => !$refundConfirmed,
-                'already_refunded' => false,
-                'refund_reference' => $refundRef,
+                'already_refunded' => !empty($refundRes['already_refunded']),
+                'refund_reference' => $refundConfirmed ? $refundRef : null,
                 'balance_after' => $balanceAfter,
             ];
         });
@@ -1421,7 +1430,7 @@ class AdditionalServicesController
         $routerService = new FulfilmentRouterService($this->db);
         $route = $routerService->resolveRoute($serviceKey, $opsProviderOverride);
         if (!$route) {
-            Response::error('Service routing configuration could not be loaded.', 503);
+            Response::error(Security::ERR_NO_SUPPORTED_PROVIDER, 503);
         }
 
         $isManualRoute = (($route['fulfilment_mode'] ?? '') === 'internal_manual');
@@ -1429,13 +1438,13 @@ class AdditionalServicesController
             $check = $routerService->canRouteManual($route);
             if (empty($check['allowed'])) {
                 Security::logPrivateError('AdditionalServiceRouting', (string)($check['reason'] ?? 'Manual routing rejected'), ['service_key' => $serviceKey]);
-                Response::error((string)($check['customer_message'] ?? 'This service is temporarily unavailable.'), (int)($check['code'] ?? 503));
+                Response::error((string)($check['customer_message'] ?? Security::ERR_SERVICE_UNAVAILABLE), (int)($check['code'] ?? 503));
             }
         } else {
             $check = $routerService->canDispatchExternal($route);
             if (empty($check['allowed'])) {
                 Security::logPrivateError('AdditionalServiceRouting', (string)($check['reason'] ?? 'External dispatch rejected'), ['service_key' => $serviceKey]);
-                Response::error((string)($check['customer_message'] ?? Security::ERR_PROVIDER_UNAVAILABLE), (int)($check['code'] ?? 503));
+                Response::error((string)($check['customer_message'] ?? Security::ERR_SERVICE_UNAVAILABLE), (int)($check['code'] ?? 503));
             }
         }
 
@@ -1730,9 +1739,12 @@ class AdditionalServicesController
         );
 
         $failoverTrace = [];
-        $isPreAcceptanceFail = empty($providerRes['success'])
+        $isUncertain = !empty($providerRes['uncertain_outcome']);
+        $isPreAcceptanceFail = !$isUncertain
+            && empty($providerRes['success'])
             && empty($providerRes['pending'])
-            && empty($providerRes['accepted']);
+            && empty($providerRes['accepted'])
+            && (!array_key_exists('pre_acceptance_failure', $providerRes) || !empty($providerRes['pre_acceptance_failure']));
 
         $allowProviderFailover = !(\HambakTech\Services\AdminOpsContext::isActive() && \HambakTech\Services\AdminOpsContext::getRequestedProviderId() !== null);
         if ($allowProviderFailover && $isPreAcceptanceFail && in_array($providerId, ['thegreendome', '2sureverify'], true)) {
@@ -1770,7 +1782,7 @@ class AdditionalServicesController
                     if (!empty($altSg['allowed'])) {
                         $failoverTrace[] = [
                             'from_provider' => $providerId,
-                            'reason' => (string)($providerRes['message'] ?? 'Pre-acceptance failure'),
+                            'reason' => (string)($providerRes['diagnostic_message'] ?? $providerRes['message'] ?? 'Pre-acceptance failure'),
                             'to_provider' => $altPid,
                         ];
                         $altAdapter = $this->resolveAdapter($altPid);
@@ -1781,7 +1793,7 @@ class AdditionalServicesController
                             $attachedFiles,
                             $altEndpoint
                         );
-                        if (!empty($altRes['success']) || !empty($altRes['pending']) || !empty($altRes['accepted'])) {
+                        if (!empty($altRes['success']) || !empty($altRes['pending']) || !empty($altRes['accepted']) || !empty($altRes['uncertain_outcome'])) {
                             $adapter = $altAdapter;
                             $providerId = $altPid;
                             $endpoint = $altEndpoint;
@@ -1790,7 +1802,7 @@ class AdditionalServicesController
                         } else {
                             $failoverTrace[] = [
                                 'failed_fallback' => $altPid,
-                                'reason' => (string)($altRes['message'] ?? 'Fallback pre-acceptance failure'),
+                                'reason' => (string)($altRes['diagnostic_message'] ?? $altRes['message'] ?? 'Fallback pre-acceptance failure'),
                             ];
                         }
                     }
@@ -1800,37 +1812,57 @@ class AdditionalServicesController
             }
         }
 
+        $isUncertain = !empty($providerRes['uncertain_outcome']);
         $routerService->releaseDispatchLock(
             'modification_requests',
             $requestId,
-            empty($providerRes['success']) && empty($providerRes['pending']) ? (string)($providerRes['message'] ?? '') : null
+            (!$isUncertain && empty($providerRes['success']) && empty($providerRes['pending']))
+                ? (string)($providerRes['message'] ?? '')
+                : null
         );
 
         $provRef = (string)($providerRes['reference'] ?? $paymentRef);
         $provTxId = !empty($providerRes['provider_transaction_id']) ? (string)$providerRes['provider_transaction_id'] : null;
         $costInfo = ProviderCostExtractor::extract($providerId, $providerRes, $expectedWholesale, $customerPrice, $orderMeta);
-        $actualCost = (float)$costInfo['external_provider_cost'];
-        $actualProfit = (float)$costInfo['hambak_margin'];
-        $provMsg = (string)($providerRes['message'] ?? '');
+        $actualCost = $isUncertain ? 0.0 : (float)$costInfo['external_provider_cost'];
+        $actualProfit = $isUncertain ? 0.0 : (float)$costInfo['hambak_margin'];
+        $provMsgRaw = (string)($providerRes['message'] ?? '');
+        $provMsg = ($isUncertain || ($provMsgRaw !== '' && Security::isInternalErrorMessage($provMsgRaw)))
+            ? Security::ERR_COMM_UNKNOWN
+            : $provMsgRaw;
         $provRefunded = $providerRes['provider_refunded'] ?? null;
         $rawForHistory = $providerRes['raw'] ?? $providerRes;
-        if (!empty($failoverTrace) && is_array($rawForHistory)) {
+        if (!is_array($rawForHistory)) {
+            $rawForHistory = ['raw_value' => (string)$rawForHistory];
+        }
+        if ($isUncertain) {
+            $rawForHistory['_uncertain_outcome'] = true;
+            if (!empty($providerRes['diagnostic_message'])) {
+                $rawForHistory['_diagnostic_message'] = (string)$providerRes['diagnostic_message'];
+            }
+        }
+        if (!empty($failoverTrace)) {
             $rawForHistory['_failover_trace'] = $failoverTrace;
         }
         $sanitizedInitResp = ProviderResponseSanitizer::appendEventHistory(
             null,
-            'initial_submit',
+            $isUncertain ? 'initial_submit_uncertain' : 'initial_submit',
             $rawForHistory,
-            (string)($providerRes['provider_status'] ?? $providerRes['status'] ?? 'pending')
+            $isUncertain ? 'unknown_pending_reconciliation' : (string)($providerRes['provider_status'] ?? $providerRes['status'] ?? 'pending')
         );
 
-        if (!empty($providerRes['pending']) || !empty($providerRes['success'])) {
-            $normSubmit = StatusNormalizationService::normalizeFromProvider(
-                (string)($providerRes['status'] ?? $providerRes['provider_status'] ?? 'pending'),
-                ['pending' => !empty($providerRes['pending'])]
-            );
-            $newStatus = in_array($normSubmit, ['completed', 'processing', 'pending'], true) ? $normSubmit : 'pending';
-            $provStatus = (string)($providerRes['provider_status'] ?? $newStatus);
+        if (!empty($providerRes['pending']) || !empty($providerRes['success']) || $isUncertain) {
+            if ($isUncertain) {
+                $newStatus = 'pending';
+                $provStatus = 'unknown_pending_reconciliation';
+            } else {
+                $normSubmit = StatusNormalizationService::normalizeFromProvider(
+                    (string)($providerRes['status'] ?? $providerRes['provider_status'] ?? 'pending'),
+                    ['pending' => !empty($providerRes['pending'])]
+                );
+                $newStatus = in_array($normSubmit, ['completed', 'processing', 'pending'], true) ? $normSubmit : 'pending';
+                $provStatus = (string)($providerRes['provider_status'] ?? $newStatus);
+            }
 
             $this->db->execute(
                 'UPDATE modification_requests
@@ -1953,7 +1985,9 @@ class AdditionalServicesController
 
             Response::success($submitPayload, $newStatus === 'completed'
                 ? "{$serviceRow['name']} completed successfully."
-                : "{$serviceRow['name']} submitted for processing. Track live status updates below.");
+                : ($isUncertain
+                    ? Security::ERR_COMM_UNKNOWN
+                    : "{$serviceRow['name']} submitted for processing. Track live status updates below."));
         }
 
         // Immediate failure: if provider NEVER accepted/charged ($accepted === false), ALWAYS refund safely.
@@ -2169,18 +2203,51 @@ class AdditionalServicesController
             $res = $adapter->checkStatus($lookupRef, (string)($row['service_key'] ?? ''), $lookupTxId !== '' ? $lookupTxId : null);
         }
         $rawStatus = strtolower(trim((string)($res['status'] ?? $res['data']['status'] ?? '')));
-        $remarks = trim((string)($res['message'] ?? $res['remarks'] ?? $res['data']['remarks'] ?? $res['data']['admin_note'] ?? $res['data']['message'] ?? ''));
+        $rawRemarks = trim((string)($res['message'] ?? $res['remarks'] ?? $res['data']['remarks'] ?? $res['data']['admin_note'] ?? $res['data']['message'] ?? ''));
+        $remarks = ($rawRemarks !== '' && Security::isInternalErrorMessage($rawRemarks)) ? '' : $rawRemarks;
+        $existingRemIsInternal = !empty($row['provider_remarks']) && Security::isInternalErrorMessage((string)$row['provider_remarks']);
         $resolvedTxId = trim((string)($res['provider_transaction_id'] ?? $res['transaction_id'] ?? $res['data']['transaction_id'] ?? $lookupTxId));
         $provRefundedVal = array_key_exists('provider_refunded', $res) && $res['provider_refunded'] !== null
             ? ($res['provider_refunded'] ? 1 : 0)
             : null;
         $provRefundedAmt = (float)($res['provider_refunded_amount'] ?? 0);
 
+        if (!empty($res['upstream_unavailable']) || !empty($res['check_error'])) {
+            $pollErrResp = ProviderResponseSanitizer::appendEventHistory(
+                is_string($row['provider_response'] ?? null) ? $row['provider_response'] : null,
+                'status_poll_error',
+                is_array($res['raw'] ?? null) ? $res['raw'] : ['message' => (string)($res['diagnostic_message'] ?? $rawRemarks ?: 'Status check unavailable')],
+                'check_unavailable'
+            );
+            $this->db->execute(
+                'UPDATE modification_requests SET provider_response = :pres, updated_at = NOW() WHERE id = :id',
+                ['pres' => $pollErrResp, 'id' => $row['id']]
+            );
+            $safeRow = $row;
+            $safeRow['provider_response'] = $pollErrResp;
+            return ['updated' => false, 'message' => Security::ERR_COMM_UNKNOWN, 'row' => $safeRow];
+        }
+
         if (!empty($res['lookup_not_found']) || $rawStatus === 'not_found') {
-            return ['updated' => false, 'message' => 'Provider has not indexed this request reference yet. Order remains pending — please check again shortly.', 'row' => $row];
+            $pollNfResp = ProviderResponseSanitizer::appendEventHistory(
+                is_string($row['provider_response'] ?? null) ? $row['provider_response'] : null,
+                'status_poll_not_found',
+                is_array($res['raw'] ?? null) ? $res['raw'] : ['status' => 'not_found', 'message' => $rawRemarks],
+                'not_found'
+            );
+            $nfSql = 'UPDATE modification_requests SET provider_response = :pres, updated_at = NOW()';
+            $nfParams = ['pres' => $pollNfResp, 'id' => $row['id']];
+            if ($existingRemIsInternal) {
+                $nfSql .= ', provider_remarks = :prem';
+                $nfParams['prem'] = 'We are currently verifying the status of your request with the provider. Please check back shortly.';
+            }
+            $nfSql .= ' WHERE id = :id';
+            $this->db->execute($nfSql, $nfParams);
+            $updatedNfRow = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $row['id']]) ?: $row;
+            return ['updated' => false, 'message' => 'Your request is still being verified with the service provider. No new order was created — please check again shortly.', 'row' => $updatedNfRow];
         }
         if ($rawStatus === '' && empty($res['success'])) {
-            return ['updated' => false, 'message' => Security::ERR_PROVIDER_UNAVAILABLE, 'row' => $row];
+            return ['updated' => false, 'message' => Security::ERR_COMM_UNKNOWN, 'row' => $row];
         }
 
         $prevStatus = (string)$row['status'];
@@ -2244,6 +2311,12 @@ class AdditionalServicesController
                 ['ptx' => $resolvedTxId, 'pst' => $rawStatus ?: ($row['provider_status'] ?? ''), 'pres' => $sanitizedPollResp, 'pref' => $provRefundedVal, 'prefa' => $provRefundedAmt, 'prefa2' => $provRefundedAmt, 'id' => $row['id']]
             );
         } elseif (!$isTerminal) {
+            $effectiveRemarks = $remarks;
+            if ($effectiveRemarks === '' && $existingRemIsInternal) {
+                $effectiveRemarks = $newStatus === 'completed'
+                    ? 'Completed successfully.'
+                    : 'Your request is currently being processed by the provider.';
+            }
             $this->db->execute(
                 'UPDATE modification_requests
                  SET status = :st,
@@ -2251,7 +2324,7 @@ class AdditionalServicesController
                      provider_transaction_id = COALESCE(NULLIF(:ptx, ""), provider_transaction_id),
                      provider_refunded = COALESCE(:pref, provider_refunded),
                      provider_refunded_amount = CASE WHEN :prefa > 0 THEN :prefa2 ELSE provider_refunded_amount END,
-                     provider_remarks = COALESCE(NULLIF(:prem, ""), provider_remarks),
+                     provider_remarks = CASE WHEN :prem != "" THEN :prem2 ELSE provider_remarks END,
                      provider_response = :pres,
                      provider_cost = :pcost,
                      profit = :profit,
@@ -2265,7 +2338,8 @@ class AdditionalServicesController
                     'pref' => $provRefundedVal,
                     'prefa' => $provRefundedAmt,
                     'prefa2' => $provRefundedAmt,
-                    'prem' => $remarks,
+                    'prem' => $effectiveRemarks,
+                    'prem2' => $effectiveRemarks,
                     'pres' => $sanitizedPollResp,
                     'pcost' => $updatedProvCost,
                     'profit' => $updatedProfit,
@@ -2423,10 +2497,39 @@ class AdditionalServicesController
             Response::error('Manual processing orders cannot be polled against external providers.', 422);
         }
 
+        // Enforce minimum 30-second interval between status checks per order (non-destructive)
+        $minPollIntervalSeconds = 30;
+        $lastPollTs = 0;
+        $existingRespRaw = is_string($row['provider_response'] ?? null) ? json_decode($row['provider_response'], true) : null;
+        if (is_array($existingRespRaw) && !empty($existingRespRaw['history']) && is_array($existingRespRaw['history'])) {
+            foreach (array_reverse($existingRespRaw['history']) as $evt) {
+                $evtType = (string)($evt['event'] ?? '');
+                if (in_array($evtType, ['status_poll', 'status_poll_error', 'status_poll_not_found'], true) && !empty($evt['at'])) {
+                    $ts = strtotime((string)$evt['at']);
+                    if ($ts !== false && $ts > 0) {
+                        $lastPollTs = $ts;
+                        break;
+                    }
+                }
+            }
+        }
+        $isTerminalRow = StatusNormalizationService::isTerminalStatus((string)($row['status'] ?? ''));
+        if (!$isTerminalRow && $lastPollTs > 0 && (time() - $lastPollTs) < $minPollIntervalSeconds) {
+            $waitSec = $minPollIntervalSeconds - (time() - $lastPollTs);
+            Response::success([
+                'updated' => false,
+                'throttled' => true,
+                'retry_after_seconds' => $waitSec,
+                'request' => $this->formatRequestRow($row, $canStaffAccess),
+                'refund' => null,
+            ], "Please wait at least {$minPollIntervalSeconds} seconds between status checks ({$waitSec}s remaining).");
+        }
+
         $sync = $this->syncProviderStatusForRow($row, $canStaffAccess ? (string)$user['id'] : null);
 
         Response::success([
             'updated' => $sync['updated'],
+            'throttled' => false,
             'request' => $this->formatRequestRow($sync['row'], $canStaffAccess),
             'refund' => $sync['refund'] ?? null,
         ], $sync['message']);
@@ -2451,6 +2554,9 @@ class AdditionalServicesController
         $dob = trim((string)($details['dob'] ?? $details['birthdate'] ?? $details['date_of_birth'] ?? ''));
         $trackingId = trim((string)($formattedRow['provider_tracking_id'] ?? $details['tracking_id'] ?? $details['nimc_tracking_id'] ?? ''));
         $reply = trim((string)($details['reply'] ?? $details['remarks'] ?? $details['remark'] ?? $details['admin_note'] ?? $formattedRow['provider_remarks'] ?? $details['message'] ?? ''));
+        if ($reply !== '' && Security::isInternalErrorMessage($reply)) {
+            $reply = Security::sanitizeCustomerError($reply);
+        }
 
         return [
             'nin' => $ninVal,
@@ -2587,7 +2693,7 @@ class AdditionalServicesController
         $routerService = new FulfilmentRouterService($this->db);
         $route = $routerService->resolveRoute($serviceKey, $opsProviderOverride);
         if (!$route) {
-            Response::error('Service routing configuration could not be loaded.', 503);
+            Response::error(Security::ERR_NO_SUPPORTED_PROVIDER, 503);
         }
 
         $isManualRoute = (($route['fulfilment_mode'] ?? '') === 'internal_manual');
@@ -2595,13 +2701,13 @@ class AdditionalServicesController
             $check = $routerService->canRouteManual($route);
             if (empty($check['allowed'])) {
                 Security::logPrivateError('BatchValidationRouting', (string)($check['reason'] ?? 'Manual routing rejected'), ['service_key' => $serviceKey]);
-                Response::error((string)($check['customer_message'] ?? 'This service is temporarily unavailable.'), (int)($check['code'] ?? 503));
+                Response::error((string)($check['customer_message'] ?? Security::ERR_SERVICE_UNAVAILABLE), (int)($check['code'] ?? 503));
             }
         } else {
             $check = $routerService->canDispatchExternal($route);
             if (empty($check['allowed'])) {
                 Security::logPrivateError('BatchValidationRouting', (string)($check['reason'] ?? 'External dispatch rejected'), ['service_key' => $serviceKey]);
-                Response::error((string)($check['customer_message'] ?? Security::ERR_PROVIDER_UNAVAILABLE), (int)($check['code'] ?? 503));
+                Response::error((string)($check['customer_message'] ?? Security::ERR_SERVICE_UNAVAILABLE), (int)($check['code'] ?? 503));
             }
         }
 
@@ -2893,11 +2999,16 @@ class AdditionalServicesController
                 );
 
                 $didFailoverToTwoSure = false;
-                $isPreFail = empty($providerRes['success']) && empty($providerRes['pending']) && empty($providerRes['accepted']);
+                $isUncertain = !empty($providerRes['uncertain_outcome']);
+                $isPreFail = !$isUncertain
+                    && empty($providerRes['success'])
+                    && empty($providerRes['pending'])
+                    && empty($providerRes['accepted'])
+                    && (!array_key_exists('pre_acceptance_failure', $providerRes) || !empty($providerRes['pre_acceptance_failure']));
                 if ($isPreFail && $altAllowed) {
                     $failoverTrace[] = [
                         'from_provider' => $itemProviderId,
-                        'reason' => (string)($providerRes['message'] ?? 'Pre-acceptance failure'),
+                        'reason' => (string)($providerRes['diagnostic_message'] ?? $providerRes['message'] ?? 'Pre-acceptance failure'),
                         'to_provider' => $altPid,
                     ];
                     $altAdapter = $this->resolveAdapter($altPid);
@@ -2912,7 +3023,7 @@ class AdditionalServicesController
                         [],
                         $altEndpoint
                     );
-                    if (!empty($altRes['success']) || !empty($altRes['pending']) || !empty($altRes['accepted'])) {
+                    if (!empty($altRes['success']) || !empty($altRes['pending']) || !empty($altRes['accepted']) || !empty($altRes['uncertain_outcome'])) {
                         $itemAdapter = $altAdapter;
                         $itemProviderId = $altPid;
                         $itemEndpoint = $altEndpoint;
@@ -2922,30 +3033,48 @@ class AdditionalServicesController
                     }
                 }
 
+                $isUncertain = !empty($providerRes['uncertain_outcome']);
                 $provRef = (string)($providerRes['reference'] ?? $item['payment_reference']);
                 $provTxId = !empty($providerRes['provider_transaction_id']) ? (string)$providerRes['provider_transaction_id'] : null;
                 $costInfo = ProviderCostExtractor::extract($itemProviderId, $providerRes, $itemExpectedWholesale, $unitPrice, $orderMeta);
-                $actualCost = (float)$costInfo['external_provider_cost'];
-                $actualProfit = (float)$costInfo['hambak_margin'];
-                $provMsg = (string)($providerRes['message'] ?? '');
+                $actualCost = $isUncertain ? 0.0 : (float)$costInfo['external_provider_cost'];
+                $actualProfit = $isUncertain ? 0.0 : (float)$costInfo['hambak_margin'];
+                $provMsgRaw = (string)($providerRes['message'] ?? '');
+                $provMsg = ($isUncertain || ($provMsgRaw !== '' && Security::isInternalErrorMessage($provMsgRaw)))
+                    ? Security::ERR_COMM_UNKNOWN
+                    : $provMsgRaw;
                 $rawForHistory = $providerRes['raw'] ?? $providerRes;
-                if (!empty($failoverTrace) && is_array($rawForHistory)) {
+                if (!is_array($rawForHistory)) {
+                    $rawForHistory = ['raw_value' => (string)$rawForHistory];
+                }
+                if ($isUncertain) {
+                    $rawForHistory['_uncertain_outcome'] = true;
+                    if (!empty($providerRes['diagnostic_message'])) {
+                        $rawForHistory['_diagnostic_message'] = (string)$providerRes['diagnostic_message'];
+                    }
+                }
+                if (!empty($failoverTrace)) {
                     $rawForHistory['_failover_trace'] = $failoverTrace;
                 }
                 $sanitizedInitResp = ProviderResponseSanitizer::appendEventHistory(
                     null,
-                    'initial_submit',
+                    $isUncertain ? 'initial_submit_uncertain' : 'initial_submit',
                     $rawForHistory,
-                    (string)($providerRes['provider_status'] ?? $providerRes['status'] ?? 'pending')
+                    $isUncertain ? 'unknown_pending_reconciliation' : (string)($providerRes['provider_status'] ?? $providerRes['status'] ?? 'pending')
                 );
 
-                if (!empty($providerRes['pending']) || !empty($providerRes['success'])) {
-                    $normSubmit = StatusNormalizationService::normalizeFromProvider(
-                        (string)($providerRes['status'] ?? $providerRes['provider_status'] ?? 'pending'),
-                        ['pending' => !empty($providerRes['pending'])]
-                    );
-                    $newStatus = in_array($normSubmit, ['completed', 'processing', 'pending'], true) ? $normSubmit : 'pending';
-                    $provStatus = (string)($providerRes['provider_status'] ?? $newStatus);
+                if (!empty($providerRes['pending']) || !empty($providerRes['success']) || $isUncertain) {
+                    if ($isUncertain) {
+                        $newStatus = 'pending';
+                        $provStatus = 'unknown_pending_reconciliation';
+                    } else {
+                        $normSubmit = StatusNormalizationService::normalizeFromProvider(
+                            (string)($providerRes['status'] ?? $providerRes['provider_status'] ?? 'pending'),
+                            ['pending' => !empty($providerRes['pending'])]
+                        );
+                        $newStatus = in_array($normSubmit, ['completed', 'processing', 'pending'], true) ? $normSubmit : 'pending';
+                        $provStatus = (string)($providerRes['provider_status'] ?? $newStatus);
+                    }
                     $updatedItemFields = $item['submitted_fields'];
                     if ($didFailoverToTwoSure && !isset($updatedItemFields['sub_type'])) {
                         $updatedItemFields['sub_type'] = $fallbackSubType;
@@ -3108,7 +3237,7 @@ class AdditionalServicesController
             $this->submitBatchValidation($request);
             return;
         }
-        if (!in_array($serviceKey, ['ipe_clearance', 'nin_personalization', 'nin_personalization_2'], true)) {
+        if (!in_array($serviceKey, ['ipe_clearance', 'nin_personalization', 'nin_personalization_2', 'nin_express_personalization', 'express_personalization'], true)) {
             Response::error('Batch tracking submission is supported for IPE Clearance and NIN Personalisation services.', 422);
         }
 
@@ -3242,7 +3371,7 @@ class AdditionalServicesController
         $routerService = new FulfilmentRouterService($this->db);
         $route = $routerService->resolveRoute($serviceKey, $opsProviderOverride);
         if (!$route) {
-            Response::error('Service routing configuration could not be loaded.', 503);
+            Response::error(Security::ERR_NO_SUPPORTED_PROVIDER, 503);
         }
 
         $isManualRoute = (($route['fulfilment_mode'] ?? '') === 'internal_manual');
@@ -3250,13 +3379,13 @@ class AdditionalServicesController
             $check = $routerService->canRouteManual($route);
             if (empty($check['allowed'])) {
                 Security::logPrivateError('BatchTrackingRouting', (string)($check['reason'] ?? 'Manual routing rejected'), ['service_key' => $serviceKey]);
-                Response::error((string)($check['customer_message'] ?? 'This service is temporarily unavailable.'), (int)($check['code'] ?? 503));
+                Response::error((string)($check['customer_message'] ?? Security::ERR_SERVICE_UNAVAILABLE), (int)($check['code'] ?? 503));
             }
         } else {
             $check = $routerService->canDispatchExternal($route);
             if (empty($check['allowed'])) {
                 Security::logPrivateError('BatchTrackingRouting', (string)($check['reason'] ?? 'External dispatch rejected'), ['service_key' => $serviceKey]);
-                Response::error((string)($check['customer_message'] ?? Security::ERR_PROVIDER_UNAVAILABLE), (int)($check['code'] ?? 503));
+                Response::error((string)($check['customer_message'] ?? Security::ERR_SERVICE_UNAVAILABLE), (int)($check['code'] ?? 503));
             }
         }
 
@@ -3557,11 +3686,16 @@ class AdditionalServicesController
                     $itemEndpoint
                 );
 
-                $isPreFail = empty($providerRes['success']) && empty($providerRes['pending']) && empty($providerRes['accepted']);
+                $isUncertain = !empty($providerRes['uncertain_outcome']);
+                $isPreFail = !$isUncertain
+                    && empty($providerRes['success'])
+                    && empty($providerRes['pending'])
+                    && empty($providerRes['accepted'])
+                    && (!array_key_exists('pre_acceptance_failure', $providerRes) || !empty($providerRes['pre_acceptance_failure']));
                 if ($isPreFail && $altAllowed) {
                     $failoverTrace[] = [
                         'from_provider' => $itemProviderId,
-                        'reason' => (string)($providerRes['message'] ?? 'Pre-acceptance failure'),
+                        'reason' => (string)($providerRes['diagnostic_message'] ?? $providerRes['message'] ?? 'Pre-acceptance failure'),
                         'to_provider' => $altPid,
                     ];
                     $altAdapter = $this->resolveAdapter($altPid);
@@ -3572,7 +3706,7 @@ class AdditionalServicesController
                         [],
                         $altEndpoint
                     );
-                    if (!empty($altRes['success']) || !empty($altRes['pending']) || !empty($altRes['accepted'])) {
+                    if (!empty($altRes['success']) || !empty($altRes['pending']) || !empty($altRes['accepted']) || !empty($altRes['uncertain_outcome'])) {
                         $itemAdapter = $altAdapter;
                         $itemProviderId = $altPid;
                         $itemEndpoint = $altEndpoint;
@@ -3581,30 +3715,48 @@ class AdditionalServicesController
                     }
                 }
 
+                $isUncertain = !empty($providerRes['uncertain_outcome']);
                 $provRef = (string)($providerRes['reference'] ?? $item['payment_reference']);
                 $provTxId = !empty($providerRes['provider_transaction_id']) ? (string)$providerRes['provider_transaction_id'] : null;
                 $costInfo = ProviderCostExtractor::extract($itemProviderId, $providerRes, $itemExpectedWholesale, $unitPrice, $orderMeta);
-                $actualCost = (float)$costInfo['external_provider_cost'];
-                $actualProfit = (float)$costInfo['hambak_margin'];
-                $provMsg = (string)($providerRes['message'] ?? '');
+                $actualCost = $isUncertain ? 0.0 : (float)$costInfo['external_provider_cost'];
+                $actualProfit = $isUncertain ? 0.0 : (float)$costInfo['hambak_margin'];
+                $provMsgRaw = (string)($providerRes['message'] ?? '');
+                $provMsg = ($isUncertain || ($provMsgRaw !== '' && Security::isInternalErrorMessage($provMsgRaw)))
+                    ? Security::ERR_COMM_UNKNOWN
+                    : $provMsgRaw;
                 $rawForHistory = $providerRes['raw'] ?? $providerRes;
-                if (!empty($failoverTrace) && is_array($rawForHistory)) {
+                if (!is_array($rawForHistory)) {
+                    $rawForHistory = ['raw_value' => (string)$rawForHistory];
+                }
+                if ($isUncertain) {
+                    $rawForHistory['_uncertain_outcome'] = true;
+                    if (!empty($providerRes['diagnostic_message'])) {
+                        $rawForHistory['_diagnostic_message'] = (string)$providerRes['diagnostic_message'];
+                    }
+                }
+                if (!empty($failoverTrace)) {
                     $rawForHistory['_failover_trace'] = $failoverTrace;
                 }
                 $sanitizedInitResp = ProviderResponseSanitizer::appendEventHistory(
                     null,
-                    'initial_submit',
+                    $isUncertain ? 'initial_submit_uncertain' : 'initial_submit',
                     $rawForHistory,
-                    (string)($providerRes['provider_status'] ?? $providerRes['status'] ?? 'pending')
+                    $isUncertain ? 'unknown_pending_reconciliation' : (string)($providerRes['provider_status'] ?? $providerRes['status'] ?? 'pending')
                 );
 
-                if (!empty($providerRes['pending']) || !empty($providerRes['success'])) {
-                    $normSubmit = StatusNormalizationService::normalizeFromProvider(
-                        (string)($providerRes['status'] ?? $providerRes['provider_status'] ?? 'pending'),
-                        ['pending' => !empty($providerRes['pending'])]
-                    );
-                    $newStatus = in_array($normSubmit, ['completed', 'processing', 'pending'], true) ? $normSubmit : 'pending';
-                    $provStatus = (string)($providerRes['provider_status'] ?? $newStatus);
+                if (!empty($providerRes['pending']) || !empty($providerRes['success']) || $isUncertain) {
+                    if ($isUncertain) {
+                        $newStatus = 'pending';
+                        $provStatus = 'unknown_pending_reconciliation';
+                    } else {
+                        $normSubmit = StatusNormalizationService::normalizeFromProvider(
+                            (string)($providerRes['status'] ?? $providerRes['provider_status'] ?? 'pending'),
+                            ['pending' => !empty($providerRes['pending'])]
+                        );
+                        $newStatus = in_array($normSubmit, ['completed', 'processing', 'pending'], true) ? $normSubmit : 'pending';
+                        $provStatus = (string)($providerRes['provider_status'] ?? $newStatus);
+                    }
 
                     $this->db->execute(
                         'UPDATE modification_requests
@@ -4876,6 +5028,34 @@ class AdditionalServicesController
 
         if (FulfilmentRouterService::isInternalManualOrder($row)) {
             Response::error('Manual processing orders cannot be polled against external providers.', 422);
+        }
+
+        // Respect provider's recommended minimum 30-second interval between asynchronous status checks
+        $minPollIntervalSeconds = 30;
+        $lastPollTs = 0;
+        $existingRespRaw = is_string($row['provider_response'] ?? null) ? json_decode($row['provider_response'], true) : null;
+        if (is_array($existingRespRaw) && !empty($existingRespRaw['history']) && is_array($existingRespRaw['history'])) {
+            foreach (array_reverse($existingRespRaw['history']) as $evt) {
+                $evtType = (string)($evt['event'] ?? '');
+                if (in_array($evtType, ['status_poll', 'status_poll_error', 'status_poll_not_found'], true) && !empty($evt['at'])) {
+                    $ts = strtotime((string)$evt['at']);
+                    if ($ts !== false && $ts > 0) {
+                        $lastPollTs = $ts;
+                        break;
+                    }
+                }
+            }
+        }
+        $isTerminalRow = StatusNormalizationService::isTerminalStatus((string)($row['status'] ?? ''));
+        if (!$isTerminalRow && $lastPollTs > 0 && (time() - $lastPollTs) < $minPollIntervalSeconds) {
+            $waitSec = $minPollIntervalSeconds - (time() - $lastPollTs);
+            Response::success([
+                'updated' => false,
+                'throttled' => true,
+                'retry_after_seconds' => $waitSec,
+                'request' => $this->formatRequestRow($row, true),
+                'refund' => null,
+            ], "Please wait at least {$minPollIntervalSeconds} seconds between status checks ({$waitSec}s remaining).");
         }
 
         $sync = $this->syncProviderStatusForRow($row, (string)$admin['id']);

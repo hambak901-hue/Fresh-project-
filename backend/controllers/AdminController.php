@@ -3768,6 +3768,9 @@ class AdminController
                 if ($canonicalProvLower === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome($key, $catCodeForChk)) {
                     Response::error("TheGreenDome does not support service '{$key}'.", 422);
                 }
+                if (in_array($key, ['express_personalization', 'nin_express_personalization', 'expresspersonalization'], true) && !in_array($canonicalProvLower, ['thegreendome', 'hambak_manual'], true)) {
+                    Response::error("Express Personalisation ('{$key}') is only supported on TheGreenDome (/expresspersonalization/).", 422);
+                }
                 if ($canonicalProvLower === 'veripine' && !in_array($key, FulfilmentRouterService::INSTANT_REGISTRY_KEYS, true)) {
                     Response::error("Veripine only supports instant NIN, BVN, Phone, and Demographic verification services.", 422);
                 }
@@ -4384,6 +4387,9 @@ class AdminController
 
                 if ($canonicalProvLower === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome($skExisting, $catCodeForChk)) {
                     Response::error("TheGreenDome does not support service '{$skExisting}'.", 422);
+                }
+                if (in_array(strtolower($skExisting), ['express_personalization', 'nin_express_personalization', 'expresspersonalization'], true) && !in_array($canonicalProvLower, ['thegreendome', 'hambak_manual'], true)) {
+                    Response::error("Express Personalisation ('{$skExisting}') is only supported on TheGreenDome (/expresspersonalization/).", 422);
                 }
                 if ($canonicalProvLower === 'veripine' && !in_array($skExisting, FulfilmentRouterService::INSTANT_REGISTRY_KEYS, true)) {
                     Response::error("Veripine only supports instant NIN, BVN, Phone, and Demographic verification services.", 422);

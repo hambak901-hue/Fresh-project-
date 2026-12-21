@@ -2487,6 +2487,8 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                                 nin_personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
                                 personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
                                 personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
+                                nin_express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 0 },
+                                express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 0 },
                               };
                               const fallbackTwoSureEndpoint = `/api/v1/${sk}.php`;
                               const nextEndpoint =
@@ -2508,7 +2510,16 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                             }}
                             className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
                           >
-                            <option value="2sureverify">2SureVerify</option>
+                            <option
+                              value="2sureverify"
+                              disabled={[
+                                'nin_express_personalization',
+                                'express_personalization',
+                                'expresspersonalization',
+                              ].includes(String(editingService.service_key || editingService.key || '').toLowerCase())}
+                            >
+                              2SureVerify
+                            </option>
                             <option
                               value="thegreendome"
                               disabled={![
@@ -2519,6 +2530,8 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                                 'nin_personalization_2',
                                 'personalization',
                                 'personalization_2',
+                                'nin_express_personalization',
+                                'express_personalization',
                               ].includes(String(editingService.service_key || editingService.key || '').toLowerCase())}
                             >
                               TheGreenDome
@@ -2527,7 +2540,7 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                         )}
                         {editingService.fulfilment_mode !== 'internal_manual' && editingService.provider_id !== 'hambak_manual' && (
                           <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
-                            Active TheGreenDome &harr; 2SureVerify clearance services automatically fail over pre-acceptance when failover is enabled in Gateways.
+                            Active documented TheGreenDome &harr; 2SureVerify services fail over pre-acceptance only when failover is enabled in Gateways. Express Personalisation remains inactive until endpoint &amp; wholesale cost are confirmed.
                           </p>
                         )}
                       </div>
