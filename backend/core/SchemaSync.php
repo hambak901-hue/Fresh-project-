@@ -10722,34 +10722,6 @@ class SchemaSync
         } catch (Throwable $e) {
             $res['errors'][] = 'seed:hacos_position_templates_40 => ' . $e->getMessage();
         }
-        $addCols = [
-            ['hacos_security_events', 'source_channel', "VARCHAR(48) NOT NULL DEFAULT 'api' AFTER `action_taken`"],
-            ['hacos_audit_events', 'payload_canonical_sha256', 'CHAR(64) NULL AFTER `event_hash`'],
-            ['hacos_audit_events', 'hash_version', 'VARCHAR(16) NULL AFTER `payload_canonical_sha256`'],
-            ['hacos_compliance_evidence', 'last_test_result_json', 'JSON NULL AFTER `artifact_ref`'],
-            ['hacos_compliance_evidence', 'last_tested_at', 'DATETIME NULL AFTER `last_test_result_json`'],
-            ['hacos_retention_requests', 'identity_verified_at', 'DATETIME NULL AFTER `subject_email_masked`'],
-            ['hacos_retention_requests', 'identity_verified_by', 'VARCHAR(36) NULL AFTER `identity_verified_at`'],
-            ['hacos_retention_requests', 'data_discovery_json', 'JSON NULL AFTER `redacted_export_json`'],
-            ['hacos_retention_requests', 'retention_exceptions_json', 'JSON NULL AFTER `data_discovery_json`'],
-            ['hacos_retention_requests', 'decided_at', 'DATETIME NULL AFTER `completed_by_user_id`'],
-            ['hacos_retention_requests', 'decision_note', 'VARCHAR(500) NULL AFTER `decided_at`'],
-        ];
-        foreach ($addCols as [$tbl, $col, $def]) {
-            try {
-                $exists = $db->fetchOne(
-                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
-                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
-                    [$tbl, $col]
-                );
-                if ((int)($exists['cnt'] ?? 0) === 0) {
-                    $db->execute("ALTER TABLE `{$tbl}` ADD COLUMN `{$col}` {$def}");
-                    $res['applied'][] = "col:{$tbl}.{$col}";
-                }
-            } catch (Throwable $e) {
-                $res['errors'][] = "col:{$tbl}.{$col} => " . $e->getMessage();
-            }
-        }
 
         return $res;
     }
@@ -12391,6 +12363,35 @@ class SchemaSync
             }
         } catch (Throwable $e) {
             $res['errors'][] = 'seed:hacos_phase_u_security_compliance => ' . $e->getMessage();
+        }
+
+        $addCols = [
+            ['hacos_security_events', 'source_channel', "VARCHAR(48) NOT NULL DEFAULT 'api' AFTER `action_taken`"],
+            ['hacos_audit_events', 'payload_canonical_sha256', 'CHAR(64) NULL AFTER `event_hash`'],
+            ['hacos_audit_events', 'hash_version', 'VARCHAR(16) NULL AFTER `payload_canonical_sha256`'],
+            ['hacos_compliance_evidence', 'last_test_result_json', 'JSON NULL AFTER `artifact_ref`'],
+            ['hacos_compliance_evidence', 'last_tested_at', 'DATETIME NULL AFTER `last_test_result_json`'],
+            ['hacos_retention_requests', 'identity_verified_at', 'DATETIME NULL AFTER `subject_email_masked`'],
+            ['hacos_retention_requests', 'identity_verified_by', 'VARCHAR(36) NULL AFTER `identity_verified_at`'],
+            ['hacos_retention_requests', 'data_discovery_json', 'JSON NULL AFTER `redacted_export_json`'],
+            ['hacos_retention_requests', 'retention_exceptions_json', 'JSON NULL AFTER `data_discovery_json`'],
+            ['hacos_retention_requests', 'decided_at', 'DATETIME NULL AFTER `completed_by_user_id`'],
+            ['hacos_retention_requests', 'decision_note', 'VARCHAR(500) NULL AFTER `decided_at`'],
+        ];
+        foreach ($addCols as [$tbl, $col, $def]) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT COUNT(*) AS cnt FROM INFORMATION_SCHEMA.COLUMNS
+                     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+                    [$tbl, $col]
+                );
+                if ((int)($exists['cnt'] ?? 0) === 0) {
+                    $db->execute("ALTER TABLE `{$tbl}` ADD COLUMN `{$col}` {$def}");
+                    $res['applied'][] = "col:{$tbl}.{$col}";
+                }
+            } catch (Throwable $e) {
+                $res['errors'][] = "col:{$tbl}.{$col} => " . $e->getMessage();
+            }
         }
 
         return $res;
