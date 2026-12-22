@@ -18,7 +18,7 @@ import {
   isConsoleRole as checkConsoleRole,
   shouldRouteToConsole,
 } from '../../lib/roles';
-import { DashboardKey, MfaChallengeResponse, RoleDashboardConfig } from '../../types';
+import { DashboardKey, ManualFulfilmentSectionKey, MfaChallengeResponse, RoleDashboardConfig } from '../../types';
 import { ThemeToggle } from '../ThemeToggle';
 import { BrandLogo } from '../common/BrandLogo';
 import { InstallAppButton } from '../pwa/InstallPromptSystem';
@@ -99,7 +99,6 @@ import {
 } from '../../lib/manualPermissions';
 
 import type { AccountingModuleKey } from './accounting/BusinessManagementAccounting';
-import { ManualFulfilmentSectionKey } from '../../types';
 
 // Code-split admin modules so admin tabs and heavy analytics load on demand
 const AdminOverview = lazyRetry(() => import('./AdminOverview'), 'AdminOverview');

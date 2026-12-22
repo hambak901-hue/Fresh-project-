@@ -191,7 +191,7 @@ const InstallSystemOverlays: React.FC = () => {
       {needRefresh && (
         <div
           role="alert"
-          className="no-print fixed bottom-4 right-4 z-[80] max-w-sm w-[calc(100%-2rem)] p-4 rounded-2xl bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-500/40 text-slate-900 dark:text-white shadow-2xl flex items-start gap-3"
+          className="no-print fixed bottom-[4.5rem] right-4 lg:bottom-4 z-[80] max-w-sm w-[calc(100%-2rem)] p-4 rounded-2xl bg-white dark:bg-slate-900 border border-blue-200 dark:border-blue-500/40 text-slate-900 dark:text-white shadow-2xl flex items-start gap-3"
         >
           <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-600/20 border border-blue-200 dark:border-blue-500/40 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
             <RefreshCw className="w-4 h-4" />
@@ -233,7 +233,7 @@ const InstallSystemOverlays: React.FC = () => {
 
       {/* 3. INSTALLATION SUCCESS TOAST */}
       {justInstalled && (
-        <div className="no-print fixed bottom-4 right-4 z-[80] max-w-sm px-4 py-3 rounded-2xl bg-emerald-950/95 border border-emerald-500/40 text-emerald-100 shadow-2xl flex items-center gap-2.5 text-xs">
+        <div className="no-print fixed bottom-[4.5rem] right-4 lg:bottom-4 z-[80] max-w-sm px-4 py-3 rounded-2xl bg-emerald-950/95 border border-emerald-500/40 text-emerald-100 shadow-2xl flex items-center gap-2.5 text-xs">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>HAMBAKTECH App installed successfully on your device!</span>
         </div>
@@ -243,7 +243,7 @@ const InstallSystemOverlays: React.FC = () => {
       {bannerVisible && !modalOpen && !isStandalone && !isAndroidAppShell && (
         <aside
           aria-label="Install HAMBAKTECH App"
-          className="no-print fixed bottom-4 left-4 right-4 sm:left-auto sm:right-5 sm:max-w-md z-[70] p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl"
+          className="no-print fixed bottom-[4.5rem] left-4 right-4 lg:bottom-4 sm:left-auto sm:right-5 sm:max-w-md z-[70] p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl"
         >
           <div className="flex items-start gap-3">
             <img

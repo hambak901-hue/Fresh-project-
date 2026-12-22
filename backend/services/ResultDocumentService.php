@@ -36,6 +36,37 @@ class ResultDocumentService
     public const STORAGE_ROOT_FALLBACK = 'fallback_storage_v1';
     public const STORAGE_ROOT_LEGACY = 'legacy_abs';
 
+    public const DOC_STATUS_AVAILABLE = 'available';
+    public const DOC_STATUS_UNAVAILABLE = 'unavailable';
+    public const DOC_STATUS_PENDING = 'pending';
+    public const DOC_STATUS_FAILED = 'failed';
+    public const DOC_STATUS_NOT_SUPPORTED = 'not_supported';
+
+    /**
+     * Determines whether the given provider/service pair issues downloadable official PDF slips or documents.
+     */
+    public static function providerSupportsOfficialDocument(string $provider, string $serviceKey = '', string $domain = 'verification'): bool
+    {
+        $dom = strtolower(trim($domain));
+        if ($dom !== 'verification') {
+            return true;
+        }
+
+        $prov = strtolower(trim($provider));
+        $svc = strtolower(trim($serviceKey));
+
+        if (in_array($prov, ['thegreendome', 'veripine'], true)) {
+            return false;
+        }
+        if ($prov !== '2sureverify') {
+            return false;
+        }
+        if ($svc === 'bvn_retrieval' || str_contains($svc, 'retrieval')) {
+            return false;
+        }
+        return true;
+    }
+
     private const BLOCKED_EXTENSION_SEGMENTS = [
         'php', 'php3', 'php4', 'php5', 'php7', 'php8', 'phtml', 'phar',
         'exe', 'sh', 'bash', 'zsh', 'js', 'mjs', 'cjs', 'ts',
@@ -3571,6 +3602,33 @@ class ResultDocumentService
             }
         }
 
+        $rowProvider = strtolower(trim((string)($row['provider'] ?? '')));
+        $rowServiceKey = strtolower(trim((string)($row['service_key'] ?? '')));
+        $providerSupportsSlip = self::providerSupportsOfficialDocument($rowProvider, $rowServiceKey, $domain);
+        $documentType = $hasDoc ? $docFormat : 'none';
+
+        if ($hasDoc) {
+            $documentStatus = self::DOC_STATUS_AVAILABLE;
+            $documentStatusLabel = $docFormat === 'image' ? 'Image Available' : 'PDF Available';
+            $documentStatusMessage = $availabilityMessage;
+        } elseif (!$providerSupportsSlip && $domain === 'verification') {
+            $documentStatus = self::DOC_STATUS_NOT_SUPPORTED;
+            $documentStatusLabel = 'Biodata Report Only';
+            $documentStatusMessage = 'This verification provider returns verified biodata without an official downloadable PDF slip.';
+        } elseif (in_array($rowStatus, ['failed', 'rejected', 'refunded', 'cancelled'], true)) {
+            $documentStatus = self::DOC_STATUS_FAILED;
+            $documentStatusLabel = 'Not Available';
+            $documentStatusMessage = $availabilityMessage;
+        } elseif (in_array($rowStatus, ['pending', 'under_review', 'assigned', 'processing', 'query_required'], true)) {
+            $documentStatus = self::DOC_STATUS_PENDING;
+            $documentStatusLabel = 'Pending';
+            $documentStatusMessage = $availabilityMessage;
+        } else {
+            $documentStatus = self::DOC_STATUS_UNAVAILABLE;
+            $documentStatusLabel = 'Unavailable';
+            $documentStatusMessage = $availabilityMessage;
+        }
+
         $out = [
             'has_result_document' => $hasDoc,
             'result_document_id' => $hasDoc ? $doc['id'] : null,
@@ -3583,6 +3641,11 @@ class ResultDocumentService
             'result_availability_state' => $availabilityState,
             'result_availability_message' => $availabilityMessage,
             'result_retrieved_at' => $hideUnreleasedManual ? null : ($row['result_retrieved_at'] ?? ($doc['retrieved_at'] ?? null)),
+            'provider_supports_slip' => $providerSupportsSlip,
+            'document_status' => $documentStatus,
+            'document_status_label' => $documentStatusLabel,
+            'document_status_message' => $documentStatusMessage,
+            'document_type' => $documentType,
         ];
 
         if ($includeAdminFields) {

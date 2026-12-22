@@ -1121,6 +1121,7 @@ export function CustomerDashboard({
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation menu"
               className="lg:hidden p-2 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white rounded-xl bg-slate-100 dark:bg-slate-800 shrink-0"
             >
               <Menu className="w-5 h-5" />
@@ -1527,7 +1528,7 @@ export function CustomerDashboard({
 
       {/* Live Foreground Notification Toast Stack */}
       {liveToasts.length > 0 && (
-        <div className="no-print fixed bottom-4 right-4 z-50 w-full max-w-sm px-4 sm:px-0 space-y-2.5 pointer-events-none">
+        <div className="no-print fixed bottom-[4.5rem] right-4 lg:bottom-4 z-50 w-full max-w-sm px-4 sm:px-0 space-y-2.5 pointer-events-none">
           {liveToasts.map(toast => {
             const meta = getNotificationCategoryMeta(toast.category);
             return (

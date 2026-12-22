@@ -44,18 +44,6 @@ interface WalletPageProps {
   onNavigateToPage?: (page: string) => void;
 }
 
-const getInitialsAvatar = (name: string) => {
-  const initials = (name || 'HT')
-    .split(' ')
-    .filter(Boolean)
-    .slice(0, 2)
-    .map(p => p[0].toUpperCase())
-    .join('');
-  return `data:image/svg+xml;utf8,${encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80"><rect width="80" height="80" rx="40" fill="#1e40af"/><text x="40" y="47" font-family="system-ui,sans-serif" font-size="26" font-weight="700" fill="#ffffff" text-anchor="middle">${initials || 'HT'}</text></svg>`
-  )}`;
-};
-
 const formatNaira = (amount: number, withDecimals = true) =>
   `₦${Number(amount || 0).toLocaleString('en-NG', {
     minimumFractionDigits: withDecimals ? 2 : 0,
@@ -306,7 +294,7 @@ export const WalletPage: React.FC<WalletPageProps> = ({
                 </div>
               </div>
 
-              {/* Mobile / Tablet Quick Refresh & Avatar */}
+              {/* Mobile / Tablet Quick Refresh (Profile lives in primary dashboard header) */}
               <div className="flex items-center gap-2 lg:hidden">
                 <button
                   type="button"
@@ -316,18 +304,6 @@ export const WalletPage: React.FC<WalletPageProps> = ({
                   aria-label="Sync wallet balance"
                 >
                   <RefreshCw className={`w-4 h-4 text-white ${refreshing ? 'animate-spin' : ''}`} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigateToPage?.('profile')}
-                  className="min-h-[40px] min-w-[40px] rounded-full bg-white text-[#061244] overflow-hidden border-2 border-white/80 flex items-center justify-center shadow-xs"
-                  aria-label="Open profile"
-                >
-                  <img
-                    src={user?.avatar_url || getInitialsAvatar(customerName)}
-                    alt={customerName}
-                    className="w-9 h-9 object-cover"
-                  />
                 </button>
               </div>
             </div>
@@ -371,7 +347,7 @@ export const WalletPage: React.FC<WalletPageProps> = ({
             </div>
           </div>
 
-          {/* Right Block: Dedicated Virtual Account + Sync & Profile */}
+          {/* Right Block: Dedicated Virtual Account + Sync Action */}
           <div className="lg:w-96 shrink-0 space-y-3">
             <div className="hidden lg:flex items-center justify-end gap-2">
               <button
@@ -382,18 +358,6 @@ export const WalletPage: React.FC<WalletPageProps> = ({
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                 <span>Sync Wallet</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigateToPage?.('profile')}
-                className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-2 transition"
-              >
-                <img
-                  src={user?.avatar_url || getInitialsAvatar(customerName)}
-                  alt={customerName}
-                  className="w-6 h-6 rounded-full object-cover border border-white/60"
-                />
-                <span>Profile</span>
               </button>
             </div>
 

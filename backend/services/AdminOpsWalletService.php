@@ -183,8 +183,8 @@ class AdminOpsWalletService
             if ($providerId === 'thegreendome' && !FulfilmentRouterService::isSupportedByTheGreenDome($cleanKey, $catCode)) {
                 throw new RuntimeException("Provider 'thegreendome' does not support '{$cleanKey}'.", 422);
             }
-            if ($cleanKey === 'bvn_retrieval' && !in_array($providerId, ['2sureverify', 'hambak_manual'], true)) {
-                throw new RuntimeException("Provider '{$providerId}' does not support BVN Retrieval.", 422);
+            if ($cleanKey === 'bvn_retrieval' && $providerId !== '2sureverify') {
+                throw new RuntimeException("Provider '{$providerId}' does not support BVN Retrieval. BVN services require an authorised external provider.", 422);
             }
         }
 

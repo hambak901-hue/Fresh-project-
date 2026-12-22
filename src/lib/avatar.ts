@@ -4,11 +4,11 @@
  */
 
 export function getInitialsAvatar(fullName?: string | null, bgHex?: string): string {
-  const name = (fullName || 'HT').trim();
+  const name = (fullName || 'HT').replace(/\([^)]*\)/g, '').trim() || 'HT';
   const parts = name.split(/\s+/).filter(Boolean);
   const initials =
     parts.length >= 2
-      ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+      ? `${parts[0][0]}${parts[1][0]}`.toUpperCase()
       : name.slice(0, 2).toUpperCase() || 'HT';
 
   const startColor = bgHex || '#1d4ed8';

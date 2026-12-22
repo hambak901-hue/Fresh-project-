@@ -162,7 +162,7 @@ export function SupportChatWidget({ user }: SupportChatWidgetProps) {
   };
 
   return (
-    <div className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-[60] flex flex-col items-end pointer-events-none">
+    <div className="fixed bottom-[4.5rem] right-3 lg:bottom-5 lg:right-5 z-[60] flex flex-col items-end pointer-events-none">
       {open && (
         <div
           role="dialog"
@@ -378,10 +378,10 @@ export function SupportChatWidget({ user }: SupportChatWidgetProps) {
         type="button"
         onClick={() => setOpen(v => !v)}
         aria-label={open ? 'Minimize HAMBAK Support' : 'Open HAMBAK Support'}
-        className="pointer-events-auto flex items-center gap-2 px-3.5 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/30 border border-emerald-500/40 text-xs font-bold transition active:scale-95"
+        className="pointer-events-auto flex items-center gap-2 p-3 sm:px-3.5 sm:py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-600/30 border border-emerald-500/40 text-xs font-bold transition active:scale-95"
       >
         {open ? <X className="w-4 h-4" /> : <MessageCircle className="w-4 h-4" />}
-        <span className={open ? 'sr-only' : 'inline'}>Support</span>
+        <span className={open ? 'sr-only' : 'hidden sm:inline'}>Support</span>
       </button>
     </div>
   );

@@ -38,7 +38,7 @@ export function LiveNotificationToast({
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-4 right-4 z-50 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2.5 pointer-events-none"
+      className="fixed bottom-[4.5rem] right-4 lg:bottom-4 z-50 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2.5 pointer-events-none"
     >
       {items.slice(0, 3).map((item) => {
         const meta = getCategoryMeta(item.category);

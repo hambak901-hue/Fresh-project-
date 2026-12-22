@@ -2033,6 +2033,7 @@ class VerificationController
         }
 
         $dispatchErrForLock = null;
+        $dispatchPhase = 'pre_dispatch';
         try {
             $payload = array_merge($allInputs, [
                 'service_key' => $serviceKey,
@@ -2178,6 +2179,7 @@ class VerificationController
             }
 
             if ($providerPending !== null) {
+                $dispatchPhase = 'provider_accepted';
                 $nestedP = is_array($providerPending['data'] ?? null) ? $providerPending['data'] : [];
                 $isPendingUncertain = !empty($providerPending['uncertain_outcome']);
                 $provRef = trim((string)($providerPending['reference'] ?? $nestedP['reference'] ?? $reference));
@@ -2336,8 +2338,10 @@ class VerificationController
                 throw new Exception($lastErrorMsg);
             }
 
+            $dispatchPhase = 'provider_completed';
             $resultData = $this->extractNormalizedIdentity($providerResult, $isBvnVerification, $isNinVerification);
             if (($isNinVerification || $isBvnVerification) && !$this->hasSubstantiveIdentityData($resultData, $isBvnVerification)) {
+                $dispatchPhase = 'pre_dispatch';
                 throw new Exception('Identity verification did not return valid identity details.');
             }
             $costExtraction = ProviderCostExtractor::extract(
@@ -2372,11 +2376,7 @@ class VerificationController
             $pdfRetrievalStatus = 'unavailable';
             $pdfRetrievalError = null;
             try {
-                $hdrs = ($usedProvider === '2sureverify' && class_exists(TwoSureVerifyAdapter::class))
-                    ? (new TwoSureVerifyAdapter())->getAuthHeaders()
-                    : (($usedProvider === 'thegreendome' && class_exists(TheGreenDomeAdapter::class))
-                        ? (new TheGreenDomeAdapter())->getAuthHeaders()
-                        : []);
+                $hdrs = $this->getProviderAuthHeaders($usedProvider);
                 $syncInput = array_merge($resultData, $providerResult);
                 $pdfSync = ResultDocumentService::syncVerificationPdfFromProvider(
                     $this->db,
@@ -2464,17 +2464,25 @@ class VerificationController
                     ]
                 );
             }
+            $dispatchPhase = 'record_finalized';
             $routerService->releaseDispatchLock('verification_records', $recordId, null);
 
             $freshCompletedRow = $this->db->fetchOne('SELECT * FROM verification_records WHERE id = :id LIMIT 1', ['id' => $recordId]) ?: [
                 'id' => $recordId,
                 'user_id' => $user['id'],
+                'provider' => $usedProvider,
+                'service_key' => $serviceKey,
                 'status' => 'completed',
                 'fulfilment_mode' => $orderMeta['fulfilment_mode'],
                 'result_document_id' => $storedVerifDoc['id'] ?? null,
                 'result_retrieval_status' => $storedVerifDoc !== null ? 'ready' : $pdfRetrievalStatus,
             ];
-            $resultMeta = ResultDocumentService::formatResultMetadata($this->db, $freshCompletedRow, 'verification', $isAdmin);
+            $resultMeta = [];
+            try {
+                $resultMeta = ResultDocumentService::formatResultMetadata($this->db, $freshCompletedRow, 'verification', $isAdmin);
+            } catch (Throwable $metaEx) {
+                Security::logPrivateError('VerificationResultMetaError', $metaEx, ['record_id' => $recordId, 'reference' => $reference]);
+            }
             $hasResultDoc = !empty($resultMeta['has_result_document']) || ($storedVerifDoc !== null);
             $hasOriginalPdf = $hasResultDoc || !empty($resultData['pdf_base64']) || !empty($resultData['pdf_url']);
 
@@ -2587,9 +2595,70 @@ class VerificationController
                     'category' => $categoryKey,
                 ],
             ], 'Verification completed successfully!');
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             $dispatchErrForLock = $e->getMessage();
-            $routerService->releaseDispatchLock('verification_records', $recordId, $dispatchErrForLock);
+            try {
+                $routerService->releaseDispatchLock('verification_records', $recordId, $dispatchErrForLock);
+            } catch (Throwable) {
+            }
+
+            // Reconcile persisted record state BEFORE taking any financial action.
+            // Never auto-refund or overwrite a record as FAILED if the provider may have accepted/completed it.
+            $existingState = null;
+            try {
+                $existingState = $this->db->fetchOne(
+                    'SELECT status, provider_reference, refund_reference FROM verification_records WHERE id = :id LIMIT 1',
+                    ['id' => $recordId]
+                );
+            } catch (Throwable) {
+            }
+            $dbStatus = strtolower(trim((string)($existingState['status'] ?? '')));
+            $dbAlreadyRefunded = !empty($existingState['refund_reference']) || $dbStatus === 'refunded';
+            $dbFinalized = in_array($dbStatus, ['completed', 'refunded'], true);
+            $mustReconcile = ($dispatchPhase !== 'pre_dispatch') || $dbFinalized || $dbAlreadyRefunded;
+
+            if ($mustReconcile) {
+                Security::logPrivateError('VerificationPostAcceptanceThrowable', $e, [
+                    'user_id' => $user['id'],
+                    'service_key' => $serviceKey,
+                    'provider' => $usedProvider,
+                    'reference' => $reference,
+                    'dispatch_phase' => $dispatchPhase,
+                    'db_status' => $dbStatus,
+                    'db_provider_reference' => $existingState['provider_reference'] ?? null,
+                    'refund_blocked' => true,
+                ]);
+
+                if ($dbStatus === 'completed') {
+                    Response::success([
+                        'verification_id' => $recordId,
+                        'recordId' => $recordId,
+                        'reference' => $reference,
+                        'status' => 'completed',
+                        'needs_refresh' => true,
+                        'refunded' => false,
+                        'refund_pending' => false,
+                        'cost' => $cost,
+                        'balance_after' => $debitResult['balance_after'] ?? null,
+                        'newBalance' => $debitResult['balance_after'] ?? null,
+                    ], 'Verification completed and recorded. Please refresh Verification History to view your result.');
+                }
+
+                Response::error(
+                    'Your verification request was received and is awaiting reconciliation. Please do not submit a duplicate request; check Verification History shortly.',
+                    503,
+                    [
+                        'pending' => true,
+                        'reconciliation_required' => true,
+                        'refunded' => false,
+                        'refund_pending' => false,
+                        'reference' => $reference,
+                        'verification_id' => $recordId,
+                        'recordId' => $recordId,
+                        'balance_after' => $debitResult['balance_after'] ?? null,
+                    ]
+                );
+            }
 
             $refundRef = 'REFUND_' . $reference;
             $refundResult = $this->walletService->attemptConfirmedRefund(
@@ -2618,7 +2687,7 @@ class VerificationController
                     'UPDATE verification_records
                      SET type = "FAILED", provider_cost = 0.00, status = "failed", normalized_status = :nstat, has_slip = 0,
                          refund_reference = :rref, last_dispatch_error = :lerr, updated_at = NOW(), result_data = :result
-                     WHERE id = :id',
+                     WHERE id = :id AND status NOT IN ("completed", "refunded")',
                     [
                         'nstat' => $normFailStatus,
                         'rref' => $refundConfirmed ? $refundRef : null,
@@ -2635,7 +2704,7 @@ class VerificationController
                 $this->db->execute(
                     'UPDATE verification_records
                      SET type = "FAILED", provider_cost = 0.00, status = "failed", has_slip = 0, result_data = :result
-                     WHERE id = :id',
+                     WHERE id = :id AND status NOT IN ("completed", "refunded")',
                     [
                         'result' => json_encode([
                             'error' => Security::sanitizeCustomerError($e->getMessage(), Security::ERR_PROVIDER_UNAVAILABLE),
@@ -4001,9 +4070,7 @@ class VerificationController
         $recProv = strtolower(trim((string)($record['provider'] ?? '')));
         if (is_array($decoded) && (!empty($extracted['extracted_files']) || !empty($extracted['result_urls']))) {
             try {
-                $hdrs = ($recProv === '2sureverify' && class_exists(TwoSureVerifyAdapter::class))
-                    ? (new TwoSureVerifyAdapter())->getAuthHeaders()
-                    : [];
+                $hdrs = $this->getProviderAuthHeaders($recProv);
                 $lazySync = ResultDocumentService::syncVerificationPdfFromProvider(
                     $this->db,
                     [
@@ -4050,10 +4117,7 @@ class VerificationController
         }
 
         if ($binary === null && !empty($extracted['result_urls'])) {
-            $adapter = $recProv === 'thegreendome'
-                ? new TheGreenDomeAdapter()
-                : new TwoSureVerifyAdapter();
-            $hdrs = $adapter->getAuthHeaders();
+            $hdrs = $this->getProviderAuthHeaders($recProv);
             foreach ($extracted['result_urls'] as $rUrl) {
                 $fetched = ResultDocumentService::downloadRemotePdfSafely((string)$rUrl, $hdrs);
                 if (!empty($fetched['ok']) && is_string($fetched['bytes'])) {
@@ -4084,6 +4148,20 @@ class VerificationController
         header('X-Frame-Options: SAMEORIGIN');
         echo $binary;
         exit;
+    }
+
+    /**
+     * Returns authentication headers strictly for the matching verification provider adapter.
+     * Never sends one provider's API key to another provider's URL.
+     */
+    private function getProviderAuthHeaders(string $provider): array
+    {
+        return match (strtolower(trim($provider))) {
+            '2sureverify' => (new TwoSureVerifyAdapter())->getAuthHeaders(),
+            'thegreendome' => (new TheGreenDomeAdapter())->getAuthHeaders(),
+            'veripine' => (new VeripineAdapter())->getAuthHeaders(),
+            default => [],
+        };
     }
 
     public function banks(Request $request): void

@@ -1355,7 +1355,19 @@ manualFulfilmentRouter.post('/orders/:domain/:id/status', (req: any, res) => {
   res.json({ success: true, message: 'Order status updated.', order: normalizeManualOrder(req.params.domain, rec) });
 });
 
+function hasManualRoutePermission(user: any, perm: string): boolean {
+  const role = String(user?.role || '').toLowerCase();
+  if (role === 'superadmin') return true;
+  const perms = Array.isArray(user?.permissions) ? user.permissions : [];
+  if (perms.includes('*') || perms.includes('manual_fulfilment.manage') || perms.includes(perm)) return true;
+  if (role === 'admin' && perms.length === 0) return true;
+  return false;
+}
+
 manualFulfilmentRouter.post('/orders/:domain/:id/upload-result', (req: any, res) => {
+  if (!hasManualRoutePermission(req.user, 'manual_fulfilment.upload_result')) {
+    return res.status(403).json({ success: false, message: "Access denied. Missing required 'manual_fulfilment.upload_result' permission." });
+  }
   const found = findRawManualRecord(req.params.domain, req.params.id);
   if (!found) return res.status(404).json({ success: false, message: 'Order not found' });
   const rec = found.record;
@@ -1380,38 +1392,87 @@ manualFulfilmentRouter.post('/orders/:domain/:id/upload-result', (req: any, res)
     }
   }
 
+  const prevStatus = String(rec.status || 'pending').toLowerCase();
+  if (['completed', 'rejected', 'refunded', 'cancelled'].includes(prevStatus)) {
+    return res.status(422).json({ success: false, message: 'Cannot upload result documents for completed, rejected, refunded, or cancelled orders.' });
+  }
+
   if (!fileInfo) {
-    // Synthesize a clean placeholder PDF if upload was JSON without binary during tests
     return res.status(400).json({ success: false, message: 'Result file is required.' });
   }
 
-  const docId = `resdoc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-  const ext = path.extname(fileInfo.originalName) || '.pdf';
-  const storedName = `${docId}${ext}`;
-  fs.writeFileSync(path.join(UPLOAD_DIR, storedName), fileInfo.buffer);
+  const MAX_BYTES = 15 * 1024 * 1024;
+  if (!fileInfo.buffer || fileInfo.buffer.length <= 0 || fileInfo.buffer.length > MAX_BYTES) {
+    return res.status(422).json({ success: false, message: 'Result document must be between 1 byte and 15 MB.' });
+  }
 
-  const sha = crypto.createHash('sha256').update(fileInfo.buffer).digest('hex');
+  const ext = path.extname(String(fileInfo.originalName || '')).toLowerCase();
+  const ALLOWED_EXTS = ['.pdf', '.jpg', '.jpeg', '.png', '.webp'];
+  if (!ALLOWED_EXTS.includes(ext)) {
+    return res.status(422).json({ success: false, message: 'Only PDF, JPG, PNG, or WEBP result files are allowed.' });
+  }
+
+  const buf = fileInfo.buffer;
+  const isPdfMagic = buf.length >= 5 && buf.subarray(0, 16).toString('latin1').trimStart().startsWith('%PDF-');
+  const isJpegMagic = buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  const isPngMagic = buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  const isWebpMagic = buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP';
+
+  if (ext === '.pdf' && !isPdfMagic) {
+    return res.status(422).json({ success: false, message: 'Uploaded .pdf file does not contain valid PDF content.' });
+  }
+  if ((ext === '.jpg' || ext === '.jpeg') && !isJpegMagic) {
+    return res.status(422).json({ success: false, message: 'Uploaded JPEG file does not contain valid image content.' });
+  }
+  if (ext === '.png' && !isPngMagic) {
+    return res.status(422).json({ success: false, message: 'Uploaded PNG file does not contain valid image content.' });
+  }
+  if (ext === '.webp' && !isWebpMagic) {
+    return res.status(422).json({ success: false, message: 'Uploaded WEBP file does not contain valid image content.' });
+  }
+
+  const resolvedMime = ext === '.pdf' ? 'application/pdf' : ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+  const docId = `resdoc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const storedName = `${docId}${ext}`;
+  const safeOrigName = path.basename(String(fileInfo.originalName || `result${ext}`)).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+  fs.writeFileSync(path.join(UPLOAD_DIR, storedName), buf);
+
+  const sha = crypto.createHash('sha256').update(buf).digest('hex');
   const routePrefix =
     req.params.domain === 'enrolment' ? 'enrolments' :
     req.params.domain === 'additional_service' ? 'additional-services' : 'modifications';
   const downloadUrl = `/api/${routePrefix}/files/${docId}`;
 
+  const versionNumber = Number(rec.result_document?.version_number || 0) + 1;
+  const supersedesId = rec.result_document_id || null;
   const docMeta = {
     id: docId,
-    document_type: 'official_result',
-    title: 'Official Fulfilment Result Document',
-    original_name: fileInfo.originalName,
+    document_type: 'manual_result',
+    document_source: 'admin_uploaded',
+    is_provider_issued: false,
+    source_label: 'Admin-Uploaded Result Document',
+    title: 'HAMBAK Manual Result Document',
+    original_name: safeOrigName,
     stored_name: storedName,
     file_path: path.join(UPLOAD_DIR, storedName),
-    mime_type: fileInfo.mimeType,
-    file_size: fileInfo.buffer.length,
+    mime_type: resolvedMime,
+    file_size: buf.length,
     sha256_hash: sha,
+    version_number: versionNumber,
+    is_current: true,
+    supersedes_document_id: supersedesId,
     source: 'admin_uploaded',
     download_url: downloadUrl,
+    preview_url: downloadUrl,
+    file_url: downloadUrl,
     uploaded_by: req.user.id,
     created_at: new Date().toISOString(),
   };
   if (!Array.isArray(db.data.identity_documents)) db.data.identity_documents = [];
+  if (supersedesId) {
+    const prevDoc = db.data.identity_documents.find((d: any) => d.id === supersedesId);
+    if (prevDoc) prevDoc.is_current = false;
+  }
   db.data.identity_documents.unshift({ ...docMeta, user_id: rec.user_id, service_key: rec.service_key });
 
   rec.has_result_document = true;
@@ -1423,6 +1484,7 @@ manualFulfilmentRouter.post('/orders/:domain/:id/upload-result', (req: any, res)
   if (trackingId) rec.provider_tracking_id = trackingId;
   if (remarks) rec.provider_remarks = remarks;
   rec.updated_at = new Date().toISOString();
+  appendOrderHistory(rec, prevStatus, rec.status, req.user, `Result document v${versionNumber} uploaded (${safeOrigName})`);
   db.saveDatabase();
 
   res.json({
@@ -1434,6 +1496,9 @@ manualFulfilmentRouter.post('/orders/:domain/:id/upload-result', (req: any, res)
 });
 
 manualFulfilmentRouter.post('/orders/:domain/:id/verify-result', (req: any, res) => {
+  if (!hasManualRoutePermission(req.user, 'manual_fulfilment.verify_result')) {
+    return res.status(403).json({ success: false, message: "Access denied. Missing required 'manual_fulfilment.verify_result' permission." });
+  }
   const found = findRawManualRecord(req.params.domain, req.params.id);
   if (!found) return res.status(404).json({ success: false, message: 'Order not found' });
   const rec = found.record;
@@ -1454,9 +1519,16 @@ manualFulfilmentRouter.post('/orders/:domain/:id/verify-result', (req: any, res)
 });
 
 manualFulfilmentRouter.post('/orders/:domain/:id/approve-completion', (req: any, res) => {
+  if (!hasManualRoutePermission(req.user, 'manual_fulfilment.approve')) {
+    return res.status(403).json({ success: false, message: "Access denied. Missing required 'manual_fulfilment.approve' permission." });
+  }
   const found = findRawManualRecord(req.params.domain, req.params.id);
   if (!found) return res.status(404).json({ success: false, message: 'Order not found' });
   const rec = found.record;
+  const noteText = String(req.body?.verification_note || '').trim();
+  if (!rec.result_document_id && noteText.length < 5) {
+    return res.status(422).json({ success: false, message: 'Attach a required result document or provide a completion note (min 5 characters) before completing.' });
+  }
   const prev = rec.status;
   const now = new Date().toISOString();
   rec.status = 'completed';
@@ -1464,12 +1536,14 @@ manualFulfilmentRouter.post('/orders/:domain/:id/approve-completion', (req: any,
   rec.completion_approved_by = req.user.id;
   rec.completion_approved_at = now;
   rec.completed_at = now;
-  rec.result_availability_state = 'ready';
-  rec.result_availability_message = 'Official result approved and released to customer.';
+  rec.result_availability_state = rec.result_document_id ? 'ready' : 'result_available';
+  rec.result_availability_message = rec.result_document_id
+    ? 'Result document approved and released to customer.'
+    : 'Manual request completed with result note.';
   if (req.body?.tracking_id) rec.provider_tracking_id = req.body.tracking_id;
-  if (req.body?.verification_note) rec.provider_remarks = req.body.verification_note;
+  if (noteText) rec.provider_remarks = noteText;
   rec.updated_at = now;
-  appendOrderHistory(rec, prev, 'completed', req.user, req.body?.verification_note || 'Completion approved & result released');
+  appendOrderHistory(rec, prev, 'completed', req.user, noteText || 'Completion approved & result released');
   db.addNotification(rec.user_id, `Order Completed: ${rec.service_name || rec.service_key}`, 'Your manual request has been completed and released.', 'success');
   db.saveDatabase();
   res.json({ success: true, message: 'Completion approved and customer notified.', order: normalizeManualOrder(req.params.domain, rec) });

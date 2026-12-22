@@ -1142,54 +1142,48 @@ export function ManualApplicationWorkspace({
             </div>
           </dl>
 
-          {!terminal && (
+          {!terminal &&
+            ((needsAccept && canClaim) ||
+              (hasAssignee && (isAssignedToMe || isSupervisor || canAssign)) ||
+              canAssign) && (
             <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-800">
-              <div className="flex flex-wrap gap-2">
-                {canClaim && !hasAssignee && (
-                  <button
-                    type="button"
-                    disabled={busyAction !== null}
-                    onClick={handleClaim}
-                    className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold flex items-center gap-1.5"
-                  >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    <span>Claim Application</span>
-                  </button>
-                )}
+              {((needsAccept && canClaim) ||
+                (hasAssignee && (isAssignedToMe || isSupervisor || canAssign))) && (
+                <div className="flex flex-wrap gap-2">
+                  {needsAccept && canClaim && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busyAction !== null}
+                        onClick={handleAcceptAssignment}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span>Accept Assignment</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction !== null}
+                        onClick={handleDeclineAssignment}
+                        className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 border border-rose-500/30 text-xs font-semibold"
+                      >
+                        Decline Assignment
+                      </button>
+                    </>
+                  )}
 
-                {needsAccept && canClaim && (
-                  <>
+                  {hasAssignee && (isAssignedToMe || isSupervisor || canAssign) && (
                     <button
                       type="button"
                       disabled={busyAction !== null}
-                      onClick={handleAcceptAssignment}
-                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5"
+                      onClick={handleReleaseClaim}
+                      className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
                     >
-                      <UserCheck className="w-3.5 h-3.5" />
-                      <span>Accept Assignment</span>
+                      Release to Unassigned Pool
                     </button>
-                    <button
-                      type="button"
-                      disabled={busyAction !== null}
-                      onClick={handleDeclineAssignment}
-                      className="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 border border-rose-500/30 text-xs font-semibold"
-                    >
-                      Decline Assignment
-                    </button>
-                  </>
-                )}
-
-                {hasAssignee && (isAssignedToMe || isSupervisor || canAssign) && (
-                  <button
-                    type="button"
-                    disabled={busyAction !== null}
-                    onClick={handleReleaseClaim}
-                    className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200"
-                  >
-                    Release to Unassigned Pool
-                  </button>
-                )}
-              </div>
+                  )}
+                </div>
+              )}
 
               {canAssign && (
                 <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2">

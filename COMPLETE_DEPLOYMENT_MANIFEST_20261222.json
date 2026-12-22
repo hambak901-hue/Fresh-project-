@@ -1,0 +1,120 @@
+{
+  "package_file": "hambak-complete-deploy-20261222.zip",
+  "package_size_bytes": 1959834,
+  "package_sha256": "61489fcae5c667497b010082224e824c951cc268e608ffc404e758e59548b7e5",
+  "sw_build_version": "1.0.2-202612221222",
+  "total_archive_entries": 117,
+  "frontend_file_count": 113,
+  "backend_php_file_count": 3,
+  "backend_mirror_target_count": 6,
+  "database_migrations_required": false,
+  "forbidden_files_found": [],
+  "php_lint_required_on_server": true,
+  "backend_files": [
+    {
+      "archive_path": "backend/services/ResultDocumentService.php",
+      "target_paths_both_mirrors": [
+        "/home/qfqzpeqx/public_html/backend/services/ResultDocumentService.php",
+        "/home/qfqzpeqx/public_html/api/services/ResultDocumentService.php"
+      ],
+      "size_bytes": 178344,
+      "sha256": "790a24b7963798af3a69c7ef9895833baf4f23968456d72610ae944dc1dafc12"
+    },
+    {
+      "archive_path": "backend/controllers/VerificationController.php",
+      "target_paths_both_mirrors": [
+        "/home/qfqzpeqx/public_html/backend/controllers/VerificationController.php",
+        "/home/qfqzpeqx/public_html/api/controllers/VerificationController.php"
+      ],
+      "size_bytes": 220619,
+      "sha256": "553eb08da186c7653e776c897955e55c28ebb7441d724c135b67cebf337053c6"
+    },
+    {
+      "archive_path": "backend/services/AdminOpsWalletService.php",
+      "target_paths_both_mirrors": [
+        "/home/qfqzpeqx/public_html/backend/services/AdminOpsWalletService.php",
+        "/home/qfqzpeqx/public_html/api/services/AdminOpsWalletService.php"
+      ],
+      "size_bytes": 93404,
+      "sha256": "ba10dc109f1df2dc2922ea3245ccfa13a4f79e57cb57c8f7e0737a9966ddd4c1"
+    }
+  ],
+  "frontend_key_files": [
+    {
+      "archive_path": "frontend/apple-touch-icon.png",
+      "target_path": "/home/qfqzpeqx/public_html/apple-touch-icon.png",
+      "size_bytes": 8631,
+      "sha256": "d8e1b8f0ad4278e50f3c2cc577140250569f38428c908c2fa8c7257381494f22"
+    },
+    {
+      "archive_path": "frontend/index.html",
+      "target_path": "/home/qfqzpeqx/public_html/index.html",
+      "size_bytes": 21343,
+      "sha256": "3f6cf3963381441792e5535206f5dbd300d28eea2a5107506b391b5ec5b7ddf8"
+    },
+    {
+      "archive_path": "frontend/logo.png",
+      "target_path": "/home/qfqzpeqx/public_html/logo.png",
+      "size_bytes": 36331,
+      "sha256": "fa35374baba141554f107c7cda314672b24cf680c33e57cf00ad5a0335101c1c"
+    },
+    {
+      "archive_path": "frontend/manifest.webmanifest",
+      "target_path": "/home/qfqzpeqx/public_html/manifest.webmanifest",
+      "size_bytes": 676,
+      "sha256": "4f96930ccfd2ef3a5605f5597ef9c836976b9d70ea35c878b74a4dbe01d3663c"
+    },
+    {
+      "archive_path": "frontend/offline.html",
+      "target_path": "/home/qfqzpeqx/public_html/offline.html",
+      "size_bytes": 3247,
+      "sha256": "8f22bbf10c2ba83261c1ccdaec8844211e737f5d1737fb471ce2473b968d85b2"
+    },
+    {
+      "archive_path": "frontend/pwa-192x192.png",
+      "target_path": "/home/qfqzpeqx/public_html/pwa-192x192.png",
+      "size_bytes": 9961,
+      "sha256": "ad6eae7914a3fb418d2218a1c10670e3974bf7bccd0c52ca7073975155334f88"
+    },
+    {
+      "archive_path": "frontend/pwa-512x512.png",
+      "target_path": "/home/qfqzpeqx/public_html/pwa-512x512.png",
+      "size_bytes": 26420,
+      "sha256": "a9b096f7bb9194c8058664e2af2b81e9e3915a3936c2421fb0e9210613e7797b"
+    },
+    {
+      "archive_path": "frontend/pwa-maskable-512x512.png",
+      "target_path": "/home/qfqzpeqx/public_html/pwa-maskable-512x512.png",
+      "size_bytes": 23783,
+      "sha256": "9eae9e672b43bd0b23b4e9a5e11b8be33ef69daf95fdf9a9343ec94726149c11"
+    },
+    {
+      "archive_path": "frontend/sw.js",
+      "target_path": "/home/qfqzpeqx/public_html/sw.js",
+      "size_bytes": 30584,
+      "sha256": "a653b3a6d48f43ac258d2a98662d11a1e30c5b35d5d0c7a2b51cc92bafbd280f"
+    },
+    {
+      "archive_path": "frontend/assets/index-CWZ2cfBt.css",
+      "target_path": "/home/qfqzpeqx/public_html/assets/index-CWZ2cfBt.css",
+      "size_bytes": 273303,
+      "sha256": "a6687c7f725872128e588321c60d50c878e6b33a2d5b5b7773a15b6b8f71ca81"
+    },
+    {
+      "archive_path": "frontend/assets/index-e0zOK25I.js",
+      "target_path": "/home/qfqzpeqx/public_html/assets/index-e0zOK25I.js",
+      "size_bytes": 143103,
+      "sha256": "e0877428b3f1483827106502689d1d585d8c8b52e68b98d0c508dfae0f893f11"
+    }
+  ],
+  "preserved_live_items": [
+    "/home/qfqzpeqx/public_html/.htaccess",
+    "/home/qfqzpeqx/public_html/.user.ini",
+    "/home/qfqzpeqx/public_html/api/.htaccess",
+    "/home/qfqzpeqx/public_html/backend/.htaccess",
+    ".env / .env.production / .env.staging",
+    "config/ & env.php (provider credentials & DB settings)",
+    "uploads/, downloads/, private_storage*/",
+    "MySQL 8.0 database qfqzpeqx_hambak (all customers, wallets, ledger, transactions, prices)"
+  ]
+}

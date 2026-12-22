@@ -1,0 +1,79 @@
+{
+  "package_file": "hambak-frontend-deploy-20261222.zip",
+  "package_size_bytes": 1863359,
+  "package_sha256": "5cf247b4a868a617e82b3e3e5cc31e6eeaaf4d41926ebcdb85099eeed6f82136",
+  "sw_build_version": "1.0.2-202612221222",
+  "total_files": 113,
+  "contains_backend_or_config": false,
+  "contains_downloads_or_apks": false,
+  "target_domain": "https://hambaktech.com.ng",
+  "dns_ip": "54.38.148.83 (lon110b.truehost.cloud)",
+  "supplied_cpanel_ip": "51.89.153.183 (lon110.truehost.cloud)",
+  "preserve_in_production": [
+    ".htaccess",
+    "api/",
+    "backend/",
+    "uploads/",
+    "downloads/",
+    "config files / .env",
+    "database and all customer records",
+    "provider credentials and pricing"
+  ],
+  "key_files": [
+    {
+      "path": "apple-touch-icon.png",
+      "size": 8631,
+      "sha256": "d8e1b8f0ad4278e50f3c2cc577140250569f38428c908c2fa8c7257381494f22"
+    },
+    {
+      "path": "index.html",
+      "size": 21343,
+      "sha256": "3f6cf3963381441792e5535206f5dbd300d28eea2a5107506b391b5ec5b7ddf8"
+    },
+    {
+      "path": "logo.png",
+      "size": 36331,
+      "sha256": "fa35374baba141554f107c7cda314672b24cf680c33e57cf00ad5a0335101c1c"
+    },
+    {
+      "path": "manifest.webmanifest",
+      "size": 676,
+      "sha256": "4f96930ccfd2ef3a5605f5597ef9c836976b9d70ea35c878b74a4dbe01d3663c"
+    },
+    {
+      "path": "offline.html",
+      "size": 3247,
+      "sha256": "8f22bbf10c2ba83261c1ccdaec8844211e737f5d1737fb471ce2473b968d85b2"
+    },
+    {
+      "path": "pwa-192x192.png",
+      "size": 9961,
+      "sha256": "ad6eae7914a3fb418d2218a1c10670e3974bf7bccd0c52ca7073975155334f88"
+    },
+    {
+      "path": "pwa-512x512.png",
+      "size": 26420,
+      "sha256": "a9b096f7bb9194c8058664e2af2b81e9e3915a3936c2421fb0e9210613e7797b"
+    },
+    {
+      "path": "pwa-maskable-512x512.png",
+      "size": 23783,
+      "sha256": "9eae9e672b43bd0b23b4e9a5e11b8be33ef69daf95fdf9a9343ec94726149c11"
+    },
+    {
+      "path": "sw.js",
+      "size": 30584,
+      "sha256": "a653b3a6d48f43ac258d2a98662d11a1e30c5b35d5d0c7a2b51cc92bafbd280f"
+    },
+    {
+      "path": "assets/index-CWZ2cfBt.css",
+      "size": 273303,
+      "sha256": "a6687c7f725872128e588321c60d50c878e6b33a2d5b5b7773a15b6b8f71ca81"
+    },
+    {
+      "path": "assets/index-e0zOK25I.js",
+      "size": 143103,
+      "sha256": "e0877428b3f1483827106502689d1d585d8c8b52e68b98d0c508dfae0f893f11"
+    }
+  ]
+}

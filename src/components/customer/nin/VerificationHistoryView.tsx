@@ -460,7 +460,12 @@ export const VerificationHistoryView: React.FC<VerificationHistoryViewProps> = (
                                 ) : (
                                   <Download className="w-3.5 h-3.5" />
                                 )}
-                                <span>Official PDF</span>
+                                <span>
+                                  {item.result_document?.is_provider_issued === false ||
+                                  item.result_document?.document_source === 'admin_uploaded'
+                                    ? 'Result PDF'
+                                    : 'Official PDF'}
+                                </span>
                               </button>
                             </>
                           ) : isBvnHistoryRow ? (
@@ -572,7 +577,12 @@ export const VerificationHistoryView: React.FC<VerificationHistoryViewProps> = (
                               className="min-h-[36px] px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
                             >
                               <Download className="w-3.5 h-3.5" />
-                              <span>Official {docLabel}</span>
+                              <span>
+                                {order.result_document.is_provider_issued === false ||
+                                order.result_document.document_source === 'admin_uploaded'
+                                  ? `Result ${docLabel}`
+                                  : `Official ${docLabel}`}
+                              </span>
                             </button>
                           </>
                         );
@@ -674,7 +684,12 @@ export const VerificationHistoryView: React.FC<VerificationHistoryViewProps> = (
                               className="min-h-[36px] px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
                             >
                               <Download className="w-3.5 h-3.5" />
-                              <span>Official {docLabel}</span>
+                              <span>
+                                {item.result_document.is_provider_issued === false ||
+                                item.result_document.document_source === 'admin_uploaded'
+                                  ? `Result ${docLabel}`
+                                  : `Official ${docLabel}`}
+                              </span>
                             </button>
                           </>
                         );
@@ -782,7 +797,12 @@ export const VerificationHistoryView: React.FC<VerificationHistoryViewProps> = (
                                 className="min-h-[36px] px-3 py-1.5 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
                               >
                                 <Download className="w-3.5 h-3.5" />
-                                <span>Official {docLabel}</span>
+                                <span>
+                                  {item.result_document.is_provider_issued === false ||
+                                  item.result_document.document_source === 'admin_uploaded'
+                                    ? `Result ${docLabel}`
+                                    : `Official ${docLabel}`}
+                                </span>
                               </button>
                             </>
                           );

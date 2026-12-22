@@ -216,6 +216,9 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   const [consentAccepted, setConsentAccepted] = useState<boolean>(false);
 
   const [modBanks, setModBanks] = useState<Array<{ bank_name: string; price: number }>>([]);
+  const [modBanksLoading, setModBanksLoading] = useState<boolean>(false);
+  const [modBanksError, setModBanksError] = useState<string | null>(null);
+  const prevUserIdRef = React.useRef<string | null>(user?.id ?? null);
 
   const [submitting, setSubmitting] = useState<boolean>(false);
   const verifyIdemp = useIdempotentOperation('VRF');
@@ -350,6 +353,24 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   }, []);
 
   useEffect(() => {
+    const currentId = user?.id ?? null;
+    if (prevUserIdRef.current !== null && prevUserIdRef.current !== currentId) {
+      setNinInputValue('');
+      setBvnInputValue('');
+      setDemoFirstName('');
+      setDemoLastName('');
+      setDemoDob('');
+      setBvnFirstName('');
+      setBvnLastName('');
+      setConsentAccepted(false);
+      setVerifiedRecord(null);
+      setPendingVerification(null);
+      setActiveSlipRecord(null);
+      setSlipModalOpen(false);
+      setPinModalOpen(false);
+      setHistory([]);
+    }
+    prevUserIdRef.current = currentId;
     if (user?.id) {
       loadHistory();
     }
@@ -474,12 +495,24 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   };
 
   useEffect(() => {
-    if (selectedServiceKey === 'bvn_modification' && modBanks.length === 0) {
-      api.getBvnModificationBanks().then(res => {
-        if (res.success) setModBanks(res.data);
-      }).catch(() => {});
+    if (selectedServiceKey === 'bvn_modification' && modBanks.length === 0 && !modBanksLoading && !modBanksError) {
+      setModBanksLoading(true);
+      api.getBvnModificationBanks()
+        .then(res => {
+          if (res.success && Array.isArray(res.data) && res.data.length > 0) {
+            setModBanks(res.data);
+          } else {
+            setModBanksError('Bank list is temporarily unavailable. Please try again shortly.');
+          }
+        })
+        .catch(() => {
+          setModBanksError('Unable to load available banks right now. Please refresh and try again.');
+        })
+        .finally(() => {
+          setModBanksLoading(false);
+        });
     }
-  }, [selectedServiceKey]);
+  }, [selectedServiceKey, modBanks.length, modBanksLoading, modBanksError]);
 
   const activeNinSlips = useMemo(() => {
     return slipTemplates
@@ -1212,6 +1245,14 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
           slipName: res.slip_name || undefined,
         });
         setSuccessMessage(pMsg);
+        setNinInputValue('');
+        setBvnInputValue('');
+        setDemoFirstName('');
+        setDemoLastName('');
+        setDemoDob('');
+        setBvnFirstName('');
+        setBvnLastName('');
+        setConsentAccepted(false);
         clearRecoveryAttempt();
         verifyIdemp.retireKey(opSig);
 
@@ -1258,6 +1299,14 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         setSuccessMessage(res.message || 'Verification completed successfully.');
         setVerifiedRecord(recordPayload);
         setActiveSlipRecord(recordPayload);
+        setNinInputValue('');
+        setBvnInputValue('');
+        setDemoFirstName('');
+        setDemoLastName('');
+        setDemoDob('');
+        setBvnFirstName('');
+        setBvnLastName('');
+        setConsentAccepted(false);
         clearRecoveryAttempt();
         verifyIdemp.retireKey(opSig);
 
@@ -1675,9 +1724,9 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                 {activeViewLabel}
               </span>
             </div>
-            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-500/15 border border-blue-200/80 dark:border-blue-500/30 text-[11px] font-bold text-blue-800 dark:text-blue-300 shrink-0 tabular-nums">
+            <div className="sm:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-500/15 border border-blue-200/80 dark:border-blue-500/30 text-[11px] font-bold text-blue-800 dark:text-blue-300 shrink-0 tabular-nums">
               <Wallet className="w-3.5 h-3.5" />
-              <span>Wallet: ₦{walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}</span>
+              <span>₦{walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}</span>
             </div>
           </div>
         )}
@@ -2959,22 +3008,26 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                   {(currentService.required_fields || []).includes('bank_name') && (
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Bank</label>
-                      <select
-                        value={formData.bank_name || (modBanks[0]?.bank_name || 'AGENCY')}
-                        onChange={e => handleFieldChange('bank_name', e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
-                      >
-                        {(modBanks.length > 0 ? modBanks : [
-                          { bank_name: 'AGENCY', price: 8500 },
-                          { bank_name: 'FIRST BANK', price: 17500 },
-                          { bank_name: 'GT BANK', price: 17500 },
-                          { bank_name: 'NIBSS BANK', price: 17500 },
-                          { bank_name: 'STANBIC IBTC BANK', price: 17500 },
-                          { bank_name: 'UNITY BANK', price: 17500 },
-                        ]).map(b => (
-                          <option key={b.bank_name} value={b.bank_name}>{b.bank_name}</option>
-                        ))}
-                      </select>
+                      {modBanks.length > 0 ? (
+                        <select
+                          value={formData.bank_name || modBanks[0].bank_name}
+                          onChange={e => handleFieldChange('bank_name', e.target.value)}
+                          className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs text-slate-900 dark:text-white"
+                          required
+                        >
+                          {modBanks.map(b => (
+                            <option key={b.bank_name} value={b.bank_name}>
+                              {b.bank_name}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                          {modBanksLoading
+                            ? 'Loading available banks...'
+                            : (modBanksError || 'No banks are currently available from the server. Please refresh later.')}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -3506,7 +3559,21 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
           void executeVerification(verifiedPin);
         }}
         title="Authorize Verification"
-        description={`Enter your ${user?.pin_length || 4}-digit Transaction PIN to verify and debit ₦${finalCharge.toLocaleString('en-NG')}.`}
+        description={(() => {
+          const rawTarget =
+            activeCategory === 'nin_verify'
+              ? (ninSearchType === 'demo_v1'
+                  ? `${demoFirstName.trim().toUpperCase()} ${demoLastName.trim().toUpperCase()}`.trim()
+                  : ninInputValue.replace(/\s+/g, ''))
+              : activeCategory === 'bvn_verify'
+              ? bvnInputValue.replace(/\s+/g, '')
+              : String(formData.nin || formData.bvn || formData.phone || '').trim();
+          const maskedTarget = rawTarget ? maskSearchIdentifier(rawTarget) : '';
+          const svcLabel = currentService?.name || 'Identity Verification';
+          return maskedTarget
+            ? `Service: ${svcLabel} • Target: ${maskedTarget}. Enter your ${user?.pin_length || 4}-digit Transaction PIN to authorize and debit ₦${finalCharge.toLocaleString('en-NG')}.`
+            : `Service: ${svcLabel}. Enter your ${user?.pin_length || 4}-digit Transaction PIN to authorize and debit ₦${finalCharge.toLocaleString('en-NG')}.`;
+        })()}
         amount={finalCharge}
       />
 

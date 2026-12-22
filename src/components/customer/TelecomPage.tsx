@@ -1078,7 +1078,7 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                     </h2>
                   </div>
 
-                  {/* Mobile / Tablet Profile & Refresh Controls */}
+                  {/* Mobile / Tablet Refresh Control (Profile lives in primary dashboard header) */}
                   <div className="flex items-center gap-2 lg:hidden">
                     <button
                       type="button"
@@ -1090,25 +1090,6 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                     >
                       <RefreshCw
                         className={`w-4 h-4 text-white ${refreshingHub ? 'animate-spin' : ''}`}
-                      />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleOpenProfile}
-                      className="min-h-[44px] min-w-[44px] rounded-full bg-white text-[#061244] overflow-hidden border-2 border-white/80 flex items-center justify-center shadow-xs"
-                      aria-label="Open profile"
-                      title="My Profile"
-                    >
-                      <img
-                        src={
-                          user?.avatar_url && !avatarFailed
-                            ? user.avatar_url
-                            : getInitialsAvatar(customerName)
-                        }
-                        alt={customerName}
-                        referrerPolicy="no-referrer"
-                        onError={() => setAvatarFailed(true)}
-                        className="w-10 h-10 object-cover"
                       />
                     </button>
                   </div>
@@ -1159,7 +1140,7 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                 </div>
               </div>
 
-              {/* Right Block: Dedicated Virtual Account + Profile Action (Desktop) */}
+              {/* Right Block: Dedicated Virtual Account + Sync Action (Desktop) */}
               <div className="lg:w-96 shrink-0 space-y-3">
                 <div className="hidden lg:flex items-center justify-end gap-2">
                   <button
@@ -1170,14 +1151,6 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${refreshingHub ? 'animate-spin' : ''}`} />
                     <span>Sync Balance</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleOpenProfile}
-                    className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-semibold text-white inline-flex items-center gap-2 transition"
-                  >
-                    <UserIcon className="w-3.5 h-3.5" />
-                    <span>Profile</span>
                   </button>
                 </div>
 
