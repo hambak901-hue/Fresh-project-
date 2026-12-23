@@ -827,6 +827,7 @@ class HacosKnowledgeService
 
         $where = [
             'd.lifecycle_status = "published"',
+            'COALESCE(d.prompt_injection_flagged, 0) = 0',
             '(d.expires_at IS NULL OR d.expires_at > NOW())',
             'c.version_number = d.current_version',
         ];
@@ -840,6 +841,20 @@ class HacosKnowledgeService
         }
         $where[] = '(d.country_code = "*" OR d.country_code = :qcc)';
         $params['qcc'] = $country;
+
+        $queryTerms = self::extractKeywords($query, 12);
+        if (empty($queryTerms)) {
+            $latencyMs = (int)round((microtime(true) - $startedAt) * 1000);
+            return [
+                'request_id' => 'krq_' . bin2hex(random_bytes(6)),
+                'routing_class' => $routingClass,
+                'query' => $query,
+                'results' => [],
+                'citations' => [],
+                'injection_blocked_count' => 0,
+                'latency_ms' => $latencyMs,
+            ];
+        }
 
         // Pre-filtered candidate pool (strict isolation happens BEFORE ranking)
         $candidates = $db->fetchAll(
@@ -857,7 +872,8 @@ class HacosKnowledgeService
         );
 
         $queryVec = self::computeFeatureVector($query);
-        $queryTerms = self::extractKeywords($query, 12);
+        $allowDuplicateDocs = !empty($payload['allow_duplicate_docs']);
+        $minScore = isset($payload['min_score']) ? max(0.0, (float)$payload['min_score']) : 0.14;
 
         $scored = [];
         $injectionBlocked = 0;
@@ -866,27 +882,34 @@ class HacosKnowledgeService
             $semanticScore = self::cosineSimilarity($queryVec, $chunkVec);
             $ftScore = (float)($row['ft_score'] ?? 0);
             $kwOverlap = 0.0;
-            if (!empty($queryTerms)) {
-                $lowerText = strtolower((string)$row['content_text'] . ' ' . (string)$row['title']);
-                $hits = 0;
-                foreach ($queryTerms as $qt) {
-                    if (str_contains($lowerText, (string)$qt)) {
-                        $hits++;
-                    }
+            $lowerText = strtolower((string)$row['content_text'] . ' ' . (string)$row['title']);
+            $hits = 0;
+            foreach ($queryTerms as $qt) {
+                if (str_contains($lowerText, (string)$qt)) {
+                    $hits++;
                 }
-                $kwOverlap = $hits / count($queryTerms);
             }
+            $kwOverlap = $hits / count($queryTerms);
 
-            if ($ftScore <= 0 && $semanticScore < 0.08 && $kwOverlap <= 0) {
+            // Prevent 64-bucket crc32 hash collisions from returning irrelevant chunks on short/unrelated queries.
+            if ($ftScore <= 0 && $kwOverlap < 0.25) {
+                continue;
+            }
+            if ($ftScore <= 0 && $kwOverlap < 0.5 && $semanticScore < 0.35) {
                 continue;
             }
 
             $scan = self::scanPromptInjection((string)$row['content_text']);
             if ($scan['flagged']) {
                 $injectionBlocked++;
+                // Strictly quarantine flagged chunks — never return them to callers or LLM context.
+                continue;
             }
 
             $hybridScore = round((0.45 * min(1.0, $ftScore / 5.0)) + (0.35 * $semanticScore) + (0.20 * $kwOverlap), 4);
+            if ($hybridScore < $minScore) {
+                continue;
+            }
             $citation = sprintf('%s v%d §%d (%s)', $row['doc_code'], (int)$row['version_number'], ((int)$row['chunk_index']) + 1, $row['heading_path'] ?: 'Body');
             $fenced = sprintf(
                 "<untrusted_knowledge_data doc_id=\"%s\" doc_code=\"%s\" version=\"%d\" citation=\"%s\">\n%s\n</untrusted_knowledge_data>",
@@ -913,13 +936,27 @@ class HacosKnowledgeService
                 'hybrid_score' => $hybridScore,
                 'fulltext_score' => round($ftScore, 4),
                 'semantic_score' => round($semanticScore, 4),
-                'injection_sanitized' => $scan['flagged'],
+                'keyword_overlap' => round($kwOverlap, 4),
+                'injection_sanitized' => false,
                 'excerpt' => $scan['sanitized_text'],
                 'fenced_context' => $fenced,
             ];
         }
 
         usort($scored, fn($a, $b) => $b['hybrid_score'] <=> $a['hybrid_score']);
+        if (!$allowDuplicateDocs) {
+            $deduped = [];
+            $seenDocs = [];
+            foreach ($scored as $item) {
+                $did = (string)$item['document_id'];
+                if (isset($seenDocs[$did])) {
+                    continue;
+                }
+                $seenDocs[$did] = true;
+                $deduped[] = $item;
+            }
+            $scored = $deduped;
+        }
         $topResults = array_slice($scored, 0, $topK);
         $latencyMs = (int)round((microtime(true) - $startedAt) * 1000);
 
@@ -1882,7 +1919,14 @@ class HacosKnowledgeService
 
     public static function extractKeywords(string $text, int $max = 10): array
     {
-        $stop = ['the', 'and', 'for', 'with', 'that', 'this', 'from', 'are', 'was', 'were', 'have', 'has', 'not', 'but', 'you', 'your', 'all', 'can', 'will', 'must', 'into', 'per', 'only'];
+        $stop = [
+            'the', 'and', 'for', 'with', 'that', 'this', 'from', 'are', 'was', 'were', 'have', 'has', 'had',
+            'not', 'but', 'you', 'your', 'all', 'can', 'could', 'would', 'should', 'will', 'must', 'into',
+            'per', 'only', 'any', 'there', 'here', 'what', 'how', 'who', 'where', 'when', 'why', 'our',
+            'just', 'check', 'tell', 'show', 'give', 'did', 'does', 'been', 'about', 'them', 'they', 'their',
+            'its', 'let', 'yes', 'yep', 'nope', 'bye', 'hey', 'hello', 'okay', 'thanks', 'thank', 'please',
+            'good', 'morning', 'afternoon', 'evening', 'much', 'more', 'some', 'very', 'also', 'well', 'now',
+        ];
         $tokens = preg_split('/[^a-z0-9]+/', strtolower($text)) ?: [];
         $freq = [];
         foreach ($tokens as $t) {

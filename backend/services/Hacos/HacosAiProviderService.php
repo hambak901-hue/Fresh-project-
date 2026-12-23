@@ -251,6 +251,184 @@ class HacosAiProviderService
         ];
     }
 
+    /**
+     * Dynamically discover and optionally persist accessible OpenAI-compatible models via GET /v1/models.
+     * Never invents prices (pricing_verified=0) and never marks unverified capabilities as verified.
+     *
+     * @return array<string, mixed>
+     */
+    public static function syncProviderModels(Database $db, array $ctx, string $providerId, array $payload, Request $request, ?callable $httpTransport = null): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.providers.manage', $db, $request);
+
+        $provider = $db->fetchOne('SELECT * FROM hacos_ai_providers WHERE id = :id LIMIT 1', ['id' => $providerId]);
+        if (!$provider) {
+            Response::notFound('AI Provider not found.');
+        }
+        self::assertSafeProviderUrl((string)$provider['base_url']);
+
+        $vendorType = strtolower((string)($provider['vendor_type'] ?? 'custom_http'));
+        if ($vendorType !== 'openai_compatible') {
+            return HacosCommercialService::syncProviderCatalogue($db, $ctx, $providerId, $payload, $request);
+        }
+
+        $includeLegacy = !empty($payload['include_legacy']);
+        $persist = !array_key_exists('persist', $payload) || !empty($payload['persist']);
+        $apiKey = AiProviderGateway::resolveProviderSecret($provider);
+        $adapter = new \HambakTech\Services\Hacos\Adapters\OpenAiCompatibleAdapter();
+        $disc = $adapter->listModels($provider, $apiKey, $httpTransport);
+
+        if (empty($disc['ok'])) {
+            $db->execute(
+                'UPDATE hacos_ai_providers SET health_status = :hs, last_health_check_at = NOW(), last_health_message = :hm WHERE id = :id',
+                [
+                    'hs' => ($disc['error_code'] ?? '') === 'AI_RATE_LIMITED' ? 'degraded' : 'unhealthy',
+                    'hm' => mb_substr((string)$disc['message'], 0, 250),
+                    'id' => $providerId,
+                ]
+            );
+            HacosFoundationService::appendAuditEvent(
+                $db,
+                $ctx['user'],
+                'HACOS_AI_PROVIDER_MODELS_SYNC_FAILED',
+                'ai_provider',
+                $providerId,
+                ['provider_code' => $provider['provider_code'], 'error_code' => $disc['error_code'] ?? 'SYNC_FAILED', 'http_status' => $disc['http_status'] ?? 0],
+                'failed',
+                $request
+            );
+            return [
+                'synced' => false,
+                'provider_code' => $provider['provider_code'],
+                'error_code' => $disc['error_code'] ?? 'SYNC_FAILED',
+                'message' => $disc['message'],
+                'synced_count' => 0,
+                'skipped_legacy_count' => 0,
+                'models' => [],
+            ];
+        }
+
+        $db->execute(
+            'UPDATE hacos_ai_providers SET health_status = "healthy", last_health_check_at = NOW(), last_health_message = :hm WHERE id = :id',
+            ['hm' => mb_substr((string)$disc['message'], 0, 250), 'id' => $providerId]
+        );
+
+        $syncedIds = [];
+        $items = [];
+        $skippedLegacy = 0;
+        $syncSource = 'openai_models_api';
+
+        foreach ($disc['models'] as $m) {
+            if (!$includeLegacy && !empty($m['is_legacy_or_excluded'])) {
+                $skippedLegacy++;
+                continue;
+            }
+            $pmid = mb_substr((string)$m['provider_model_id'], 0, 120);
+            $cat = (string)$m['category'];
+            $meta = [
+                'owned_by' => $m['owned_by'] ?? null,
+                'created' => $m['created'] ?? null,
+                'is_reasoning' => !empty($m['is_reasoning']),
+                'is_legacy_or_excluded' => !empty($m['is_legacy_or_excluded']),
+                'recommended_api' => $m['recommended_api'] ?? 'chat/completions',
+                'synced_at' => gmdate('c'),
+                'source' => $syncSource,
+            ];
+
+            $targetMdlId = null;
+            if ($persist) {
+                $existing = $db->fetchOne(
+                    'SELECT id FROM hacos_ai_models WHERE provider_id = :pid AND provider_model_id = :pmid LIMIT 1',
+                    ['pid' => $providerId, 'pmid' => $pmid]
+                );
+                if ($existing) {
+                    $targetMdlId = (string)$existing['id'];
+                    $db->execute(
+                        'UPDATE hacos_ai_models
+                         SET last_synced_at = NOW(), provider_sync_source = :src, discovery_metadata_json = :dm
+                         WHERE id = :id',
+                        ['src' => $syncSource, 'dm' => json_encode($meta, JSON_UNESCAPED_SLASHES), 'id' => $targetMdlId]
+                    );
+                } else {
+                    $targetMdlId = 'mdl_' . substr(bin2hex(random_bytes(8)), 0, 16);
+                    $db->execute(
+                        'INSERT INTO hacos_ai_models
+                         (id, provider_id, provider_model_id, display_name, description, category, capabilities_json,
+                          input_modalities_json, output_modalities_json, context_window_tokens, max_input_tokens, max_output_tokens,
+                          supports_tool_calling, supports_structured_output, pricing_unit, cost_currency, pricing_basis,
+                          pricing_source, pricing_verified, capabilities_verified, availability_status, health_status,
+                          last_synced_at, provider_sync_source, discovery_metadata_json, status, created_by_user_id)
+                         VALUES
+                         (:id, :pid, :pmid, :dn, :desc, :cat, :caps, :imod, :omod, 128000, 64000, 8192,
+                          :tc, :so, :punit, "USD", :pbasis, "openai_models_api_unpriced", 0, 0, "available", "unknown",
+                          NOW(), :src, :dm, "active", :cby)',
+                        [
+                            'id' => $targetMdlId,
+                            'pid' => $providerId,
+                            'pmid' => $pmid,
+                            'dn' => $pmid,
+                            'desc' => 'Discovered live via GET /v1/models (' . ($m['owned_by'] ?? 'provider') . '). Pricing and capabilities await verification.',
+                            'cat' => $cat,
+                            'caps' => json_encode($m['capabilities']),
+                            'imod' => json_encode($m['input_modalities']),
+                            'omod' => json_encode($m['output_modalities']),
+                            'tc' => !empty($m['supports_tool_calling']) ? 1 : 0,
+                            'so' => !empty($m['supports_structured_output']) ? 1 : 0,
+                            'punit' => in_array($cat, ['image', 'audio_tts', 'audio_stt'], true) ? 'per_request' : 'per_1m_tokens',
+                            'pbasis' => in_array($cat, ['image', 'audio_tts', 'audio_stt'], true) ? 'per_request' : 'per_1m_tokens',
+                            'src' => $syncSource,
+                            'dm' => json_encode($meta, JSON_UNESCAPED_SLASHES),
+                            'cby' => $ctx['user_id'] ?? null,
+                        ]
+                    );
+                }
+                $syncedIds[] = $targetMdlId;
+            }
+            $items[] = array_merge($m, [
+                'id' => $targetMdlId,
+                'provider_id' => $providerId,
+                'provider_code' => $provider['provider_code'],
+                'pricing_verified' => false,
+                'capabilities_verified' => false,
+            ]);
+        }
+
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            'HACOS_AI_PROVIDER_MODELS_SYNCED',
+            'ai_provider',
+            $providerId,
+            [
+                'provider_code' => $provider['provider_code'],
+                'discovered_total' => count($disc['models']),
+                'synced_count' => count($items),
+                'skipped_legacy_count' => $skippedLegacy,
+                'persisted' => $persist,
+            ],
+            'success',
+            $request
+        );
+
+        return [
+            'synced' => true,
+            'provider_code' => $provider['provider_code'],
+            'synced_count' => count($items),
+            'persisted_count' => count($syncedIds),
+            'skipped_legacy_count' => $skippedLegacy,
+            'model_ids' => $syncedIds,
+            'models' => $items,
+            'latency_ms' => $disc['latency_ms'],
+            'message' => sprintf(
+                'Synced %d live model(s) from %s (skipped %d legacy/excluded). Prices remain unverified until confirmed.',
+                count($items),
+                $provider['provider_code'],
+                $skippedLegacy
+            ),
+        ];
+    }
+
     public static function listModels(Database $db, array $ctx, Request $request, array $filters = []): array
     {
         HacosFoundationService::ensureInitialized($db);
@@ -260,9 +438,12 @@ class HacosAiProviderService
         $providerId = trim((string)($filters['provider_id'] ?? ''));
         $q = trim((string)($filters['q'] ?? ''));
 
-        $sql = 'SELECT m.*, p.provider_code, p.display_name AS provider_name, p.status AS provider_status
+        $sql = 'SELECT m.*, p.provider_code, p.display_name AS provider_name, p.status AS provider_status,
+                       p.health_status AS provider_health_status, p.last_health_message AS provider_health_message,
+                       c.circuit_state AS provider_circuit_state, c.open_until AS provider_circuit_open_until
                 FROM hacos_ai_models m
                 INNER JOIN hacos_ai_providers p ON p.id = m.provider_id
+                LEFT JOIN hacos_ai_provider_circuits c ON c.provider_id = p.id
                 WHERE 1=1';
         $params = [];
         if ($cat !== '') {
@@ -337,9 +518,12 @@ class HacosAiProviderService
             $offset = ($page - 1) * $limit;
         }
 
-        $sql = 'SELECT m.*, p.provider_code, p.display_name AS provider_name, p.status AS provider_status
+        $sql = 'SELECT m.*, p.provider_code, p.display_name AS provider_name, p.status AS provider_status,
+                       p.health_status AS provider_health_status, p.last_health_message AS provider_health_message,
+                       c.circuit_state AS provider_circuit_state, c.open_until AS provider_circuit_open_until
                 FROM hacos_ai_models m
-                INNER JOIN hacos_ai_providers p ON p.id = m.provider_id' . $where .
+                INNER JOIN hacos_ai_providers p ON p.id = m.provider_id
+                LEFT JOIN hacos_ai_provider_circuits c ON c.provider_id = p.id' . $where .
                ' ORDER BY m.category ASC, m.is_default_for_category DESC, m.display_name ASC
                 LIMIT ' . (int)$limit . ' OFFSET ' . (int)$offset;
 
@@ -519,9 +703,12 @@ class HacosAiProviderService
         HacosPermissionService::requirePermission($ctx, 'hacos.models.view', $db, $request);
 
         $row = $db->fetchOne(
-            'SELECT m.*, p.provider_code, p.display_name AS provider_name, p.vendor_type, p.status AS provider_status
+            'SELECT m.*, p.provider_code, p.display_name AS provider_name, p.vendor_type, p.status AS provider_status,
+                    p.health_status AS provider_health_status, p.last_health_message AS provider_health_message,
+                    c.circuit_state AS provider_circuit_state, c.open_until AS provider_circuit_open_until
              FROM hacos_ai_models m
              INNER JOIN hacos_ai_providers p ON p.id = m.provider_id
+             LEFT JOIN hacos_ai_provider_circuits c ON c.provider_id = p.id
              WHERE m.id = :id LIMIT 1',
             ['id' => $modelId]
         );
@@ -1114,6 +1301,51 @@ class HacosAiProviderService
         $r['avg_latency_ms'] = (int)($r['avg_latency_ms'] ?? 0);
         $r['total_requests'] = (int)($r['total_requests'] ?? 0);
         $r['total_failures'] = (int)($r['total_failures'] ?? 0);
+
+        // Derive honest effective health/availability inheriting parent provider status & circuit breaker state
+        $provStatus = strtolower((string)($r['provider_status'] ?? 'active'));
+        $provHealth = strtolower((string)($r['provider_health_status'] ?? 'unknown'));
+        $circuitState = strtolower((string)($r['provider_circuit_state'] ?? 'closed'));
+        $modelAvail = strtolower((string)($r['availability_status'] ?? 'available'));
+        $modelStatus = strtolower((string)($r['status'] ?? 'active'));
+
+        $effectiveReason = null;
+        if ($provStatus !== 'active') {
+            $effectiveHealth = 'unhealthy';
+            $effectiveAvail = 'unavailable';
+            $effectiveReason = 'parent_provider_' . $provStatus;
+        } elseif ($circuitState === 'open') {
+            $effectiveHealth = 'unhealthy';
+            $effectiveAvail = 'unavailable';
+            $effectiveReason = 'parent_provider_circuit_open';
+        } elseif ($provHealth === 'unhealthy') {
+            $effectiveHealth = 'unhealthy';
+            $effectiveAvail = 'unavailable';
+            $effectiveReason = 'parent_provider_unhealthy';
+        } elseif ($provHealth === 'degraded') {
+            $effectiveHealth = $r['health_status'] === 'unhealthy' ? 'unhealthy' : 'degraded';
+            $effectiveAvail = $modelAvail === 'unavailable' ? 'unavailable' : 'degraded';
+            $effectiveReason = 'parent_provider_degraded';
+        } elseif ($modelStatus !== 'active') {
+            $effectiveHealth = 'unhealthy';
+            $effectiveAvail = 'unavailable';
+            $effectiveReason = 'model_' . $modelStatus;
+        } else {
+            $effectiveHealth = $r['health_status'];
+            $effectiveAvail = $modelAvail;
+        }
+
+        $r['effective_health_status'] = $effectiveHealth;
+        $r['effective_availability_status'] = $effectiveAvail;
+        $r['effective_health_reason'] = $effectiveReason;
+        $r['blocked_by_provider'] = in_array($effectiveReason, [
+            'parent_provider_paused',
+            'parent_provider_disabled',
+            'parent_provider_circuit_open',
+            'parent_provider_unhealthy',
+            'parent_provider_degraded',
+        ], true);
+
         unset(
             $r['capabilities_json'],
             $r['input_modalities_json'],

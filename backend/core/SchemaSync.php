@@ -13379,6 +13379,111 @@ class SchemaSync
         }
         return ['applied' => $applied, 'errors' => $errors];
     }
+
+    /**
+     * Additive schema sync for structured audit issues, mandatory 13-field task handovers,
+     * and proactive recommendations (2026-12 CEO Directive).
+     *
+     * @return array{applied: array<int, string>, errors: array<int, string>}
+     */
+    public static function syncHacosKnowledgeIssuesHandoverSchema(Database $db): array
+    {
+        $ddls = [
+            'hacos_audit_issues' => "CREATE TABLE IF NOT EXISTS `hacos_audit_issues` (
+                `id` VARCHAR(64) NOT NULL,
+                `issue_code` VARCHAR(48) NOT NULL,
+                `audit_part` VARCHAR(16) NOT NULL DEFAULT 'A',
+                `category` VARCHAR(64) NOT NULL DEFAULT 'platform',
+                `department_code` VARCHAR(24) NOT NULL DEFAULT 'TECH',
+                `affected_component` VARCHAR(190) NOT NULL,
+                `affected_ref` VARCHAR(255) NULL,
+                `title` VARCHAR(220) NOT NULL,
+                `business_impact` TEXT NOT NULL,
+                `severity` ENUM('P0', 'P1', 'P2', 'P3') NOT NULL DEFAULT 'P1',
+                `evidence_summary` TEXT NOT NULL,
+                `evidence_source` VARCHAR(64) NOT NULL DEFAULT 'live_db_audit',
+                `recommended_fix` TEXT NOT NULL,
+                `owner_role_or_employee` VARCHAR(120) NULL,
+                `owner_department_code` VARCHAR(24) NOT NULL DEFAULT 'TECH',
+                `required_permission` VARCHAR(120) NULL,
+                `requires_ceo_approval` TINYINT(1) NOT NULL DEFAULT 0,
+                `status` ENUM('open', 'investigating', 'awaiting_approval', 'in_progress', 'blocked', 'pending_verification', 'verified', 'closed', 'wont_fix') NOT NULL DEFAULT 'open',
+                `target_deadline` DATE NULL,
+                `verification_evidence` TEXT NULL,
+                `verified_by_user_id` VARCHAR(64) NULL,
+                `verified_at` DATETIME NULL,
+                `source_audit_date` DATE NOT NULL DEFAULT '2026-12-22',
+                `created_by_user_id` VARCHAR(64) NULL,
+                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uk_hacos_audit_issues_code` (`issue_code`),
+                KEY `idx_hacos_audit_issues_dept_status` (`department_code`, `status`),
+                KEY `idx_hacos_audit_issues_severity` (`severity`, `status`),
+                KEY `idx_hacos_audit_issues_part` (`audit_part`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'hacos_task_handovers' => "CREATE TABLE IF NOT EXISTS `hacos_task_handovers` (
+                `id` VARCHAR(64) NOT NULL,
+                `handover_code` VARCHAR(48) NOT NULL,
+                `task_id` VARCHAR(64) NULL,
+                `task_type` VARCHAR(48) NOT NULL DEFAULT 'department_task',
+                `department_code` VARCHAR(24) NOT NULL,
+                `from_actor_type` ENUM('human', 'ai_employee', 'chief_of_staff', 'system') NOT NULL DEFAULT 'ai_employee',
+                `from_actor_id` VARCHAR(64) NOT NULL,
+                `to_actor_type` ENUM('human', 'ai_employee', 'chief_of_staff', 'ceo') NOT NULL DEFAULT 'chief_of_staff',
+                `to_actor_id` VARCHAR(64) NULL,
+                `task_title` VARCHAR(220) NOT NULL,
+                `objective` TEXT NOT NULL,
+                `status` ENUM('draft', 'submitted', 'revision_requested', 'verified', 'rejected', 'blocked') NOT NULL DEFAULT 'submitted',
+                `work_completed` TEXT NOT NULL,
+                `evidence_json` JSON NOT NULL,
+                `affected_resources_json` JSON NOT NULL,
+                `risks_or_side_effects` TEXT NULL,
+                `tests_performed` TEXT NOT NULL,
+                `unfinished_items` TEXT NULL,
+                `blockers` TEXT NULL,
+                `required_approval` VARCHAR(190) NULL,
+                `recommended_next_action` TEXT NOT NULL,
+                `verification_notes` TEXT NULL,
+                `verified_by_user_id` VARCHAR(64) NULL,
+                `verified_at` DATETIME NULL,
+                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uk_hacos_task_handovers_code` (`handover_code`),
+                KEY `idx_hacos_task_handovers_dept` (`department_code`, `status`),
+                KEY `idx_hacos_task_handovers_task` (`task_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+            'hacos_recommendations' => "CREATE TABLE IF NOT EXISTS `hacos_recommendations` (
+                `id` VARCHAR(64) NOT NULL,
+                `rec_code` VARCHAR(48) NOT NULL,
+                `department_code` VARCHAR(24) NOT NULL DEFAULT 'EXEC',
+                `submitted_by_actor_type` ENUM('human', 'ai_employee', 'chief_of_staff') NOT NULL DEFAULT 'ai_employee',
+                `submitted_by_actor_id` VARCHAR(64) NOT NULL,
+                `category` VARCHAR(64) NOT NULL DEFAULT 'operations',
+                `title` VARCHAR(220) NOT NULL,
+                `summary` TEXT NOT NULL,
+                `evidence_basis` TEXT NOT NULL,
+                `source_classification` ENUM('verified_internal_fact', 'official_external_fact', 'ai_analysis_recommendation', 'unverified_needs_review') NOT NULL DEFAULT 'ai_analysis_recommendation',
+                `expected_impact` TEXT NULL,
+                `estimated_cost_usd` DECIMAL(12,4) NULL,
+                `estimated_cost_ngn` DECIMAL(14,2) NULL,
+                `risk_level` ENUM('low', 'medium', 'high', 'critical') NOT NULL DEFAULT 'medium',
+                `requires_ceo_approval` TINYINT(1) NOT NULL DEFAULT 1,
+                `linked_issue_code` VARCHAR(48) NULL,
+                `status` ENUM('proposed', 'under_review', 'approved', 'rejected', 'implemented', 'archived') NOT NULL DEFAULT 'proposed',
+                `decision_note` TEXT NULL,
+                `decided_by_user_id` VARCHAR(64) NULL,
+                `decided_at` DATETIME NULL,
+                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uk_hacos_recommendations_code` (`rec_code`),
+                KEY `idx_hacos_recommendations_status` (`status`, `department_code`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+        ];
+        return self::applyHacosDdlMap($db, $ddls);
+    }
 }
 
 

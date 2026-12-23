@@ -586,11 +586,25 @@ export function HacosAiEmployeesPage({ actor, refreshSignal }: HacosAiEmployeesP
                             label={ai.status}
                             tone={ai.status === 'active' ? 'emerald' : ai.status === 'suspended' || ai.status === 'disabled' ? 'red' : 'amber'}
                           />
-                          {ai.operational_readiness && ai.operational_readiness !== 'operational' && (
-                            <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-200">
-                              Tool+KB (No LLM)
-                            </span>
-                          )}
+                          {(() => {
+                            const boundModel = ai.primary_model_id
+                              ? models.find(m => m.id === ai.primary_model_id)
+                              : null;
+                            const modelBlocked =
+                              !ai.primary_model_id ||
+                              Boolean(boundModel?.blocked_by_provider) ||
+                              (boundModel && (boundModel.effective_availability_status || boundModel.availability_status) === 'unavailable') ||
+                              ai.operational_readiness !== 'operational';
+                            return modelBlocked ? (
+                              <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-200">
+                                {!ai.primary_model_id
+                                  ? 'Model Blocked (No LLM)'
+                                  : boundModel?.blocked_by_provider
+                                  ? 'Model Blocked (Provider)'
+                                  : 'Tool+KB (No Live LLM)'}
+                              </span>
+                            ) : null;
+                          })()}
                           <span className="text-[10px] font-mono text-slate-500 flex items-center gap-1">
                             <Lock className="w-2.5 h-2.5" /> Login Blocked
                           </span>

@@ -78,6 +78,7 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [syncingId, setSyncingId] = useState<string | null>(null);
   const [testingModelId, setTestingModelId] = useState<string | null>(null);
 
   const canViewModels = hasHacosPermission(actor, 'hacos.models.view');
@@ -382,6 +383,23 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
       setFeedback({ type: 'error', text: err?.message || 'Health probe failed.' });
     } finally {
       setTestingId(null);
+    }
+  };
+
+  const handleSyncModels = async (provider: HacosAiProvider) => {
+    setSyncingId(provider.id);
+    setFeedback(null);
+    try {
+      const res = await hacosApi.syncProviderModels(provider.id, { persist: true });
+      setFeedback({
+        type: 'success',
+        text: `${res.message}${typeof res.latency_ms === 'number' ? ` (${res.latency_ms}ms)` : ''}`,
+      });
+      await Promise.all([loadAll(), loadPagedModels()]);
+    } catch (err: any) {
+      setFeedback({ type: 'error', text: err?.message || `Failed to sync models from ${provider.provider_code}.` });
+    } finally {
+      setSyncingId(null);
     }
   };
 
@@ -836,6 +854,16 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
         </span>
       </div>
 
+      <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2.5">
+        <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+        <div className="space-y-1">
+          <p className="font-semibold">OpenAI Connection &amp; Cost Protection (Project: HAMBAK-HOCOS-PRODUCTION)</p>
+          <p className="text-[11px] leading-relaxed">
+            Enter your OpenAI project API key strictly inside <strong>Edit Provider</strong> below (write-only, never pasted in chat) or via server environment variable <code className="font-mono">OPENAI_API_KEY</code>. Setting a <strong>$100 monthly budget</strong> is a spending cap, not free credit. Confirm both soft email alerts and hard prepaid/project limits in OpenAI Platform before activating AI workloads. Use <strong>Sync Models</strong> to discover live models via <code className="font-mono">GET /v1/models</code>; prices stay <em>Unverified</em> until confirmed.
+          </p>
+        </div>
+      </div>
+
       <div className="flex flex-wrap items-center gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-2 text-xs">
         {[
           { id: 'providers' as const, label: `AI Providers (${providers.length})`, icon: Server },
@@ -968,6 +996,15 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
                             >
                               {testingId === p.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Activity className="w-3 h-3" />}
                               <span>Health Test</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={syncingId === p.id}
+                              onClick={() => handleSyncModels(p)}
+                              className="px-2.5 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 hover:bg-indigo-100 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                            >
+                              {syncingId === p.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                              <span>Sync Models</span>
                             </button>
                             <button
                               type="button"
@@ -1163,22 +1200,41 @@ export function HacosAiProvidersPage({ actor, refreshSignal }: HacosAiProvidersP
                               {m.pricing_notes && <p className="text-[10px] text-slate-500 font-sans truncate max-w-[220px]">{m.pricing_notes}</p>}
                             </td>
                             <td className="py-3 pr-4 space-y-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <HacosStatusBadge
-                                  label={m.health_status || 'unknown'}
-                                  tone={
-                                    m.health_status === 'healthy'
-                                      ? 'emerald'
-                                      : m.health_status === 'degraded'
-                                      ? 'amber'
-                                      : m.health_status === 'unhealthy'
-                                      ? 'red'
-                                      : 'slate'
-                                  }
-                                />
-                                <HacosStatusBadge label={m.availability_status} tone={m.availability_status === 'available' ? 'emerald' : 'amber'} />
-                                <HacosStatusBadge label={m.status} tone={m.status === 'active' ? 'emerald' : 'red'} />
-                              </div>
+                              {(() => {
+                                const effHealth = m.effective_health_status || m.health_status || 'unknown';
+                                const effAvail = m.effective_availability_status || m.availability_status;
+                                return (
+                                  <>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <HacosStatusBadge
+                                        label={effHealth}
+                                        tone={
+                                          effHealth === 'healthy'
+                                            ? 'emerald'
+                                            : effHealth === 'degraded'
+                                            ? 'amber'
+                                            : effHealth === 'unhealthy'
+                                            ? 'red'
+                                            : 'slate'
+                                        }
+                                      />
+                                      <HacosStatusBadge
+                                        label={effAvail}
+                                        tone={effAvail === 'available' ? 'emerald' : effAvail === 'unavailable' ? 'red' : 'amber'}
+                                      />
+                                      <HacosStatusBadge label={m.status} tone={m.status === 'active' ? 'emerald' : 'red'} />
+                                      {m.blocked_by_provider && (
+                                        <HacosStatusBadge label="Blocked by provider" tone="red" />
+                                      )}
+                                    </div>
+                                    {m.blocked_by_provider && m.effective_health_reason && (
+                                      <p className="text-[10px] font-mono text-red-600 dark:text-red-400">
+                                        {m.effective_health_reason.replace(/_/g, ' ')}
+                                      </p>
+                                    )}
+                                  </>
+                                );
+                              })()}
                               <p className="text-[10px] font-mono text-slate-500">
                                 {m.total_requests ?? 0} reqs &bull; {m.total_failures ?? 0} fails &bull; {m.avg_latency_ms ?? 0}ms
                               </p>

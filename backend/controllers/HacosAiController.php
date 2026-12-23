@@ -131,6 +131,14 @@ class HacosAiController
         Response::success($res, 'AI provider health check completed');
     }
 
+    public function syncProviderModels(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request, 'ai_providers');
+        $id = trim((string)($params['id'] ?? ''));
+        $res = HacosAiProviderService::syncProviderModels($this->db, $ctx, $id, $request->getBody(), $request);
+        Response::success($res, (string)($res['message'] ?? 'Provider model sync completed'));
+    }
+
     public function listModels(Request $request): void
     {
         $ctx = $this->boot($request, 'ai_providers');

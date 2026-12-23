@@ -716,6 +716,8 @@ class HacosCommercialService
             }
 
             $syncMessage = sprintf('Synced %d Runware model descriptor(s) with pricing_verified=0 (awaiting verified cost snapshot).', count($syncedModels));
+        } elseif ($vendorType === 'openai_compatible') {
+            return HacosAiProviderService::syncProviderModels($db, $ctx, $providerId, $payload, $request);
         } else {
             // Other providers: update last_synced_at on registered models for this provider
             $existingRows = $db->fetchAll(

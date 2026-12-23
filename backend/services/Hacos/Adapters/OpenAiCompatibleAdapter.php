@@ -84,12 +84,18 @@ class OpenAiCompatibleAdapter extends BaseHttpAiAdapter
             if (!empty($request['system_prompt'])) {
                 array_unshift($messages, ['role' => 'system', 'content' => (string)$request['system_prompt']]);
             }
+            $isReasoningModel = (bool)preg_match('/^(o[134](-|$)|gpt-[56]([.\-]|$))/i', $modelId);
+            $maxOut = min(max(64, (int)($model['max_output_tokens'] ?? 4096)), max(64, (int)($request['max_tokens'] ?? 1024)));
             $payload = [
                 'model' => $modelId,
                 'messages' => $messages,
-                'max_tokens' => min(max(64, (int)($model['max_output_tokens'] ?? 4096)), max(64, (int)($request['max_tokens'] ?? 1024))),
-                'temperature' => max(0.0, min(2.0, (float)($request['temperature'] ?? 0.3))),
             ];
+            if ($isReasoningModel) {
+                $payload['max_completion_tokens'] = $maxOut;
+            } else {
+                $payload['max_tokens'] = $maxOut;
+                $payload['temperature'] = max(0.0, min(2.0, (float)($request['temperature'] ?? 0.3)));
+            }
             if (!empty($request['tools']) && is_array($request['tools'])) {
                 $payload['tools'] = $request['tools'];
             }
@@ -107,9 +113,26 @@ class OpenAiCompatibleAdapter extends BaseHttpAiAdapter
         }
         $decoded = json_decode($http['body'], true);
         if (!$http['ok'] || !is_array($decoded)) {
-            $msg = (string)($decoded['error']['message'] ?? "HTTP {$http['http_status']} error");
-            $code = $http['http_status'] === 429 ? 'AI_RATE_LIMITED' : ($http['http_status'] === 401 ? 'AI_AUTH_ERROR' : 'AI_PROVIDER_ERROR');
-            return $this->normalizeFailure('openai_compatible', $category, $code, $msg, $http['http_status'], $http['latency_ms'], $this->isTransientHttpStatus($http['http_status'], 0), $this->extractRetryAfterSeconds($http['headers']));
+            $errObj = is_array($decoded['error'] ?? null) ? $decoded['error'] : [];
+            $msg = (string)($errObj['message'] ?? "HTTP {$http['http_status']} error");
+            $rawErrCode = strtolower(trim((string)($errObj['code'] ?? $errObj['type'] ?? '')));
+            if ($rawErrCode === 'insufficient_quota' || $rawErrCode === 'billing_hard_limit_reached' || str_contains(strtolower($msg), 'exceeded your current quota')) {
+                $code = 'AI_INSUFFICIENT_CREDITS';
+                $retryable = false;
+            } elseif ($rawErrCode === 'model_not_found' || ($http['http_status'] === 404 && str_contains(strtolower($msg), 'model'))) {
+                $code = 'AI_MODEL_NOT_FOUND';
+                $retryable = false;
+            } elseif ($rawErrCode === 'invalid_api_key' || $http['http_status'] === 401 || $http['http_status'] === 403) {
+                $code = 'AI_AUTH_ERROR';
+                $retryable = false;
+            } elseif ($http['http_status'] === 429 || $rawErrCode === 'rate_limit_exceeded') {
+                $code = 'AI_RATE_LIMITED';
+                $retryable = true;
+            } else {
+                $code = 'AI_PROVIDER_ERROR';
+                $retryable = $this->isTransientHttpStatus($http['http_status'], 0);
+            }
+            return $this->normalizeFailure('openai_compatible', $category, $code, $msg, $http['http_status'], $http['latency_ms'], $retryable, $this->extractRetryAfterSeconds($http['headers']));
         }
 
         $usage = is_array($decoded['usage'] ?? null) ? $decoded['usage'] : [];
@@ -164,18 +187,206 @@ class OpenAiCompatibleAdapter extends BaseHttpAiAdapter
 
     public function healthCheck(array $provider, ?string $apiKey, ?callable $httpTransport = null): array
     {
+        if (($provider['auth_mode'] ?? 'bearer') !== 'none' && ($apiKey === null || $apiKey === '')) {
+            return ['health_status' => 'unhealthy', 'http_status' => 401, 'latency_ms' => 0, 'message' => 'API key not configured on server (enter encrypted key in AI Providers or set OPENAI_API_KEY env var).'];
+        }
         $baseUrl = rtrim((string)($provider['base_url'] ?? 'https://api.openai.com/v1'), '/');
-        $modelsUrl = preg_replace('#/(chat/completions|embeddings|images/generations)$#', '', $baseUrl) . '/models';
+        $modelsUrl = preg_replace('#/(chat/completions|embeddings|images/generations|responses)$#', '', $baseUrl) . '/models';
         $http = $this->sendHttp('GET', $modelsUrl, $this->buildAuthHeaders($provider, $apiKey), null, 10, $httpTransport);
+        if (!empty($http['ssrf_blocked'])) {
+            return ['health_status' => 'unhealthy', 'http_status' => 422, 'latency_ms' => 0, 'message' => 'Blocked unsafe provider endpoint URL.'];
+        }
         if ($http['errno'] !== 0) {
             return ['health_status' => 'unhealthy', 'http_status' => 0, 'latency_ms' => $http['latency_ms'], 'message' => 'Transport failure: ' . $http['error']];
         }
+        $decoded = json_decode((string)$http['body'], true);
         if ($http['http_status'] === 401 || $http['http_status'] === 403) {
-            return ['health_status' => 'unhealthy', 'http_status' => $http['http_status'], 'latency_ms' => $http['latency_ms'], 'message' => "Auth rejected (HTTP {$http['http_status']})."];
+            return ['health_status' => 'unhealthy', 'http_status' => $http['http_status'], 'latency_ms' => $http['latency_ms'], 'message' => "Auth rejected (HTTP {$http['http_status']}). Check project API key and permissions."];
         }
-        if ($http['http_status'] >= 500 || $http['http_status'] === 429) {
+        if ($http['http_status'] === 429) {
+            $errCode = strtolower((string)($decoded['error']['code'] ?? ''));
+            $msg = $errCode === 'insufficient_quota'
+                ? 'OpenAI quota exhausted (insufficient_quota). Check project billing/spend limits.'
+                : "Rate limited (HTTP 429).";
+            return ['health_status' => $errCode === 'insufficient_quota' ? 'unhealthy' : 'degraded', 'http_status' => 429, 'latency_ms' => $http['latency_ms'], 'message' => $msg];
+        }
+        if ($http['http_status'] >= 500 || $http['http_status'] < 200 || $http['http_status'] >= 300) {
             return ['health_status' => 'degraded', 'http_status' => $http['http_status'], 'latency_ms' => $http['latency_ms'], 'message' => "Degraded (HTTP {$http['http_status']})."];
         }
-        return ['health_status' => 'healthy', 'http_status' => $http['http_status'], 'latency_ms' => $http['latency_ms'], 'message' => "OpenAI-compatible endpoint verified in {$http['latency_ms']}ms."];
+        $modelCount = is_array($decoded['data'] ?? null) ? count($decoded['data']) : 0;
+        return [
+            'health_status' => 'healthy',
+            'http_status' => $http['http_status'],
+            'latency_ms' => $http['latency_ms'],
+            'model_count' => $modelCount,
+            'message' => "OpenAI-compatible endpoint verified in {$http['latency_ms']}ms ({$modelCount} accessible model(s)).",
+        ];
+    }
+
+    /**
+     * Dynamically discover accessible models from GET /v1/models without hardcoding unverified models or prices.
+     *
+     * @return array{ok: bool, http_status: int, latency_ms: int, error_code: ?string, message: string, models: array<int, array<string, mixed>>}
+     */
+    public function listModels(array $provider, ?string $apiKey, ?callable $httpTransport = null): array
+    {
+        if (($provider['auth_mode'] ?? 'bearer') !== 'none' && ($apiKey === null || $apiKey === '')) {
+            return [
+                'ok' => false,
+                'http_status' => 401,
+                'latency_ms' => 0,
+                'error_code' => 'MISSING_CREDENTIALS',
+                'message' => 'Provider API key is not configured on the server. Store an encrypted key in AI Providers or set OPENAI_API_KEY in server environment.',
+                'models' => [],
+            ];
+        }
+        $baseUrl = rtrim((string)($provider['base_url'] ?? 'https://api.openai.com/v1'), '/');
+        $modelsUrl = preg_replace('#/(chat/completions|embeddings|images/generations|responses)$#', '', $baseUrl) . '/models';
+        $http = $this->sendHttp('GET', $modelsUrl, $this->buildAuthHeaders($provider, $apiKey), null, 15, $httpTransport);
+        if (!empty($http['ssrf_blocked'])) {
+            return [
+                'ok' => false, 'http_status' => 422, 'latency_ms' => 0,
+                'error_code' => 'SSRF_BLOCKED', 'message' => 'Blocked unsafe provider endpoint URL.', 'models' => [],
+            ];
+        }
+        if ($http['errno'] !== 0) {
+            return [
+                'ok' => false, 'http_status' => 0, 'latency_ms' => $http['latency_ms'],
+                'error_code' => 'AI_NETWORK_ERROR', 'message' => 'Transport failure: ' . $http['error'], 'models' => [],
+            ];
+        }
+        $decoded = json_decode((string)$http['body'], true);
+        if (!$http['ok'] || !is_array($decoded) || !is_array($decoded['data'] ?? null)) {
+            $errObj = is_array($decoded['error'] ?? null) ? $decoded['error'] : [];
+            $errMsg = (string)($errObj['message'] ?? "HTTP {$http['http_status']} returned while listing models.");
+            $rawCode = strtolower(trim((string)($errObj['code'] ?? $errObj['type'] ?? '')));
+            $errCode = ($http['http_status'] === 401 || $http['http_status'] === 403 || $rawCode === 'invalid_api_key')
+                ? 'AI_AUTH_ERROR'
+                : ($rawCode === 'insufficient_quota' ? 'AI_INSUFFICIENT_CREDITS' : 'AI_PROVIDER_ERROR');
+            return [
+                'ok' => false, 'http_status' => $http['http_status'], 'latency_ms' => $http['latency_ms'],
+                'error_code' => $errCode, 'message' => mb_substr($errMsg, 0, 240), 'models' => [],
+            ];
+        }
+
+        $discovered = [];
+        foreach ($decoded['data'] as $item) {
+            if (!is_array($item) || empty($item['id'])) {
+                continue;
+            }
+            $id = trim((string)$item['id']);
+            if ($id === '') {
+                continue;
+            }
+            $meta = self::classifyOpenAiModelId($id);
+            $discovered[] = [
+                'provider_model_id' => $id,
+                'display_name' => $id,
+                'owned_by' => (string)($item['owned_by'] ?? 'unknown'),
+                'created' => isset($item['created']) ? (int)$item['created'] : null,
+                'category' => $meta['category'],
+                'capabilities' => $meta['capabilities'],
+                'input_modalities' => $meta['input_modalities'],
+                'output_modalities' => $meta['output_modalities'],
+                'supports_tool_calling' => $meta['supports_tool_calling'],
+                'supports_structured_output' => $meta['supports_structured_output'],
+                'is_reasoning' => $meta['is_reasoning'],
+                'is_legacy_or_excluded' => $meta['is_legacy_or_excluded'],
+                'recommended_api' => $meta['recommended_api'],
+            ];
+        }
+
+        usort($discovered, static fn(array $a, array $b): int => strcmp((string)$a['provider_model_id'], (string)$b['provider_model_id']));
+
+        return [
+            'ok' => true,
+            'http_status' => $http['http_status'],
+            'latency_ms' => $http['latency_ms'],
+            'error_code' => null,
+            'message' => sprintf('Discovered %d live model(s) from GET /v1/models in %dms.', count($discovered), $http['latency_ms']),
+            'models' => $discovered,
+        ];
+    }
+
+    /**
+     * Heuristic classification of an OpenAI-compatible model ID (capabilities stay unverified until admin confirms/tests).
+     *
+     * @return array<string, mixed>
+     */
+    public static function classifyOpenAiModelId(string $modelId): array
+    {
+        $low = strtolower($modelId);
+        $isLegacy = (bool)preg_match('/^(davinci|babbage|curie|ada|text-|code-|ft:|whisper-1|tts-1|gpt-3\.5-turbo-instruct)/', $low)
+            || str_contains($low, 'realtime')
+            || str_contains($low, 'moderation');
+
+        if (str_contains($low, 'embedding')) {
+            return [
+                'category' => 'embedding',
+                'capabilities' => ['embedding'],
+                'input_modalities' => ['text'],
+                'output_modalities' => ['embedding'],
+                'supports_tool_calling' => false,
+                'supports_structured_output' => false,
+                'is_reasoning' => false,
+                'is_legacy_or_excluded' => false,
+                'recommended_api' => 'embeddings',
+            ];
+        }
+        if (str_starts_with($low, 'dall-e') || str_starts_with($low, 'gpt-image')) {
+            return [
+                'category' => 'image',
+                'capabilities' => ['image_generation'],
+                'input_modalities' => ['text'],
+                'output_modalities' => ['image'],
+                'supports_tool_calling' => false,
+                'supports_structured_output' => false,
+                'is_reasoning' => false,
+                'is_legacy_or_excluded' => str_starts_with($low, 'dall-e-2'),
+                'recommended_api' => 'images/generations',
+            ];
+        }
+        if (str_starts_with($low, 'tts-') || str_contains($low, '-tts')) {
+            return [
+                'category' => 'audio_tts',
+                'capabilities' => ['audio_tts'],
+                'input_modalities' => ['text'],
+                'output_modalities' => ['audio'],
+                'supports_tool_calling' => false,
+                'supports_structured_output' => false,
+                'is_reasoning' => false,
+                'is_legacy_or_excluded' => false,
+                'recommended_api' => 'audio/speech',
+            ];
+        }
+        if (str_starts_with($low, 'whisper') || str_contains($low, 'transcribe')) {
+            return [
+                'category' => 'audio_stt',
+                'capabilities' => ['audio_stt'],
+                'input_modalities' => ['audio'],
+                'output_modalities' => ['text'],
+                'supports_tool_calling' => false,
+                'supports_structured_output' => false,
+                'is_reasoning' => false,
+                'is_legacy_or_excluded' => false,
+                'recommended_api' => 'audio/transcriptions',
+            ];
+        }
+
+        $isReasoning = (bool)preg_match('/^(o[134](-|$)|gpt-[56]([.\-]|$))/', $low);
+        $supportsChat = !$isLegacy && (str_starts_with($low, 'gpt-') || str_starts_with($low, 'o1') || str_starts_with($low, 'o3') || str_starts_with($low, 'o4') || str_starts_with($low, 'chatgpt-') || str_contains($low, 'llama') || str_contains($low, 'mistral') || str_contains($low, 'qwen') || str_contains($low, 'deepseek') || str_contains($low, 'gemini'));
+        $isMultimodal = $supportsChat && (str_contains($low, 'gpt-4o') || str_contains($low, 'gpt-4.1') || str_contains($low, 'gpt-5') || str_contains($low, 'vision') || str_contains($low, 'omni'));
+
+        return [
+            'category' => $isMultimodal ? 'multimodal' : 'text',
+            'capabilities' => $isReasoning ? ['chat', 'reasoning'] : ($supportsChat ? ['chat', 'structured_output'] : ['text']),
+            'input_modalities' => $isMultimodal ? ['text', 'image'] : ['text'],
+            'output_modalities' => ['text'],
+            'supports_tool_calling' => $supportsChat && !$isLegacy,
+            'supports_structured_output' => $supportsChat && !$isLegacy,
+            'is_reasoning' => $isReasoning,
+            'is_legacy_or_excluded' => $isLegacy || str_contains($low, 'audio-preview') || str_contains($low, 'search-preview'),
+            'recommended_api' => $isReasoning ? 'responses_or_chat_completions' : 'chat/completions',
+        ];
     }
 }

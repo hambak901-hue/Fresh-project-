@@ -193,6 +193,8 @@ export function HacosCosMessageItem({
           )}
           {msg.model_used ? (
             <span className="text-slate-500 dark:text-slate-400">· {msg.model_used}</span>
+          ) : msg.model_invocation_status === 'llm_failed_disclosed' ? (
+            <span className="text-amber-700 dark:text-amber-400">· AI call unavailable (verified records)</span>
           ) : msg.model_invocation_status === 'unavailable_disclosed' ? (
             <span className="text-slate-500 dark:text-slate-400">· Verified live records</span>
           ) : null}

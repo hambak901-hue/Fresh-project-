@@ -61,6 +61,7 @@ import { HacosCosMessageItem } from '../../../components/hacos/HacosCosMessageIt
 import { HacosCosProcessingSteps } from '../../../components/hacos/HacosCosProcessingSteps';
 import { SafeExecutiveMarkdown } from '../../../components/hacos/SafeExecutiveMarkdown';
 import { HacosApiOpsTab } from '../../../components/hacos/HacosApiOpsTab';
+import { HacosGovernanceOpsTab } from '../../../components/hacos/HacosGovernanceOpsTab';
 
 interface HacosCommandCentrePageProps {
   actor: HacosActorContext;
@@ -69,7 +70,7 @@ interface HacosCommandCentrePageProps {
   onNavigateSection: (sec: HacosSectionKey) => void;
 }
 
-type CommandTab = 'overview' | 'cos_advisor' | 'briefs_reports' | 'tasks' | 'decisions_alerts' | 'api_ops';
+type CommandTab = 'overview' | 'cos_advisor' | 'briefs_reports' | 'tasks' | 'decisions_alerts' | 'governance' | 'api_ops';
 
 function severityTone(sev: string): 'emerald' | 'amber' | 'red' | 'indigo' | 'slate' {
   if (sev === 'critical') return 'red';
@@ -612,6 +613,7 @@ export function HacosCommandCentrePage({
     { key: 'briefs_reports', label: 'Briefs & Dept Reports', icon: FileText },
     { key: 'tasks', label: 'Tasks & Escalations', icon: ListChecks },
     { key: 'decisions_alerts', label: 'Decisions & Alerts', icon: Bell },
+    { key: 'governance', label: 'Audit Issues & Governance', icon: AlertTriangle },
     { key: 'api_ops', label: 'AI API Operations', icon: Terminal },
   ];
 
@@ -793,7 +795,11 @@ export function HacosCommandCentrePage({
                 {w.provider_model_health.healthy_providers} / {w.provider_model_health.active_providers} AI healthy
               </p>
               <p className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
-                Models: {w.provider_model_health.active_models} &bull; Degraded: {w.provider_model_health.unhealthy_models}
+                Models: {w.provider_model_health.effective_healthy_models ?? 0} healthy / {w.provider_model_health.active_models} active
+                {(w.provider_model_health.blocked_by_provider_models ?? 0) > 0
+                  ? ` • ${w.provider_model_health.blocked_by_provider_models} blocked`
+                  : ''}
+                {` • Degraded: ${w.provider_model_health.unhealthy_models}`}
               </p>
               <p className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
                 Outbound Active: {w.provider_model_health.outbound_providers_active ?? 0} &bull; Healthy: {w.provider_model_health.outbound_providers_healthy ?? 0} &bull; Open Circuits: {w.provider_model_health.outbound_open_circuits ?? 0}
@@ -874,6 +880,97 @@ export function HacosCommandCentrePage({
                 Append-only SHA-256 immutable ledger
               </p>
             </button>
+          </div>
+
+          {/* CEO Directive Live Operational Readiness Strip */}
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+            {w.workforce_readiness && (
+              <button
+                type="button"
+                onClick={() => onNavigateSection('ai_employees')}
+                className="text-left p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500/50 transition space-y-1.5"
+              >
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span className="font-semibold">Workforce Readiness</span>
+                  <ShieldCheck className="w-4 h-4 text-indigo-500" />
+                </div>
+                <p className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">
+                  {w.workforce_readiness.ai_model_ready} ready / {w.workforce_readiness.ai_total} AI
+                </p>
+                <p className="text-[11px] text-amber-700 dark:text-amber-300 tabular-nums">
+                  Model-blocked: {w.workforce_readiness.ai_model_blocked} &bull; Human active: {w.workforce_readiness.human_active}
+                </p>
+                <p className="text-[10px] text-slate-500 tabular-nums">
+                  With model: {w.workforce_readiness.ai_with_model} &bull; Assignments: {w.workforce_readiness.staff_model_assignments}
+                </p>
+              </button>
+            )}
+
+            {w.audit_issues_summary && (
+              <button
+                type="button"
+                onClick={() => setTab('governance')}
+                className="text-left p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500/50 transition space-y-1.5"
+              >
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span className="font-semibold">Audit Issues (A–F)</span>
+                  <AlertTriangle className="w-4 h-4 text-red-500" />
+                </div>
+                <p className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">
+                  {w.audit_issues_summary.open} open / {w.audit_issues_summary.total}
+                </p>
+                <p className="text-[11px] text-red-600 dark:text-red-400 tabular-nums">
+                  P0: {w.audit_issues_summary.p0_open} &bull; P1: {w.audit_issues_summary.p1_open} &bull; CEO Gate: {w.audit_issues_summary.awaiting_ceo_approval}
+                </p>
+                <p className="text-[10px] text-emerald-700 dark:text-emerald-300 tabular-nums">
+                  Evidence-verified: {w.audit_issues_summary.verified_fixed}
+                </p>
+              </button>
+            )}
+
+            {(w.handovers_summary || w.recommendations_summary) && (
+              <button
+                type="button"
+                onClick={() => setTab('governance')}
+                className="text-left p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500/50 transition space-y-1.5"
+              >
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span className="font-semibold">Handovers &amp; Proposals</span>
+                  <ClipboardCheck className="w-4 h-4 text-indigo-500" />
+                </div>
+                <p className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">
+                  {w.recommendations_summary?.proposed ?? 0} proposals
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                  Handovers: {w.handovers_summary?.total ?? 0} (Pending: {w.handovers_summary?.pending_review ?? 0})
+                </p>
+                <p className="text-[10px] text-slate-500 tabular-nums">
+                  Approved proposals: {w.recommendations_summary?.approved ?? 0}
+                </p>
+              </button>
+            )}
+
+            {w.automation_status && (
+              <button
+                type="button"
+                onClick={() => onNavigateSection('reports_automation')}
+                className="text-left p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-500/50 transition space-y-1.5"
+              >
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span className="font-semibold">Automation &amp; Cron</span>
+                  <Activity className="w-4 h-4 text-amber-500" />
+                </div>
+                <p className="text-lg font-bold text-slate-900 dark:text-white tabular-nums">
+                  {w.automation_status.schedules_active} active schedules
+                </p>
+                <p className={`text-[11px] font-semibold ${w.automation_status.cron_secret_configured ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
+                  CRON_SECRET: {w.automation_status.cron_secret_configured ? 'Configured' : 'Not configured'}
+                </p>
+                <p className="text-[10px] text-slate-500 tabular-nums">
+                  Workflows: {w.automation_status.workflows_active}/{w.automation_status.workflows_defined} &bull; Finance gaps: {w.automation_status.finance_discrepancies_open}
+                </p>
+              </button>
+            )}
           </div>
 
           {w.department_health.missing_departments.length > 0 && (
@@ -1690,6 +1787,14 @@ export function HacosCommandCentrePage({
             )}
           </HacosDataPanel>
         </div>
+      )}
+
+      {tab === 'governance' && (
+        <HacosGovernanceOpsTab
+          canManage={canManage}
+          canDecideApprovals={canDecideApprovals}
+          refreshSignal={refreshSignal}
+        />
       )}
 
       {tab === 'api_ops' && (

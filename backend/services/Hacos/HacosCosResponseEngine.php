@@ -57,6 +57,111 @@ class HacosCosResponseEngine
     }
 
     /**
+     * Classify CEO messages cleanly across conversational, incomplete, recall, and substantive types
+     * so simple greetings/acknowledgements/incomplete fragments NEVER trigger KB dumps or waste LLM tokens.
+     *
+     * @param array<string, mixed> $convCtx
+     * @return array{type: string, reason: string, skip_kb: bool, skip_llm: bool}
+     */
+    public static function classifyMessageType(string $prompt, array $convCtx = []): array
+    {
+        $raw = trim($prompt);
+        $clean = trim((string)(preg_replace('/\s+/u', ' ', $raw) ?? $raw));
+        $noPunct = trim((string)(preg_replace('/^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}]+$/u', '', $clean) ?? $clean));
+        $lower = mb_strtolower($noPunct);
+
+        if ($noPunct === '' || preg_match('/^[\p{P}\p{S}\s]+$/u', $clean)) {
+            return ['type' => 'incomplete', 'reason' => 'punctuation_or_empty', 'skip_kb' => true, 'skip_llm' => true];
+        }
+
+        // Exact or short greetings (English + Nigerian/global languages)
+        if (preg_match('/^(?:hi+|hello+|hey+|helo+|yo+|good\s+(?:morning|afternoon|evening|day)(?:\s+(?:chief(?:\s+of\s+staff)?|cos|team|sir|madam))?|hola|bonjour|salut|sannu|ina\s+kwana|ina\s+wuni|bawo|ẹ\s+káàárọ̀|e\s+kaaro|ẹ\s+káàsán|ẹ\s+kálẹ́|kedu|ndewo|how\s+far|how\s+are\s+you(?:\s+doing)?|what\'?s\s+up|assalamu\s+alaikum|salaam|greetings)(?:\s+(?:there|cos|chief(?:\s+of\s+staff)?|assistant|team))?$/iu', $noPunct)) {
+            return ['type' => 'greeting', 'reason' => 'exact_greeting', 'skip_kb' => true, 'skip_llm' => true];
+        }
+
+        // Acknowledgements, confirmations, and polite closers
+        if (preg_match('/^(?:ok|okay|k|kk|alright|all\s+right|got\s+it|noted|understood|sure|yes|yeah|yep|yup|no|nope|nah|fine|cool|great|good|nice|awesome|perfect|done|roger|copy|acknowledged|thank\s+you|thanks(?:\s+a\s+lot|\s+so\s+much)?|thx|ty|appreciate\s+it|cheers|well\s+done|good\s+job|bye|goodbye|see\s+you|later|talk\s+later|that\'?s\s+all|nothing\s+else)(?:\s+(?:then|now|chief(?:\s+of\s+staff)?|cos|team|sir))?$/iu', $noPunct)) {
+            return ['type' => 'acknowledgement', 'reason' => 'exact_acknowledgement', 'skip_kb' => true, 'skip_llm' => true];
+        }
+
+        // Presence / availability checks
+        if (preg_match('/^(?:are\s+you\s+there|you\s+there|are\s+you\s+online|online|are\s+you\s+ready|ready|can\s+you\s+hear\s+me|hello\s+are\s+you\s+there|still\s+there|ping|test(?:ing)?|hello\s+test)$/iu', $noPunct)) {
+            return ['type' => 'presence_check', 'reason' => 'availability_check', 'skip_kb' => true, 'skip_llm' => true];
+        }
+
+        // Conversation memory / earlier-thread recall
+        if (preg_match('/^(?:please\s+)?(?:what\s+did\s+we\s+(?:discuss|talk\s+about|cover|agree)(?:\s+earlier|\s+before|\s+previously|\s+so\s+far)?|what\s+did\s+i\s+(?:ask|say|send)(?:\s+earlier|\s+before|\s+last)?|summari[sz]e\s+(?:our|this)\s+(?:chat|conversation|discussion|thread)|recap(?:\s+our\s+(?:chat|conversation|discussion))?|previous\s+topic|where\s+were\s+we)\s*\??$/iu', $clean)) {
+            return ['type' => 'conversation_recall', 'reason' => 'thread_history_recall', 'skip_kb' => true, 'skip_llm' => true];
+        }
+
+        // Single character or incomplete dangling fragment (e.g. "I", "a", "Please", "Can you", "Check")
+        $words = preg_split('/\s+/u', $lower) ?: [];
+        if (mb_strlen($noPunct) <= 2 && !in_array($lower, ['hr', 'cs', 'qa', 'it', 'ai', 'fx'], true)) {
+            return ['type' => 'incomplete', 'reason' => 'too_short_fragment', 'skip_kb' => true, 'skip_llm' => true];
+        }
+        if (preg_match('/^(?:please|can\s+you|could\s+you|would\s+you|i\s+want(?:\s+to)?|i\s+need(?:\s+to)?|we\s+need(?:\s+to)?|help(?:\s+me)?|check|tell\s+me|show\s+me|find|audit|review|assign|delegate|and|but|so|wait|hold\s+on|one\s+moment|hmm+|um+|uh+)$/iu', $noPunct)) {
+            return ['type' => 'incomplete', 'reason' => 'dangling_instruction', 'skip_kb' => true, 'skip_llm' => true];
+        }
+        // Very vague single-word "status"/"update"/"errors" are NOT incomplete — let live handlers answer!
+        if (count($words) === 1 && in_array($lower, ['more', 'next', 'continue', 'go', 'proceed', 'explain', 'details'], true) && empty($convCtx['last_substantive_intent'])) {
+            return ['type' => 'incomplete', 'reason' => 'ambiguous_single_word', 'skip_kb' => true, 'skip_llm' => true];
+        }
+
+        return ['type' => 'substantive', 'reason' => 'substantive_request', 'skip_kb' => false, 'skip_llm' => false];
+    }
+
+    /**
+     * Build a natural, concise, zero-token executive response for conversational/incomplete/recall intents.
+     *
+     * @param array<int, array<string, mixed>> $recentHistRows
+     */
+    public static function buildConversationalReply(string $type, string $prompt, array $recentHistRows = [], array $convCtx = []): string
+    {
+        $lastIntent = (string)($convCtx['last_substantive_intent'] ?? '');
+        $lower = mb_strtolower(trim($prompt));
+
+        return match ($type) {
+            'greeting' => 'Hello. I am ready to assist — what would you like me to check, review, or delegate today?',
+            'presence_check' => 'Yes, I am here and ready. Share the question, audit, or instruction you would like me to handle.',
+            'acknowledgement' => (str_contains($lower, 'thank') || str_contains($lower, 'thx') || str_contains($lower, 'appreciate'))
+                ? 'You are welcome. Let me know whenever you need another check or update.'
+                : ($lastIntent !== '' && !in_array($lastIntent, ['greeting', 'acknowledgement', 'presence_check', 'incomplete'], true)
+                    ? 'Understood. Let me know if you want to follow up on that or move on to the next item.'
+                    : 'Understood. Let me know what you would like me to do next.'),
+            'conversation_recall' => self::summarizeRecentConversation($recentHistRows),
+            default => (mb_strlen(trim($prompt)) <= 3
+                ? 'It looks like your message may have been cut off. Please send the full question or instruction you want me to handle.'
+                : 'I want to make sure I address the right thing — could you finish or clarify what you would like me to check, report, or assign?'),
+        };
+    }
+
+    /**
+     * Concisely summarize recent thread history without calling an LLM.
+     *
+     * @param array<int, array<string, mixed>> $recentHistRows
+     */
+    public static function summarizeRecentConversation(array $recentHistRows): string
+    {
+        $meaningful = [];
+        foreach ($recentHistRows as $r) {
+            $role = (string)($r['sender_role'] ?? '');
+            $txt = trim((string)(preg_replace('/\s+/u', ' ', (string)($r['message_text'] ?? '')) ?? ''));
+            $intent = (string)($r['intent_key'] ?? '');
+            if ($txt === '' || in_array($intent, ['greeting', 'acknowledgement', 'presence_check', 'incomplete'], true)) {
+                continue;
+            }
+            $label = $role === 'executive' ? 'You asked' : 'I reported';
+            $snippet = mb_strlen($txt) > 150 ? rtrim(mb_substr($txt, 0, 147)) . '...' : $txt;
+            $meaningful[] = "- **{$label}:** {$snippet}";
+        }
+        if (empty($meaningful)) {
+            return 'There are no prior substantive topics recorded in this thread yet. Tell me what you would like to look into or assign.';
+        }
+        $tail = array_slice($meaningful, -6);
+        return "Here is a recap of what we covered earlier in this thread:\n" . implode("\n", $tail);
+    }
+
+    /**
      * Resolve follow-up context from the recent conversation messages inside the same thread.
      *
      * @param array<int, array<string, mixed>> $recentRows
@@ -718,10 +823,12 @@ class HacosCosResponseEngine
     public static function curatePolicyHighlights(array $ragResults, string $mode = 'executive'): array
     {
         $curated = [];
+        $seenTitles = [];
         foreach ($ragResults as $hit) {
             $title = trim((string)($hit['title'] ?? ''));
             $excerpt = (string)($hit['excerpt'] ?? '');
-            if ($title === '') {
+            $score = isset($hit['hybrid_score']) ? (float)$hit['hybrid_score'] : 1.0;
+            if ($title === '' || isset($seenTitles[strtolower($title)]) || $score < 0.16) {
                 continue;
             }
             // Skip raw directory trees or API route lists in Executive mode
@@ -730,12 +837,13 @@ class HacosCosResponseEngine
             }
             $clean = preg_replace('/[│├└─`#]+/u', ' ', $excerpt) ?? $excerpt;
             $clean = preg_replace('/\s+/u', ' ', trim($clean)) ?? '';
-            if (mb_strlen($clean) > 150) {
-                $clean = rtrim(mb_substr($clean, 0, 147)) . '...';
+            if (mb_strlen($clean) > 160) {
+                $clean = rtrim(mb_substr($clean, 0, 157)) . '...';
             }
             if ($clean === '') {
                 continue;
             }
+            $seenTitles[strtolower($title)] = true;
             $curated[] = [
                 'title' => $title,
                 'summary' => $mode === 'executive' ? self::sanitizeExecutiveText($clean) : $clean,
@@ -1037,24 +1145,35 @@ class HacosCosResponseEngine
             ];
         }
 
-        // F. "What is our current financial position?"
-        if (preg_match('/(?<![\p{L}\p{N}])(financial\s+position|financial\s+status|company\s+finances?|how\s+much\s+money|cash\s+position|wallet\s+liability|revenue|profit(?:ability)?|balance\s+sheet|financial\s+summary|financial\s+overview|financial\s+health)(?![\p{L}\p{N}])/iu', $prompt)) {
+        // F. "What is our current financial position?" / "Check our wallet balance"
+        if (preg_match('/(?<![\p{L}\p{N}])(financial\s+position|financial\s+status|company\s+finances?|how\s+much\s+money|cash\s+position|wallet\s+(?:liability|balance|total|summary)|revenue|profit(?:ability)?|balance\s+sheet|financial\s+summary|financial\s+overview|financial\s+health)(?![\p{L}\p{N}])/iu', $prompt)) {
             $fin = self::collectFinancialSnapshot($db);
+            $checkedAt = gmdate('Y-m-d H:i') . ' UTC';
+            $openReconDiscrepancies = 0;
+            $unreconEntryCnt = 0;
+            try {
+                $unreconEntryCnt = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM accounting_entries WHERE is_reversed = 0 AND reconciliation_status IN ("unreconciled","flagged")');
+                $openReconDiscrepancies = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_reconciliation_runs WHERE status IN ("discrepancy","open","failed")');
+            } catch (Throwable) {
+            }
             $toolTrace[] = [
                 'tool' => 'financial_position_snapshot',
                 'scope' => 'FIN',
                 'status' => 'ok',
                 'summary' => sprintf(
-                    'wallet_liability=%.2f, tx_30d=%.2f, pending_funding=%d, ai_usd=%.4f, has_ledger=%s',
+                    'at=%s, wallet_liability=%.2f, tx_30d=%.2f, pending_funding=%d, unrecon_entries=%d, ai_usd=%.4f, has_ledger=%s',
+                    $checkedAt,
                     $fin['wallet_liability_ngn'],
                     $fin['tx_volume_30d_ngn'],
                     $fin['pending_manual_funding_cnt'],
+                    $unreconEntryCnt,
                     $fin['ai_spend_usd'],
                     $fin['has_accounting_ledger'] ? 'yes' : 'no'
                 ),
             ];
 
             $verifiedFacts = [
+                "Live snapshot checked at {$checkedAt} (source: live production database).",
                 'Active customer wallet liability: ₦' . number_format($fin['wallet_liability_ngn'], 2) . " across {$fin['funded_active_users']} funded active account(s).",
                 'Completed transaction volume (last 30 days): ₦' . number_format($fin['tx_volume_30d_ngn'], 2) . " ({$fin['tx_completed']} total completed transactions on record).",
                 "Pending manual funding requests: {$fin['pending_manual_funding_cnt']} (₦" . number_format($fin['pending_manual_funding_ngn'], 2) . ').',
@@ -1064,7 +1183,10 @@ class HacosCosResponseEngine
             if (!$fin['has_accounting_ledger']) {
                 $missingGaps[] = 'No full bank balance, operating expense, or verified profit-and-loss ledger entries are currently recorded, so I cannot confirm net cash on hand or net profit.';
             }
-            $missingGaps[] = 'External provider wallet balances (e.g., Paystack/VTU/verification float) are not aggregated into this snapshot and should be confirmed in provider dashboards.';
+            if ($unreconEntryCnt > 0 || $openReconDiscrepancies > 0) {
+                $missingGaps[] = "Reconciliation alert: {$unreconEntryCnt} accounting entry/entries remain unreconciled or flagged (plus {$openReconDiscrepancies} open reconciliation run alert(s)).";
+            }
+            $missingGaps[] = 'External bank and provider wallet balances (e.g., Paystack/VTU/verification float) are not directly synced into this snapshot and should be confirmed against settlement statements.';
 
             $recommendedActions = [
                 'Ensure liquid bank/settlement funds comfortably cover the ₦' . number_format($fin['wallet_liability_ngn'], 2) . ' customer wallet liability at all times.',
@@ -1072,6 +1194,9 @@ class HacosCosResponseEngine
                     ? "Review and verify {$fin['pending_manual_funding_cnt']} pending manual funding request(s) before approving wallet credit."
                     : 'Keep daily wallet-to-gateway reconciliation active to spot settlement variances early.',
             ];
+            if ($unreconEntryCnt > 0) {
+                $recommendedActions[] = "Ask me for a **reconciliation audit** to inspect the {$unreconEntryCnt} unreconciled/flagged ledger item(s).";
+            }
             if ($fin['tx_failed'] > 0) {
                 $recommendedActions[] = 'Review the ' . $fin['tx_failed'] . ' failed/reversed transaction(s) and confirm no customer awaits a manual refund.';
             }
@@ -1083,6 +1208,7 @@ class HacosCosResponseEngine
                 . "| Pending Transactions | {$fin['tx_pending']} | Require status check or settlement confirmation |\n"
                 . "| Pending Manual Funding | {$fin['pending_manual_funding_cnt']} (₦" . number_format($fin['pending_manual_funding_ngn'], 2) . ") | Awaiting Finance verification |\n"
                 . "| Pending Referral Withdrawals | {$fin['pending_withdrawals_cnt']} (₦" . number_format($fin['pending_withdrawals_ngn'], 2) . ") | Payout queue |\n"
+                . '| Unreconciled / Flagged Ledger Entries | ' . $unreconEntryCnt . " | Require settlement verification before closing |\n"
                 . '| Recorded AI Spend | $' . number_format($fin['ai_spend_usd'], 4) . " USD | {$fin['ai_usage_calls']} logged AI gateway call(s) |";
 
             if ($fin['has_accounting_ledger']) {
@@ -1093,7 +1219,7 @@ class HacosCosResponseEngine
             }
 
             $md = self::composeExecutiveMarkdown([
-                'direct_answer' => 'HambakTech currently holds **₦' . number_format($fin['wallet_liability_ngn'], 2) . '** in active customer wallet liabilities, with **₦' . number_format($fin['tx_volume_30d_ngn'], 2) . '** in completed transaction volume over the last 30 days' . ($fin['has_accounting_ledger'] ? '.' : '. **Exact net profit and bank cash position cannot be confirmed** until full operating expense and bank balance entries are recorded.'),
+                'direct_answer' => 'As of **' . $checkedAt . '** (live database), HambakTech holds **₦' . number_format($fin['wallet_liability_ngn'], 2) . '** in active customer wallet liabilities, with **₦' . number_format($fin['tx_volume_30d_ngn'], 2) . '** in completed transaction volume over the last 30 days' . ($unreconEntryCnt > 0 ? ", and **{$unreconEntryCnt} unreconciled/flagged ledger item(s)** open." : '.') . ($fin['has_accounting_ledger'] ? '' : ' **Exact net profit and bank cash position cannot be confirmed** until full operating expense and bank balance entries are recorded.'),
                 'facts_heading' => 'Verified Financial Snapshot',
                 'facts_body' => $table,
                 'analysis' => 'Customer wallet balances represent **funds owed to customers**, not company profit. True liquidity depends on verifying that settlement bank balances and provider prefund wallets exceed **₦' . number_format($fin['wallet_liability_ngn'], 2) . '** plus any pending payout commitments.',
@@ -1106,9 +1232,11 @@ class HacosCosResponseEngine
                 'action_preview' => [
                     'type' => 'financial_position',
                     'response_mode' => 'executive',
+                    'checked_at' => $checkedAt,
                     'wallet_liability_ngn' => $fin['wallet_liability_ngn'],
                     'volume_30d_ngn' => $fin['tx_volume_30d_ngn'],
                     'pending_manual_funding_cnt' => $fin['pending_manual_funding_cnt'],
+                    'unreconciled_entries' => $unreconEntryCnt,
                     'ai_spend_usd' => $fin['ai_spend_usd'],
                 ],
                 'summary_text' => $md,
@@ -1765,8 +1893,8 @@ class HacosCosResponseEngine
             ];
         }
 
-        // O. AC3 Audit: Production Error Diagnosis (scrubbed safe error_log tail)
-        if ($followUpIntent === 'production_error_diagnosis' || preg_match('/(?<![\p{L}\p{N}])(diagnose\s+(?:a\s+)?(?:production\s+)?error|production\s+error|check\s+(?:the\s+)?error\s+log|recent\s+(?:server|php|production)\s+errors?|what\s+errors\s+are\s+in\s+(?:production|the\s+log))/iu', $prompt)) {
+        // O. Live Error & Health Check ("Any errors?", "Check logs", "Diagnose production error")
+        if ($followUpIntent === 'production_error_diagnosis' || preg_match('/(?<![\p{L}\p{N}])(any\s+errors?|are\s+there\s+(?:any\s+)?errors?|show\s+(?:me\s+)?(?:the\s+)?errors?|check\s+(?:for\s+)?errors?|errors?\s*\??$|diagnose\s+(?:a\s+)?(?:production\s+)?error|production\s+error|check\s+(?:the\s+)?error\s+log|recent\s+(?:server|php|production)\s+errors?|what\s+errors\s+are\s+in\s+(?:production|the\s+log)|any\s+(?:system|critical|active)\s+issues?)(?![\p{L}\p{N}])/iu', $prompt)) {
             $logPath = dirname(__DIR__, 2) . '/error_log';
             $signatures = [];
             $lineCount = 0;
@@ -1790,54 +1918,108 @@ class HacosCosResponseEngine
                 arsort($signatures);
             }
             $topSigs = array_slice($signatures, 0, 6, true);
+
+            // Also check live AI circuits, open audit issues, and failed/pending transactions for a complete answer.
+            $openCircuits = [];
+            $failedUsageCnt = 0;
+            $openAlertsCnt = 0;
+            $openAuditIssuesCnt = 0;
+            $failedTxCnt = 0;
+            $pendingTxCnt = 0;
+            try {
+                $openCircuits = $db->fetchAll(
+                    'SELECT p.provider_code, c.circuit_state, c.last_error_code, c.consecutive_failures
+                     FROM hacos_ai_provider_circuits c
+                     INNER JOIN hacos_ai_providers p ON p.id = c.provider_id
+                     WHERE LOWER(c.circuit_state) = "open" OR LOWER(p.health_status) = "unhealthy"'
+                );
+            } catch (Throwable) {
+            }
+            try {
+                $failedUsageCnt = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_ai_usage_logs WHERE status = "failed" AND created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)');
+                $openAlertsCnt = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_executive_alerts WHERE status = "open"');
+                $openAuditIssuesCnt = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_audit_issues WHERE status NOT IN ("verified","closed","resolved")');
+                $failedTxCnt = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM transactions WHERE status IN ("failed","reversed") AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)');
+                $pendingTxCnt = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM transactions WHERE status = "pending"');
+            } catch (Throwable) {
+            }
+
             $rows = [];
             foreach ($topSigs as $s => $cnt) {
                 $rows[] = sprintf('| %d | %s |', $cnt, str_replace('|', '/', $s));
             }
-            $table = !empty($rows)
-                ? "| Occurrences (last {$lineCount} lines) | Error Signature |\n|---:|---|\n" . implode("\n", $rows)
-                : 'No readable recent entries found in server error log.';
+            $logTable = !empty($rows)
+                ? "| Occurrences (last {$lineCount} lines) | Server Log Signature |\n|---:|---|\n" . implode("\n", $rows)
+                : ($lineCount > 0 ? "No recurring error signatures found in the last {$lineCount} server log lines." : 'No readable recent entries found in server error log.');
+
+            $circuitSummary = !empty($openCircuits)
+                ? implode(', ', array_map(fn($c) => sprintf('%s (%s, last: %s)', $c['provider_code'], $c['circuit_state'], $c['last_error_code'] ?? 'none'), $openCircuits))
+                : 'None (all monitored AI circuits healthy)';
+
+            $liveChecksTable = "| Error Source | Current Finding |\n|---|---|\n"
+                . '| Server Error Log | ' . count($topSigs) . " distinct signature(s) in last {$lineCount} lines |\n"
+                . "| Degraded / Open AI Provider Circuits | {$circuitSummary} |\n"
+                . "| Failed AI Requests (24h) | {$failedUsageCnt} |\n"
+                . "| Open Executive Alerts | {$openAlertsCnt} |\n"
+                . "| Open Audit Issues | {$openAuditIssuesCnt} |\n"
+                . "| Transactions (7d Failed / Pending) | {$failedTxCnt} failed · {$pendingTxCnt} pending |";
 
             $devAi = self::findActiveDevAi($db);
             $verifiedFacts = [
-                "[VERIFIED] Inspected last {$lineCount} lines of live application error log (secrets/tokens scrubbed).",
-                '[VERIFIED] Distinct recurring signatures identified: ' . count($topSigs) . '.',
+                'Checked live error sources at ' . gmdate('Y-m-d H:i') . ' UTC.',
+                'Server log signatures: ' . count($topSigs) . " (from last {$lineCount} lines, secrets redacted).",
+                'Open/unhealthy AI provider circuits: ' . $circuitSummary . '.',
+                "Failed AI calls (24h): {$failedUsageCnt}; open alerts: {$openAlertsCnt}; open audit issues: {$openAuditIssuesCnt}; 7d failed tx: {$failedTxCnt}; pending tx: {$pendingTxCnt}.",
             ];
-            $missingGaps = $lineCount === 0 ? ['[MISSING] Error log path is empty or unreadable from this context.'] : [];
-            $topSigText = count($topSigs) > 0
-                ? '[VERIFIED] Top signatures listed above reflect actual entries in the server error log (scrubbed for tokens and paths).'
-                : '[VERIFIED] No error signatures found in the recent log window.';
-            $recBlock = self::formatEightPointRecommendation([
-                'problem' => count($topSigs) > 0 ? '[VERIFIED] Recurring runtime warnings/SQL errors appear in the server error log.' : '[VERIFIED] Zero recent runtime errors detected.',
-                'root_cause' => $topSigText,
-                'impact' => 'Failed API calls on affected paths and noisy logs that obscure urgent production failures.',
-                'correction' => 'Delegate patch preparation to **`MR CRIS` (`DEV`)**: reproduce each top signature in staging, apply targeted null/schema guards, test endpoints, then deploy with backup.',
-                'affected' => '`DEV` department, PHP backend services, Production API error log.',
-                'safeguards' => 'Read-only inspection — no live code modified. Back up files and syntax-check before any approved deployment.',
-                'verification' => 'Confirm affected endpoints return `HTTP 200` and `error_log` size does not grow during smoke tests.',
-                'approval' => '**YES — CEO approval required** before modifying live PHP files.',
-            ]);
+            $missingGaps = $lineCount === 0 ? ['Server error log is empty or unreadable from this runtime context.'] : [];
 
-            $toolTrace[] = ['tool' => 'production_error_log_inspect', 'scope' => 'DEV', 'ai_employee' => $devAi['employee_code'] ?? null, 'status' => 'ok', 'summary' => "lines={$lineCount}, signatures=" . count($topSigs)];
+            $hasAnyIssue = !empty($topSigs) || !empty($openCircuits) || $failedUsageCnt > 0 || $openAlertsCnt > 0 || $failedTxCnt > 0;
+            $directLead = $hasAnyIssue
+                ? '**Yes — I found active item(s) worth reviewing:** ' . count($topSigs) . ' server log signature(s), ' . count($openCircuits) . ' degraded AI provider circuit(s), ' . $failedUsageCnt . ' failed AI request(s) in the last 24h, ' . $openAlertsCnt . ' open alert(s), and ' . $failedTxCnt . ' failed transaction(s) in the past 7 days.'
+                : '**No urgent runtime errors were detected** across the server error log, AI provider circuits, alerts, or recent transactions (checked ' . gmdate('Y-m-d H:i') . ' UTC).';
+
+            $recs = [];
+            if (!empty($openCircuits)) {
+                $recs[] = 'Review the degraded AI provider(s) (' . $circuitSummary . ') — keep active traffic routed to healthy providers.';
+            }
+            if (!empty($topSigs)) {
+                $recs[] = 'Assign Development (`DEV`) to reproduce and patch the top server log signature(s) in staging before approving any production deploy.';
+            }
+            if ($failedTxCnt > 0 || $pendingTxCnt > 0) {
+                $recs[] = "Have Finance (`FIN`) review the {$failedTxCnt} failed (7d) and {$pendingTxCnt} pending transaction(s) before issuing any refund.";
+            }
+            if (empty($recs)) {
+                $recs[] = 'Continue normal monitoring; no immediate fix is required.';
+            }
+
+            $toolTrace[] = ['tool' => 'production_error_log_inspect', 'scope' => 'DEV', 'ai_employee' => $devAi['employee_code'] ?? null, 'status' => 'ok', 'summary' => "lines={$lineCount}, signatures=" . count($topSigs) . ', open_circuits=' . count($openCircuits) . ", failed_ai_24h={$failedUsageCnt}"];
 
             $md = self::composeExecutiveMarkdown([
-                'direct_answer' => "**Production Error Diagnosis:** Inspected the latest **{$lineCount} server error log entries** and grouped **" . count($topSigs) . " top recurring signature(s)**." . ($devAi ? " Prepared for delegation to **{$devAi['display_name']}** (`{$devAi['employee_code']}`, DEV)." : ''),
-                'facts_heading' => 'Top Recurring Error Signatures',
-                'facts_body' => $table,
-                'analysis' => $recBlock,
+                'direct_answer' => $directLead,
+                'facts_heading' => 'Live Error Check Summary',
+                'facts_body' => $liveChecksTable . (!empty($rows) ? "\n\n" . $logTable : ''),
+                'recommendations' => $recs,
                 'limitations' => $missingGaps,
             ]);
 
             return [
                 'intent_key' => 'production_error_diagnosis',
-                'action_preview' => ['type' => 'audit_recommendation', 'response_mode' => $responseMode, 'department_code' => 'DEV', 'delegated_to' => $devAi['employee_code'] ?? null],
+                'action_preview' => [
+                    'type' => 'audit_recommendation',
+                    'response_mode' => $responseMode,
+                    'department_code' => 'DEV',
+                    'delegated_to' => $devAi['employee_code'] ?? null,
+                    'log_signatures_count' => count($topSigs),
+                    'open_circuits_count' => count($openCircuits),
+                    'failed_ai_24h' => $failedUsageCnt,
+                ],
                 'summary_text' => $md,
             ];
         }
 
-        // P. AC3 Audit: AI Provider Gateway & Runware Root Cause
-        if ($followUpIntent === 'ai_provider_gateway_audit' || preg_match('/(?<![\p{L}\p{N}])(runware|why\s+is\s+(?:live\s+)?ai\s+(?:unavailable|down|unhealthy)|restore\s+(?:live\s+)?ai|ai\s+provider\s+(?:audit|gateway|status|health)|circuit\s+breaker)/iu', $prompt)) {
-            $providers = []; $circuits = []; $usageErrs = []; $modelsCount = ['active' => 0, 'paused' => 0];
+        // P. Live AI Provider Gateway Health Audit (100% live DB state — zero hardcoded stale blockers!)
+        if ($followUpIntent === 'ai_provider_gateway_audit' || preg_match('/(?<![\p{L}\p{N}])(runware|why\s+is\s+(?:live\s+)?ai\s+(?:unavailable|down|unhealthy)|restore\s+(?:live\s+)?ai|ai\s+provider\s+(?:audit|gateway|status|health)|provider\s+health|check\s+(?:current\s+)?provider\s+health|is\s+openai\s+(?:working|up|healthy|active)|circuit\s+breaker)(?![\p{L}\p{N}])/iu', $prompt)) {
+            $providers = []; $circuits = []; $usageErrs = []; $modelsCount = ['active' => 0, 'paused' => 0]; $cosAssigned = null;
             try {
                 $providers = $db->fetchAll('SELECT provider_code, display_name, vendor_type, status, health_status, last_health_check_at, last_health_message FROM hacos_ai_providers ORDER BY provider_code ASC');
                 $circuits = $db->fetchAll('SELECT p.provider_code, c.circuit_state, c.consecutive_failures, c.failure_threshold, c.last_error_code, c.total_requests, c.total_failures, c.open_until FROM hacos_ai_provider_circuits c INNER JOIN hacos_ai_providers p ON p.id = c.provider_id');
@@ -1847,14 +2029,21 @@ class HacosCosResponseEngine
                     if (strtolower((string)$mr['status']) === 'active') $modelsCount['active'] += (int)$mr['cnt'];
                     else $modelsCount['paused'] += (int)$mr['cnt'];
                 }
+                $cosAssigned = $db->fetchOne(
+                    'SELECT ae.employee_code, pm.provider_model_id AS primary_model, pp.provider_code AS primary_provider,
+                            pp.health_status AS primary_health, fm.provider_model_id AS fallback_model
+                     FROM hacos_ai_employees ae
+                     LEFT JOIN hacos_ai_models pm ON pm.id = ae.primary_model_id
+                     LEFT JOIN hacos_ai_providers pp ON pp.id = pm.provider_id
+                     LEFT JOIN hacos_ai_models fm ON fm.id = ae.fallback_model_id
+                     WHERE ae.employee_code = "AIE-EXEC-COS" LIMIT 1'
+                );
             } catch (Throwable) {
             }
-            $envMap = [
-                'RUNWARE_API_KEY' => self::hasServerEnv('RUNWARE_API_KEY'),
-                'GEMINI_API_KEY' => self::hasServerEnv('GEMINI_API_KEY') || self::hasServerEnv('GOOGLE_API_KEY'),
-                'OPENAI_API_KEY' => self::hasServerEnv('OPENAI_API_KEY'),
-                'ANTHROPIC_API_KEY' => self::hasServerEnv('ANTHROPIC_API_KEY'),
-            ];
+
+            $healthyProviders = array_values(array_filter($providers, fn($p) => strtolower((string)($p['status'] ?? '')) === 'active' && strtolower((string)($p['health_status'] ?? '')) === 'healthy'));
+            $unhealthyProviders = array_values(array_filter($providers, fn($p) => strtolower((string)($p['health_status'] ?? '')) !== 'healthy'));
+            $openCircuits = array_values(array_filter($circuits, fn($c) => strtolower((string)($c['circuit_state'] ?? '')) === 'open'));
 
             $pRows = [];
             foreach ($providers as $p) {
@@ -1868,38 +2057,59 @@ class HacosCosResponseEngine
             }
             $cTable = !empty($cRows) ? "| Provider | Circuit | Failures / Threshold | Lifetime | Last Code |\n|---|---|---|---|---|\n" . implode("\n", $cRows) : 'No circuit breaker entries.';
 
-            $envSummary = implode(', ', array_map(fn($k, $v) => "`{$k}`: " . ($v ? 'configured' : 'missing'), array_keys($envMap), $envMap));
+            $healthyNames = implode(', ', array_map(fn($p) => (string)$p['provider_code'], $healthyProviders));
+            $unhealthyNames = implode(', ', array_map(fn($p) => (string)$p['provider_code'] . ' (' . ($p['health_status'] ?? 'unknown') . ')', $unhealthyProviders));
+            $cosLine = $cosAssigned && !empty($cosAssigned['primary_model'])
+                ? sprintf('Chief of Staff (`AIE-EXEC-COS`) is assigned to `%s` on `%s` (health: `%s`, fallback: `%s`).', (string)$cosAssigned['primary_model'], (string)$cosAssigned['primary_provider'], (string)($cosAssigned['primary_health'] ?? 'unknown'), (string)($cosAssigned['fallback_model'] ?? 'none'))
+                : 'Chief of Staff model assignment not confirmed.';
+
+            if (!empty($healthyProviders)) {
+                $directLead = '**Live AI Gateway Status — Operational with Degraded Legacy Provider:** Healthy active provider(s): **' . $healthyNames . '**.' . (!empty($unhealthyProviders) ? ' Degraded/inactive: **' . $unhealthyNames . '**.' : '') . ' ' . $cosLine;
+            } else {
+                $directLead = '**Live AI Gateway Status — Blocked:** No active AI provider is currently reporting `healthy`.' . (!empty($unhealthyProviders) ? ' Provider state: ' . $unhealthyNames . '.' : '');
+            }
 
             $verifiedFacts = [
-                '[VERIFIED] Live `RUNWARE` failure root cause: `AI_INSUFFICIENT_CREDITS` (wallet balance below 0.05 credits).',
-                "[VERIFIED] Models registered: {$modelsCount['active']} active, {$modelsCount['paused']} paused/disabled.",
-                "[VERIFIED] Server-side key presence (values hidden): {$envSummary}.",
+                'Healthy active AI providers: ' . ($healthyNames !== '' ? $healthyNames : 'none') . '.',
+                'Unhealthy/non-healthy AI providers: ' . ($unhealthyNames !== '' ? $unhealthyNames : 'none') . '.',
+                "Open circuit breakers: " . count($openCircuits) . '.',
+                $cosLine,
+                "Models registered: {$modelsCount['active']} active, {$modelsCount['paused']} paused/other.",
             ];
-            $missingGaps = ['[BLOCKED] Live AI text reasoning, vision, audio understanding, and video understanding remain blocked until a funded provider key is approved and configured.'];
-            $recBlock = self::formatEightPointRecommendation([
-                'problem' => '[BLOCKED] Live AI reasoning is offline because the only active provider (`RUNWARE`) has insufficient wallet credits and its circuit breaker is open.',
-                'root_cause' => '[VERIFIED] Upstream HTTP response returned `AI_INSUFFICIENT_CREDITS` (`>= 0.05` credits required). Subsequent gateway calls skip the open circuit and report `NO_ACTIVE_MODEL_CONFIGURED`.',
-                'impact' => 'Executive chat runs reliably in verified Live Records Mode, but generative narrative synthesis, vision, and server-side STT are unavailable.',
-                'correction' => 'Option A: Top up the existing **Runware** wallet (lowest code effort) and reset its health check. Option B (Recommended for reliability & Nigerian languages): Configure a server-side key for one of the **already-built adapters** (`GeminiAiAdapter`, `OpenAiCompatibleAdapter`, or `AnthropicAiAdapter`) and set it as default text/fallback model.',
-                'affected' => 'AI Provider Gateway, `hacos_ai_providers`, `hacos_ai_models`, `EXEC` department policy.',
-                'safeguards' => 'No credentials invented, exposed, or paid providers activated without CEO approval. Deterministic company intelligence continues operating safely.',
-                'verification' => 'Execute a single controlled provider health test + 1 live text prompt and verify `circuit_state = closed` and usage/cost logging.',
-                'approval' => '**YES — CEO approval & funding decision required** to top up Runware or add a new provider key.',
-            ]);
+            $missingGaps = !empty($unhealthyProviders)
+                ? ['Degraded provider(s) (' . $unhealthyNames . ') will fail requests routed to them until funded/recovered or reassigned.']
+                : [];
+            $recs = [];
+            if (!empty($openCircuits)) {
+                $openNames = implode(', ', array_map(fn($c) => $c['provider_code'] . ' (' . ($c['last_error_code'] ?? 'error') . ')', $openCircuits));
+                $recs[] = "Keep live workloads routed to healthy provider(s) (" . ($healthyNames ?: 'none') . ") and either fund/recover or pause open-circuit provider(s): {$openNames}.";
+            }
+            if (empty($healthyProviders)) {
+                $recs[] = 'Restore at least one funded AI provider key in AI Provider Settings (CEO approval required).';
+            }
+            if (empty($recs)) {
+                $recs[] = 'All active AI providers are healthy; continue routine monitoring.';
+            }
 
-            $toolTrace[] = ['tool' => 'ai_provider_gateway_audit', 'scope' => 'DEV', 'status' => 'ok', 'summary' => 'providers=' . count($providers) . ', circuits=' . count($circuits)];
+            $toolTrace[] = ['tool' => 'ai_provider_gateway_audit', 'scope' => 'DEV', 'status' => 'ok', 'summary' => 'healthy=' . count($healthyProviders) . ', unhealthy=' . count($unhealthyProviders) . ', open_circuits=' . count($openCircuits)];
 
             $md = self::composeExecutiveMarkdown([
-                'direct_answer' => '**AI Gateway Audit:** Live reasoning is **`BLOCKED`** because **`RUNWARE`** returned **`AI_INSUFFICIENT_CREDITS`** (requires `>= 0.05` credits), opening the circuit breaker so downstream calls skip all models. Ready-made adapters for **Gemini**, **OpenAI-compatible**, and **Anthropic** already exist in the codebase.',
-                'facts_heading' => 'Provider & Circuit Breaker Status',
-                'facts_body' => $pTable . "\n\n" . $cTable . "\n\n**Server Key Presence (values never displayed):** {$envSummary}\n**Models in Registry:** `{$modelsCount['active']}` active · `{$modelsCount['paused']}` paused/other.",
-                'analysis' => $recBlock,
+                'direct_answer' => $directLead,
+                'facts_heading' => 'Live Provider & Circuit Breaker Status',
+                'facts_body' => $pTable . "\n\n" . $cTable . "\n\n**Models in Registry:** `{$modelsCount['active']}` active · `{$modelsCount['paused']}` paused/other.",
+                'recommendations' => $recs,
                 'limitations' => $missingGaps,
             ]);
 
             return [
                 'intent_key' => 'ai_provider_gateway_audit',
-                'action_preview' => ['type' => 'audit_recommendation', 'response_mode' => 'technical', 'department_code' => 'DEV', 'blocker_code' => 'AI_INSUFFICIENT_CREDITS'],
+                'action_preview' => [
+                    'type' => 'audit_recommendation',
+                    'response_mode' => $responseMode,
+                    'department_code' => 'DEV',
+                    'healthy_providers' => array_column($healthyProviders, 'provider_code'),
+                    'open_circuits_count' => count($openCircuits),
+                ],
                 'summary_text' => $md,
             ];
         }
@@ -2301,6 +2511,90 @@ class HacosCosResponseEngine
             return [
                 'intent_key' => 'knowledge_and_mode_status',
                 'action_preview' => ['type' => 'knowledge_mode_status', 'response_mode' => $responseMode, 'healthy_providers' => $healthyProvs, 'customer_approved_docs' => (int)($kSum['cust_pub'] ?? 0)],
+                'summary_text' => $md,
+            ];
+        }
+
+        // Z1. Direct company question: "How many departments do we have?" / "List our departments"
+        if (preg_match('/(?<![\p{L}\p{N}])(how\s+many\s+departments?|list\s+(?:all\s+|our\s+)?departments?|what\s+(?:are\s+)?our\s+departments?|show\s+(?:all\s+|our\s+)?departments?|department\s+list)(?![\p{L}\p{N}])/iu', $prompt)) {
+            $activeDepts = array_values(array_filter($allDepts, fn($d) => ($d['status'] ?? '') === 'active'));
+            $aiByDept = [];
+            $humanByDept = [];
+            try {
+                foreach ($db->fetchAll('SELECT UPPER(department_code) AS dc, COUNT(*) AS cnt FROM hacos_ai_employees WHERE status = "active" GROUP BY department_code') as $r) {
+                    $aiByDept[(string)$r['dc']] = (int)$r['cnt'];
+                }
+                foreach ($db->fetchAll('SELECT UPPER(department_code) AS dc, COUNT(*) AS cnt FROM hacos_human_employees WHERE employment_status = "active" GROUP BY department_code') as $r) {
+                    $humanByDept[(string)$r['dc']] = (int)$r['cnt'];
+                }
+            } catch (Throwable) {
+            }
+            $rows = [];
+            foreach ($activeDepts as $d) {
+                $dc = strtoupper((string)$d['dept_code']);
+                $rows[] = sprintf(
+                    '| `%s` | %s | %d | %d |',
+                    $dc,
+                    (string)$d['name'],
+                    (int)($humanByDept[$dc] ?? 0),
+                    (int)($aiByDept[$dc] ?? 0)
+                );
+            }
+            $table = "| Code | Department | Active Human Staff | Active AI Staff |\n|---|---|---:|---:|\n" . implode("\n", $rows);
+            $verifiedFacts[] = 'Active departments: ' . count($activeDepts) . ' (live department directory).';
+            $toolTrace[] = ['tool' => 'departments_inventory_lookup', 'scope' => '*', 'status' => 'ok', 'summary' => 'active_departments=' . count($activeDepts)];
+            $md = self::composeExecutiveMarkdown([
+                'direct_answer' => 'HambakTech currently has **' . count($activeDepts) . ' active departments**.',
+                'facts_heading' => 'Active Departments',
+                'facts_body' => $table,
+            ]);
+            return [
+                'intent_key' => 'departments_overview',
+                'action_preview' => ['type' => 'departments_overview', 'response_mode' => $responseMode, 'count' => count($activeDepts)],
+                'summary_text' => $md,
+            ];
+        }
+
+        // Z2. Direct live check: "Review pending orders" / "Any pending orders?" / "Pending verifications"
+        if (preg_match('/(?<![\p{L}\p{N}])(pending\s+(?:orders?|verifications?|requests?|modifications?|fulfilments?|fulfillments?)|open\s+orders?|orders?\s+(?:awaiting|pending|in\s+queue)|review\s+(?:the\s+)?pending\s+orders?)(?![\p{L}\p{N}])/iu', $prompt)) {
+            $orderQueues = [
+                'Telecom & VTU Orders' => 'SELECT COUNT(*) AS cnt FROM telecom_orders WHERE status IN ("pending","processing")',
+                'NIN & BVN Modifications' => 'SELECT COUNT(*) AS cnt FROM modification_requests WHERE status IN ("pending","in_progress","submitted","processing")',
+                'Enrolment Orders' => 'SELECT COUNT(*) AS cnt FROM enrolment_orders WHERE status IN ("pending","in_progress","submitted","processing")',
+                'Printing Orders' => 'SELECT COUNT(*) AS cnt FROM printing_orders WHERE status IN ("pending","in_progress","processing")',
+                'Manual Funding Requests' => 'SELECT COUNT(*) AS cnt FROM manual_funding_requests WHERE status IN ("pending","review")',
+                'Pending Transactions' => 'SELECT COUNT(*) AS cnt FROM transactions WHERE status = "pending"',
+            ];
+            $rows = [];
+            $totalPending = 0;
+            $unavailable = [];
+            foreach ($orderQueues as $label => $sql) {
+                try {
+                    $r = $db->fetchOne($sql);
+                    $c = (int)($r['cnt'] ?? 0);
+                    $totalPending += $c;
+                    $rows[] = sprintf('| %s | %d |', $label, $c);
+                } catch (Throwable) {
+                    $unavailable[] = $label;
+                    $rows[] = sprintf('| %s | Unavailable |', $label);
+                }
+            }
+            $checkedAt = gmdate('Y-m-d H:i') . ' UTC';
+            $table = "| Queue | Pending / In Progress |\n|---|---:|\n" . implode("\n", $rows);
+            $verifiedFacts[] = "Live pending order/request queues checked at {$checkedAt}: {$totalPending} total item(s).";
+            $toolTrace[] = ['tool' => 'pending_orders_snapshot', 'scope' => 'OPS', 'status' => 'ok', 'summary' => "total_pending={$totalPending}, unavailable=" . count($unavailable)];
+            $md = self::composeExecutiveMarkdown([
+                'direct_answer' => "As of **{$checkedAt}**, there are **{$totalPending} pending / in-progress order(s) and request(s)** across live service queues.",
+                'facts_heading' => 'Pending Orders & Queues',
+                'facts_body' => $table,
+                'limitations' => !empty($unavailable) ? ['Queue table(s) unavailable in this schema: ' . implode(', ', $unavailable) . '.'] : [],
+                'recommendations' => $totalPending > 0
+                    ? ['Prioritise pending manual funding, modification, and transaction queues first so customers are not delayed.']
+                    : ['All monitored order queues are clear right now.'],
+            ]);
+            return [
+                'intent_key' => 'pending_orders_summary',
+                'action_preview' => ['type' => 'pending_orders_summary', 'response_mode' => $responseMode, 'total_pending' => $totalPending, 'checked_at' => $checkedAt],
                 'summary_text' => $md,
             ];
         }

@@ -922,6 +922,14 @@ export interface HacosAiModel {
   capabilities_verified_by?: string | null;
   capability_source?: string | null;
   discovery_metadata?: Record<string, unknown> | null;
+  provider_health_status?: 'unknown' | 'healthy' | 'degraded' | 'unhealthy';
+  provider_health_message?: string | null;
+  provider_circuit_state?: string | null;
+  provider_circuit_open_until?: string | null;
+  effective_health_status?: 'unknown' | 'healthy' | 'degraded' | 'unhealthy';
+  effective_availability_status?: 'available' | 'degraded' | 'unavailable' | 'deprecated';
+  effective_health_reason?: string | null;
+  blocked_by_provider?: boolean;
   status: 'active' | 'paused' | 'disabled';
 }
 
@@ -2495,9 +2503,15 @@ export interface HacosCosMessage {
   action_preview?: HacosCosActionPreview | null;
   attachments?: HacosCosAttachment[];
   submitted_urls?: HacosCosLinkPreview[];
-  routing_mode: 'structured_db' | 'knowledge_rag' | 'hybrid' | 'policy_refusal' | 'brief';
+  routing_mode: 'structured_db' | 'knowledge_rag' | 'hybrid' | 'policy_refusal' | 'brief' | 'conversational';
   model_used?: string | null;
-  model_invocation_status?: 'live_gateway' | 'grounded_synthesis' | 'unavailable_disclosed' | 'refused';
+  model_invocation_status?:
+    | 'live_gateway'
+    | 'grounded_synthesis'
+    | 'unavailable_disclosed'
+    | 'llm_failed_disclosed'
+    | 'direct_conversational'
+    | 'refused';
   verified_facts: string[];
   missing_data_gaps: string[];
   recommended_actions: string[];
@@ -2665,10 +2679,46 @@ export interface HacosCommandCentreOverviewResponse {
       active_providers: number;
       healthy_providers: number;
       active_models: number;
+      effective_healthy_models?: number;
+      blocked_by_provider_models?: number;
       unhealthy_models: number;
       outbound_providers_active?: number;
       outbound_providers_healthy?: number;
       outbound_open_circuits?: number;
+    };
+    workforce_readiness?: {
+      human_active: number;
+      ai_total: number;
+      ai_active: number;
+      ai_with_model: number;
+      ai_model_ready: number;
+      ai_model_blocked: number;
+      staff_model_assignments: number;
+    };
+    audit_issues_summary?: {
+      total: number;
+      open: number;
+      p0_open: number;
+      p1_open: number;
+      awaiting_ceo_approval: number;
+      verified_fixed: number;
+    };
+    handovers_summary?: {
+      total: number;
+      pending_review: number;
+      evidence_verified: number;
+    };
+    recommendations_summary?: {
+      total: number;
+      proposed: number;
+      approved: number;
+    };
+    automation_status?: {
+      workflows_defined: number;
+      workflows_active: number;
+      schedules_active: number;
+      cron_secret_configured: boolean;
+      finance_discrepancies_open: number;
     };
     developer_workforce: {
       open_tasks: number;
@@ -4722,6 +4772,107 @@ export interface HacosCredentialAccessOverviewResponse {
     department_code: string;
   }>;
   blocked_boundary_operations: string[];
+}
+
+// ---- CEO DIRECTIVE: AUDIT ISSUES, 13-FIELD HANDOVERS & RECOMMENDATIONS ----
+
+export type HacosAuditIssueSeverity = 'P0' | 'P1' | 'P2' | 'P3';
+
+export type HacosAuditIssueStatus =
+  | 'open'
+  | 'investigating'
+  | 'awaiting_approval'
+  | 'in_progress'
+  | 'blocked'
+  | 'pending_verification'
+  | 'verified'
+  | 'closed'
+  | 'wont_fix';
+
+export interface HacosAuditIssue {
+  id: string;
+  issue_code: string;
+  audit_part: 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
+  category?: string;
+  severity: HacosAuditIssueSeverity;
+  department_code: string;
+  owner_department_code?: string | null;
+  owner_role_or_employee?: string | null;
+  title: string;
+  affected_component: string;
+  affected_ref?: string | null;
+  business_impact: string;
+  evidence_summary: string;
+  evidence_source?: string;
+  recommended_fix: string;
+  required_permission?: string | null;
+  requires_ceo_approval: boolean;
+  status: HacosAuditIssueStatus;
+  verification_evidence?: string | null;
+  verified_by_user_id?: string | null;
+  verified_at?: string | null;
+  source_audit_date?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface HacosAuditIssuesSummary {
+  total: number;
+  open: number;
+  p0_open: number;
+  p1_open: number;
+  p2_open: number;
+  awaiting_approval: number;
+  verified_or_closed: number;
+}
+
+export interface HacosTaskHandover {
+  id: string;
+  handover_code: string;
+  task_id?: string | null;
+  task_type: string;
+  department_code: string;
+  from_actor_type: 'human' | 'ai_employee' | 'chief_of_staff' | 'system';
+  from_actor_id: string;
+  to_actor_type: 'human' | 'ai_employee' | 'chief_of_staff' | 'ceo';
+  to_actor_id?: string | null;
+  task_title: string;
+  objective: string;
+  status: 'draft' | 'submitted' | 'revision_requested' | 'verified' | 'rejected' | 'blocked';
+  work_completed: string;
+  evidence: string[];
+  affected_resources: string[];
+  risks_or_side_effects?: string | null;
+  tests_performed: string;
+  unfinished_items?: string | null;
+  blockers?: string | null;
+  required_approval?: string | null;
+  recommended_next_action: string;
+  created_at?: string;
+}
+
+export interface HacosRecommendation {
+  id: string;
+  rec_code: string;
+  submitted_by_actor_type?: string;
+  submitted_by_actor_id?: string | null;
+  department_code: string;
+  category: string;
+  title: string;
+  summary: string;
+  evidence_basis: string;
+  source_classification?: string;
+  expected_impact?: string | null;
+  estimated_cost_usd?: number | null;
+  estimated_cost_ngn?: number | null;
+  risk_level: 'low' | 'medium' | 'high' | 'critical';
+  requires_ceo_approval: boolean;
+  linked_issue_code?: string | null;
+  status: 'proposed' | 'under_review' | 'approved' | 'rejected' | 'implemented' | 'archived';
+  decision_note?: string | null;
+  decided_by_user_id?: string | null;
+  decided_at?: string | null;
+  created_at?: string;
 }
 
 

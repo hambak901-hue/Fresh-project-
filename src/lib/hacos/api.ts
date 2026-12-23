@@ -3960,6 +3960,129 @@ export const hacosApi = {
   }> {
     return hacosRequest(`/api/v1/hacos/identity/credentials/history?limit=${limit}`);
   },
+
+  // CEO Directive — Live Provider Model Sync & Governance Ops
+  syncProviderModels(
+    providerId: string,
+    payload: { persist?: boolean; include_legacy?: boolean; search?: string; limit?: number } = {}
+  ): Promise<{
+    success: boolean;
+    synced: boolean;
+    provider_code: string;
+    synced_count: number;
+    persisted_count?: number;
+    skipped_legacy_count?: number;
+    model_ids?: string[];
+    models?: HacosAiModel[];
+    latency_ms?: number;
+    message: string;
+  }> {
+    return hacosRequest(`/api/v1/hacos/providers/${encodeURIComponent(providerId)}/sync-models`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getAuditIssues(filters?: {
+    audit_part?: string;
+    severity?: string;
+    status?: string;
+    department_code?: string;
+    q?: string;
+  }): Promise<{
+    success: boolean;
+    issues: import('../../types/hacos').HacosAuditIssue[];
+    summary: import('../../types/hacos').HacosAuditIssuesSummary;
+  }> {
+    const p = new URLSearchParams();
+    if (filters?.audit_part) p.set('audit_part', filters.audit_part);
+    if (filters?.severity) p.set('severity', filters.severity);
+    if (filters?.status) p.set('status', filters.status);
+    if (filters?.department_code) p.set('department_code', filters.department_code);
+    if (filters?.q) p.set('q', filters.q);
+    const qs = p.toString();
+    return hacosRequest(`/api/v1/hacos/governance/audit-issues${qs ? `?${qs}` : ''}`);
+  },
+
+  updateAuditIssueStatus(
+    idOrCode: string,
+    payload: { status: import('../../types/hacos').HacosAuditIssueStatus; verification_evidence?: string }
+  ): Promise<{
+    success: boolean;
+    issue: import('../../types/hacos').HacosAuditIssue;
+  }> {
+    return hacosRequest(`/api/v1/hacos/governance/audit-issues/${encodeURIComponent(idOrCode)}/status`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getHandovers(filters?: { department_code?: string; status?: string }): Promise<{
+    success: boolean;
+    handovers: import('../../types/hacos').HacosTaskHandover[];
+  }> {
+    const p = new URLSearchParams();
+    if (filters?.department_code) p.set('department_code', filters.department_code);
+    if (filters?.status) p.set('status', filters.status);
+    const qs = p.toString();
+    return hacosRequest(`/api/v1/hacos/governance/handovers${qs ? `?${qs}` : ''}`);
+  },
+
+  submitHandover(payload: {
+    task_id?: string | null;
+    task_type?: string;
+    department_code: string;
+    from_actor_type?: 'human' | 'ai_employee' | 'chief_of_staff' | 'system';
+    from_actor_id?: string;
+    to_actor_type?: 'human' | 'ai_employee' | 'chief_of_staff' | 'ceo';
+    to_actor_id?: string | null;
+    task_title: string;
+    objective: string;
+    status?: 'draft' | 'submitted' | 'blocked';
+    work_completed: string;
+    evidence: string[];
+    affected_resources: string[];
+    risks_or_side_effects?: string;
+    tests_performed: string;
+    unfinished_items?: string;
+    blockers?: string;
+    required_approval?: string;
+    recommended_next_action: string;
+  }): Promise<{
+    success: boolean;
+    handover: import('../../types/hacos').HacosTaskHandover;
+  }> {
+    return hacosRequest('/api/v1/hacos/governance/handovers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getRecommendations(filters?: { status?: string }): Promise<{
+    success: boolean;
+    recommendations: import('../../types/hacos').HacosRecommendation[];
+  }> {
+    const p = new URLSearchParams();
+    if (filters?.status) p.set('status', filters.status);
+    const qs = p.toString();
+    return hacosRequest(`/api/v1/hacos/governance/recommendations${qs ? `?${qs}` : ''}`);
+  },
+
+  decideRecommendation(
+    idOrCode: string,
+    payload: {
+      status: 'under_review' | 'approved' | 'rejected' | 'implemented' | 'archived';
+      decision_note?: string;
+    }
+  ): Promise<{
+    success: boolean;
+    recommendation: import('../../types/hacos').HacosRecommendation;
+  }> {
+    return hacosRequest(`/api/v1/hacos/governance/recommendations/${encodeURIComponent(idOrCode)}/decide`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
 };
 
 

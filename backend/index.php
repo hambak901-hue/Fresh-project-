@@ -63,6 +63,7 @@ use HambakTech\Controllers\HacosResilienceController;
 use HambakTech\Controllers\HacosOperationsController;
 use HambakTech\Controllers\HacosScaleMultiTenantController;
 use HambakTech\Controllers\HacosApiOpsController;
+use HambakTech\Controllers\HacosGovernanceOpsController;
 
 $request = new Request();
 RateLimitMiddleware::handle($request);
@@ -1070,6 +1071,7 @@ $router->get('/api/v1/hacos/providers', [HacosAiController::class, 'listProvider
 $router->post('/api/v1/hacos/providers', [HacosAiController::class, 'saveProvider']);
 $router->put('/api/v1/hacos/providers/:id', [HacosAiController::class, 'saveProvider']);
 $router->post('/api/v1/hacos/providers/:id/health-test', [HacosAiController::class, 'testProviderHealth']);
+$router->post('/api/v1/hacos/providers/:id/sync-models', [HacosAiController::class, 'syncProviderModels']);
 $router->get('/api/v1/hacos/models', [HacosAiController::class, 'listModels']);
 $router->get('/api/v1/hacos/models/:id', [HacosAiController::class, 'getModelDetail']);
 $router->post('/api/v1/hacos/models', [HacosAiController::class, 'saveModel']);
@@ -1201,6 +1203,16 @@ $router->get('/api/v1/hacos/command-centre/decisions', [HacosCommandCentreContro
 $router->post('/api/v1/hacos/command-centre/decisions', [HacosCommandCentreController::class, 'recordDecision']);
 $router->get('/api/v1/hacos/command-centre/alerts', [HacosCommandCentreController::class, 'listAlerts']);
 $router->post('/api/v1/hacos/command-centre/alerts/:id/ack', [HacosCommandCentreController::class, 'acknowledgeAlert']);
+
+// HACOS Directive Governance — Structured Audit Issues, Mandatory 13-Field Handovers & Proactive Recommendations
+$router->get('/api/v1/hacos/governance/audit-issues', [HacosGovernanceOpsController::class, 'listAuditIssues']);
+$router->patch('/api/v1/hacos/governance/audit-issues/:id', [HacosGovernanceOpsController::class, 'updateAuditIssueStatus']);
+$router->post('/api/v1/hacos/governance/audit-issues/:id/status', [HacosGovernanceOpsController::class, 'updateAuditIssueStatus']);
+$router->get('/api/v1/hacos/governance/handovers', [HacosGovernanceOpsController::class, 'listHandovers']);
+$router->post('/api/v1/hacos/governance/handovers', [HacosGovernanceOpsController::class, 'submitHandover']);
+$router->get('/api/v1/hacos/governance/recommendations', [HacosGovernanceOpsController::class, 'listRecommendations']);
+$router->patch('/api/v1/hacos/governance/recommendations/:id', [HacosGovernanceOpsController::class, 'decideRecommendation']);
+$router->post('/api/v1/hacos/governance/recommendations/:id/decide', [HacosGovernanceOpsController::class, 'decideRecommendation']);
 
 // HACOS Phase J — Central Task & Project Execution Engine
 $router->get('/api/v1/hacos/projects/overview', [HacosTaskProjectController::class, 'overview']);
