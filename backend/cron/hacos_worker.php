@@ -318,10 +318,10 @@ try {
                 ['tid' => $bt['id']]
             );
             if ((int)($unverifiedRow['cnt'] ?? 0) === 0) {
-                $db->execute(
+                \HambakTech\Services\Hacos\HacosAgentOrchestratorService::executeWithDeadlockRetry(static fn(): int => $db->execute(
                     'UPDATE hacos_project_tasks SET status = "queued" WHERE id = :id AND status = "blocked"',
                     ['id' => $bt['id']]
-                );
+                ));
                 $tasksUnlocked++;
                 HacosFoundationService::appendAuditEvent(
                     $db,
@@ -353,6 +353,16 @@ try {
     $csAutopilot = \HambakTech\Services\Hacos\HacosProactiveMonitorService::runCustomerServiceAutopilot($db, $monitorCtx, $req, 5);
     $proactiveMonitor = \HambakTech\Services\Hacos\HacosProactiveMonitorService::runProactiveMonitoring($db, HAMBAKTECH_ROOT);
 
+    // Background continuation for queued long-running agent tasks (capped safely per cron tick)
+    $queuedAgentSummary = null;
+    try {
+        $queuedAgentSummary = \HambakTech\Services\Hacos\HacosAgentOrchestratorService::processQueuedAgentTasks($db, $monitorCtx, $req, 2, 45, 30);
+    } catch (Throwable $e) {
+        $queuedAgentSummary = ['status' => 'error', 'error' => mb_substr($e->getMessage(), 0, 140)];
+    }
+
+
+
     $emit([
         'success' => true,
         'status' => 'completed',
@@ -367,6 +377,7 @@ try {
         'cs_autopilot' => $csAutopilot,
         'proactive_monitor' => $proactiveMonitor,
         'knowledge_autosync' => $kbSyncSummary,
+        'queued_agent_tasks' => $queuedAgentSummary,
         'processed' => $schedulesExecuted + $tasksUnlocked + (int)($csAutopilot['triaged'] ?? 0) + (int)($proactiveMonitor['alerts_opened'] ?? 0),
         'completed_at_utc' => gmdate('c'),
     ]);

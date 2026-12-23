@@ -457,11 +457,13 @@ class AiProviderGateway
         if ($promptText === '' && !empty($request['messages']) && is_array($request['messages'])) {
             $promptText = trim(implode("\n", array_map(fn($m) => (string)($m['content'] ?? ''), $request['messages'])));
         }
-        if (strlen($promptText) > 32000) {
+        $isAgenticCall = !empty($request['tools']) || in_array((string)($request['task_type'] ?? ''), ['agent_specialist_step', 'cos_planning', 'cos_synthesis'], true);
+        $maxPromptBytes = $isAgenticCall ? 96000 : 32000;
+        if (strlen($promptText) > $maxPromptBytes) {
             return [
                 'ok' => false,
                 'error_code' => 'PROMPT_TOO_LARGE',
-                'message' => 'Prompt exceeds maximum 32,000-byte gateway ceiling.',
+                'message' => 'Prompt exceeds maximum ' . number_format($maxPromptBytes) . '-byte gateway ceiling.',
                 'estimated_cost_usd' => 0.0,
                 'actual_cost_usd' => null,
             ];
@@ -651,9 +653,10 @@ class AiProviderGateway
                 continue;
             }
 
-            if (!self::checkCircuitAndRateLimit($db, $providerId, (int)($model['rpm_limit'] ?? 60))) {
-                $lastErrorCode = 'CIRCUIT_OPEN_OR_RATE_LIMITED';
-                $lastError = "Provider {$model['provider_code']} circuit is open or local RPM ceiling reached.";
+            $gateCheck = self::inspectCircuitAndRateLimit($db, $providerId, (int)($model['rpm_limit'] ?? 60), (string)$model['provider_code']);
+            if (empty($gateCheck['allowed'])) {
+                $lastErrorCode = (string)($gateCheck['error_code'] ?? 'AI_CIRCUIT_OPEN');
+                $lastError = (string)($gateCheck['message'] ?? "Provider {$model['provider_code']} circuit is open.");
                 continue;
             }
 
@@ -793,6 +796,8 @@ class AiProviderGateway
                     'retry_count' => $attempt,
                     'output_text' => (string)($result['output_text'] ?? ''),
                     'tool_calls' => $result['tool_calls'] ?? [],
+                    'raw_assistant_message' => $result['raw_assistant_message'] ?? null,
+                    'reasoning_tokens' => (int)($result['reasoning_tokens'] ?? 0),
                     'media' => $result['media'] ?? [],
                     'finish_reason' => (string)($result['finish_reason'] ?? 'stop'),
                     'input_tokens' => $inTokens,
@@ -990,28 +995,99 @@ class AiProviderGateway
         return null;
     }
 
-    private static function checkCircuitAndRateLimit(Database $db, string $providerId, int $rpmLimit): bool
+    /**
+     * Inspect provider circuit breaker and local RPM window without masking the real root cause.
+     *
+     * @return array{allowed: bool, error_code?: string, message?: string, retry_after_sec?: int}
+     */
+    public static function inspectCircuitAndRateLimit(Database $db, string $providerId, int $rpmLimit, string $providerCode = 'AI_PROVIDER'): array
     {
         try {
             $circuit = $db->fetchOne('SELECT * FROM hacos_ai_provider_circuits WHERE provider_id = :pid LIMIT 1', ['pid' => $providerId]);
             if (!$circuit) {
-                return true;
+                return ['allowed' => true];
             }
+            $storedCode = strtoupper(trim((string)($circuit['last_error_code'] ?? '')));
+            $storedMsg = trim((string)($circuit['last_error_message'] ?? ''));
+            $msgLower = strtolower($storedMsg);
+            // Re-classify legacy misclassified credit-exhaustion messages stored before the adapter fix.
+            $isCreditMsg = (
+                $storedCode === 'AI_INSUFFICIENT_CREDITS'
+                || str_contains($msgLower, 'no credits remaining')
+                || str_contains($msgLower, 'add credits')
+                || str_contains($msgLower, 'insufficient credits')
+                || str_contains($msgLower, 'exceeded your current quota')
+                || str_contains($msgLower, 'credit balance')
+            );
+            $isLimitMsg = (
+                $storedCode === 'AI_SPENDING_LIMIT_REACHED'
+                || str_contains($msgLower, 'spending limit')
+                || str_contains($msgLower, 'hard limit reached')
+            );
             if (($circuit['circuit_state'] ?? 'closed') === 'open' && !empty($circuit['open_until'])) {
-                if (strtotime((string)$circuit['open_until']) > time()) {
-                    return false;
+                $openUntilTs = strtotime((string)$circuit['open_until']);
+                if ($openUntilTs !== false && $openUntilTs > time()) {
+                    $waitSec = max(1, $openUntilTs - time());
+                    if ($isCreditMsg) {
+                        return [
+                            'allowed' => false,
+                            'error_code' => 'AI_INSUFFICIENT_CREDITS',
+                            'message' => "Provider {$providerCode} has no remaining credits. " . ($storedMsg !== '' ? $storedMsg : 'Add prepaid credits to resume AI execution.'),
+                            'retry_after_sec' => $waitSec,
+                        ];
+                    }
+                    if ($isLimitMsg) {
+                        return [
+                            'allowed' => false,
+                            'error_code' => 'AI_SPENDING_LIMIT_REACHED',
+                            'message' => "Provider {$providerCode} reached its configured spending limit. " . $storedMsg,
+                            'retry_after_sec' => $waitSec,
+                        ];
+                    }
+                    if ($storedCode === 'AI_AUTH_ERROR') {
+                        return [
+                            'allowed' => false,
+                            'error_code' => 'AI_AUTH_ERROR',
+                            'message' => "Provider {$providerCode} authentication or project configuration failed. " . $storedMsg,
+                            'retry_after_sec' => $waitSec,
+                        ];
+                    }
+                    if ($storedCode === 'AI_MODEL_NOT_FOUND') {
+                        return [
+                            'allowed' => false,
+                            'error_code' => 'AI_MODEL_NOT_FOUND',
+                            'message' => "Provider {$providerCode} reported the configured model is unavailable. " . $storedMsg,
+                            'retry_after_sec' => $waitSec,
+                        ];
+                    }
+                    return [
+                        'allowed' => false,
+                        'error_code' => 'AI_CIRCUIT_OPEN',
+                        'message' => "Provider {$providerCode} circuit breaker is open ({$storedCode})" . ($storedMsg !== '' ? ": {$storedMsg}" : '.'),
+                        'retry_after_sec' => $waitSec,
+                    ];
                 }
                 $db->execute('UPDATE hacos_ai_provider_circuits SET circuit_state = "half_open" WHERE provider_id = :pid', ['pid' => $providerId]);
             }
             if (!empty($circuit['rpm_window_start']) && (time() - strtotime((string)$circuit['rpm_window_start'])) < 60) {
                 if ((int)($circuit['rpm_window_count'] ?? 0) >= max(1, $rpmLimit)) {
-                    return false;
+                    return [
+                        'allowed' => false,
+                        'error_code' => 'AI_RATE_LIMITED',
+                        'message' => "Provider {$providerCode} reached its local RPM limit ({$rpmLimit} req/min). Retry shortly.",
+                        'retry_after_sec' => 15,
+                    ];
                 }
             }
         } catch (Throwable) {
-            return true;
+            return ['allowed' => true];
         }
-        return true;
+        return ['allowed' => true];
+    }
+
+    private static function checkCircuitAndRateLimit(Database $db, string $providerId, int $rpmLimit): bool
+    {
+        return !empty(self::inspectCircuitAndRateLimit($db, $providerId, $rpmLimit)['allowed']);
     }
 
     private static function recordCircuitSuccess(Database $db, string $providerId, int $latencyMs): void
@@ -1046,7 +1122,13 @@ class AiProviderGateway
             $fails = (int)($existing['consecutive_failures'] ?? 0) + 1;
             $thresh = max(2, (int)($existing['failure_threshold'] ?? self::DEFAULT_FAILURE_THRESHOLD));
             $state = $fails >= $thresh ? 'open' : 'closed';
-            $openUntil = $state === 'open' ? gmdate('Y-m-d H:i:s', time() + self::CIRCUIT_COOLDOWN_SEC) : null;
+            $isBillingCode = in_array($errorCode, ['AI_INSUFFICIENT_CREDITS', 'AI_SPENDING_LIMIT_REACHED'], true);
+            $cooldownSec = $isBillingCode ? 180 : self::CIRCUIT_COOLDOWN_SEC;
+            // Open circuit immediately on non-retryable billing exhaustion to stop wasteful retry storms, then half-open probe after cooldown.
+            if ($isBillingCode) {
+                $state = 'open';
+            }
+            $openUntil = $state === 'open' ? gmdate('Y-m-d H:i:s', time() + $cooldownSec) : null;
 
             $db->execute(
                 'INSERT INTO hacos_ai_provider_circuits

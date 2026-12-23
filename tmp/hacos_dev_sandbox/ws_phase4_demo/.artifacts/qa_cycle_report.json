@@ -1,0 +1,40 @@
+{
+  "round_1_defect": {
+    "artifact_code": "ART-DEMO-P4-001",
+    "qa_employee_code": "AIE-DEV-QA",
+    "verdict": "changes_requested",
+    "self_approval_blocked_verified": true,
+    "injected_defect_caught": true,
+    "observed_buggy_output": {
+      "label": "Healthy",
+      "tone": "emerald",
+      "billingActionRequired": false
+    },
+    "expected_output": {
+      "label": "Credits Exhausted",
+      "tone": "red",
+      "billingActionRequired": true
+    }
+  },
+  "round_2_approved": {
+    "artifact_code": "ART-DEMO-P4-001",
+    "qa_employee_code": "AIE-DEV-QA",
+    "author_employee_code": "AIE-DEV-FE",
+    "verdict": "approved",
+    "evidence_summary": "Independent QA caught injected green/healthy billing-badge defect (changes_requested), verified developer fix across React TSX + PHP helper + live localhost API mock suite (7/7), confirmed tsc --noEmit (0 errors) and vite build (exit 0).",
+    "tests_executed": [
+      "qa_self_approval_guard=BLOCKED (PASS)",
+      "qa_injected_defect_catch=CAUGHT (PASS)",
+      "qa_fixed_react_badge_check=PASS",
+      "qa_php_helper_contract_check=PASS",
+      "api_mock_http_suite=7/7 PASS",
+      "npx_tsc_noEmit=EXIT 0",
+      "vite_production_build=EXIT 0"
+    ],
+    "fixed_verified_output": {
+      "label": "Credits Exhausted",
+      "tone": "red",
+      "billingActionRequired": true
+    }
+  }
+}

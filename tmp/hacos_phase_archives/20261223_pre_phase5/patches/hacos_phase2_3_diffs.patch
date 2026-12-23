@@ -1,0 +1,809 @@
+--- /tmp/hacos_phase2_3_backup_20261223/live_api_snapshot/OpenAiCompatibleAdapter.php	2026-12-23 18:24:28.547653411 +0000
++++ /tmp/hacos_phase2_3_staging/OpenAiCompatibleAdapter.php	2026-12-23 18:39:45.812341509 +0000
+@@ -134,15 +134,42 @@
+         $decoded = json_decode($http['body'], true);
+         if (!$http['ok'] || !is_array($decoded)) {
+             $errObj = is_array($decoded['error'] ?? null) ? $decoded['error'] : [];
+-            $msg = (string)($errObj['message'] ?? "HTTP {$http['http_status']} error");
+-            $rawErrCode = strtolower(trim((string)($errObj['code'] ?? $errObj['type'] ?? '')));
+-            if ($rawErrCode === 'insufficient_quota' || $rawErrCode === 'billing_hard_limit_reached' || str_contains(strtolower($msg), 'exceeded your current quota')) {
++            $rawMsg = (string)($errObj['message'] ?? "HTTP {$http['http_status']} error");
++            $msg = (string)(preg_replace('/\b(sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+)/i', '[REDACTED]', $rawMsg) ?? $rawMsg);
++            $msgLower = strtolower($msg);
++            $rawErrCode = strtolower(trim((string)($errObj['code'] ?? '')));
++            $rawErrType = strtolower(trim((string)($errObj['type'] ?? '')));
++            $isCreditExhausted = (
++                in_array($rawErrCode, ['insufficient_quota', 'credit_balance_exhausted', 'billing_not_active', 'account_deactivated'], true)
++                || in_array($rawErrType, ['insufficient_quota'], true)
++                || $http['http_status'] === 402
++                || str_contains($msgLower, 'exceeded your current quota')
++                || str_contains($msgLower, 'no credits remaining')
++                || str_contains($msgLower, 'add credits')
++                || str_contains($msgLower, 'insufficient credits')
++                || str_contains($msgLower, 'credit balance')
++                || str_contains($msgLower, 'out of credits')
++                || str_contains($msgLower, 'check your plan and billing')
++                || str_contains($msgLower, 'billing details')
++                || str_contains($msgLower, 'payment required')
++            );
++            $isSpendingLimit = (
++                $rawErrCode === 'billing_hard_limit_reached'
++                || str_contains($msgLower, 'billing hard limit')
++                || str_contains($msgLower, 'hard limit reached')
++                || str_contains($msgLower, 'spending limit')
++                || str_contains($msgLower, 'monthly limit')
++            );
++            if ($isCreditExhausted) {
+                 $code = 'AI_INSUFFICIENT_CREDITS';
+                 $retryable = false;
+-            } elseif ($rawErrCode === 'model_not_found' || ($http['http_status'] === 404 && str_contains(strtolower($msg), 'model'))) {
++            } elseif ($isSpendingLimit) {
++                $code = 'AI_SPENDING_LIMIT_REACHED';
++                $retryable = false;
++            } elseif ($rawErrCode === 'model_not_found' || ($http['http_status'] === 404 && str_contains($msgLower, 'model'))) {
+                 $code = 'AI_MODEL_NOT_FOUND';
+                 $retryable = false;
+-            } elseif ($rawErrCode === 'invalid_api_key' || $http['http_status'] === 401 || $http['http_status'] === 403) {
++            } elseif (in_array($rawErrCode, ['invalid_api_key', 'invalid_project', 'invalid_organization'], true) || $http['http_status'] === 401 || $http['http_status'] === 403) {
+                 $code = 'AI_AUTH_ERROR';
+                 $retryable = false;
+             } elseif ($http['http_status'] === 429 || $rawErrCode === 'rate_limit_exceeded') {
+--- /tmp/hacos_phase2_3_backup_20261223/live_api_snapshot/AiProviderGateway.php	2026-12-23 18:24:25.489580117 +0000
++++ /tmp/hacos_phase2_3_staging/AiProviderGateway.php	2026-12-23 18:39:45.814049188 +0000
+@@ -653,9 +653,10 @@
+                 continue;
+             }
+ 
+-            if (!self::checkCircuitAndRateLimit($db, $providerId, (int)($model['rpm_limit'] ?? 60))) {
+-                $lastErrorCode = 'CIRCUIT_OPEN_OR_RATE_LIMITED';
+-                $lastError = "Provider {$model['provider_code']} circuit is open or local RPM ceiling reached.";
++            $gateCheck = self::inspectCircuitAndRateLimit($db, $providerId, (int)($model['rpm_limit'] ?? 60), (string)$model['provider_code']);
++            if (empty($gateCheck['allowed'])) {
++                $lastErrorCode = (string)($gateCheck['error_code'] ?? 'AI_CIRCUIT_OPEN');
++                $lastError = (string)($gateCheck['message'] ?? "Provider {$model['provider_code']} circuit is open.");
+                 continue;
+             }
+ 
+@@ -994,28 +995,99 @@
+         return null;
+     }
+ 
+-    private static function checkCircuitAndRateLimit(Database $db, string $providerId, int $rpmLimit): bool
++    /**
++     * Inspect provider circuit breaker and local RPM window without masking the real root cause.
++     *
++     * @return array{allowed: bool, error_code?: string, message?: string, retry_after_sec?: int}
++     */
++    public static function inspectCircuitAndRateLimit(Database $db, string $providerId, int $rpmLimit, string $providerCode = 'AI_PROVIDER'): array
+     {
+         try {
+             $circuit = $db->fetchOne('SELECT * FROM hacos_ai_provider_circuits WHERE provider_id = :pid LIMIT 1', ['pid' => $providerId]);
+             if (!$circuit) {
+-                return true;
++                return ['allowed' => true];
+             }
++            $storedCode = strtoupper(trim((string)($circuit['last_error_code'] ?? '')));
++            $storedMsg = trim((string)($circuit['last_error_message'] ?? ''));
++            $msgLower = strtolower($storedMsg);
++            // Re-classify legacy misclassified credit-exhaustion messages stored before the adapter fix.
++            $isCreditMsg = (
++                $storedCode === 'AI_INSUFFICIENT_CREDITS'
++                || str_contains($msgLower, 'no credits remaining')
++                || str_contains($msgLower, 'add credits')
++                || str_contains($msgLower, 'insufficient credits')
++                || str_contains($msgLower, 'exceeded your current quota')
++                || str_contains($msgLower, 'credit balance')
++            );
++            $isLimitMsg = (
++                $storedCode === 'AI_SPENDING_LIMIT_REACHED'
++                || str_contains($msgLower, 'spending limit')
++                || str_contains($msgLower, 'hard limit reached')
++            );
+             if (($circuit['circuit_state'] ?? 'closed') === 'open' && !empty($circuit['open_until'])) {
+-                if (strtotime((string)$circuit['open_until']) > time()) {
+-                    return false;
++                $openUntilTs = strtotime((string)$circuit['open_until']);
++                if ($openUntilTs !== false && $openUntilTs > time()) {
++                    $waitSec = max(1, $openUntilTs - time());
++                    if ($isCreditMsg) {
++                        return [
++                            'allowed' => false,
++                            'error_code' => 'AI_INSUFFICIENT_CREDITS',
++                            'message' => "Provider {$providerCode} has no remaining credits. " . ($storedMsg !== '' ? $storedMsg : 'Add prepaid credits to resume AI execution.'),
++                            'retry_after_sec' => $waitSec,
++                        ];
++                    }
++                    if ($isLimitMsg) {
++                        return [
++                            'allowed' => false,
++                            'error_code' => 'AI_SPENDING_LIMIT_REACHED',
++                            'message' => "Provider {$providerCode} reached its configured spending limit. " . $storedMsg,
++                            'retry_after_sec' => $waitSec,
++                        ];
++                    }
++                    if ($storedCode === 'AI_AUTH_ERROR') {
++                        return [
++                            'allowed' => false,
++                            'error_code' => 'AI_AUTH_ERROR',
++                            'message' => "Provider {$providerCode} authentication or project configuration failed. " . $storedMsg,
++                            'retry_after_sec' => $waitSec,
++                        ];
++                    }
++                    if ($storedCode === 'AI_MODEL_NOT_FOUND') {
++                        return [
++                            'allowed' => false,
++                            'error_code' => 'AI_MODEL_NOT_FOUND',
++                            'message' => "Provider {$providerCode} reported the configured model is unavailable. " . $storedMsg,
++                            'retry_after_sec' => $waitSec,
++                        ];
++                    }
++                    return [
++                        'allowed' => false,
++                        'error_code' => 'AI_CIRCUIT_OPEN',
++                        'message' => "Provider {$providerCode} circuit breaker is open ({$storedCode})" . ($storedMsg !== '' ? ": {$storedMsg}" : '.'),
++                        'retry_after_sec' => $waitSec,
++                    ];
+                 }
+                 $db->execute('UPDATE hacos_ai_provider_circuits SET circuit_state = "half_open" WHERE provider_id = :pid', ['pid' => $providerId]);
+             }
+             if (!empty($circuit['rpm_window_start']) && (time() - strtotime((string)$circuit['rpm_window_start'])) < 60) {
+                 if ((int)($circuit['rpm_window_count'] ?? 0) >= max(1, $rpmLimit)) {
+-                    return false;
++                    return [
++                        'allowed' => false,
++                        'error_code' => 'AI_RATE_LIMITED',
++                        'message' => "Provider {$providerCode} reached its local RPM limit ({$rpmLimit} req/min). Retry shortly.",
++                        'retry_after_sec' => 15,
++                    ];
+                 }
+             }
+         } catch (Throwable) {
+-            return true;
++            return ['allowed' => true];
+         }
+-        return true;
++        return ['allowed' => true];
++    }
++
++    private static function checkCircuitAndRateLimit(Database $db, string $providerId, int $rpmLimit): bool
++    {
++        return !empty(self::inspectCircuitAndRateLimit($db, $providerId, $rpmLimit)['allowed']);
+     }
+ 
+     private static function recordCircuitSuccess(Database $db, string $providerId, int $latencyMs): void
+@@ -1050,7 +1122,13 @@
+             $fails = (int)($existing['consecutive_failures'] ?? 0) + 1;
+             $thresh = max(2, (int)($existing['failure_threshold'] ?? self::DEFAULT_FAILURE_THRESHOLD));
+             $state = $fails >= $thresh ? 'open' : 'closed';
+-            $openUntil = $state === 'open' ? gmdate('Y-m-d H:i:s', time() + self::CIRCUIT_COOLDOWN_SEC) : null;
++            $isBillingCode = in_array($errorCode, ['AI_INSUFFICIENT_CREDITS', 'AI_SPENDING_LIMIT_REACHED'], true);
++            $cooldownSec = $isBillingCode ? 180 : self::CIRCUIT_COOLDOWN_SEC;
++            // Open circuit immediately on non-retryable billing exhaustion to stop wasteful retry storms, then half-open probe after cooldown.
++            if ($isBillingCode) {
++                $state = 'open';
++            }
++            $openUntil = $state === 'open' ? gmdate('Y-m-d H:i:s', time() + $cooldownSec) : null;
+ 
+             $db->execute(
+                 'INSERT INTO hacos_ai_provider_circuits
+--- /tmp/hacos_phase2_3_backup_20261223/live_api_snapshot/HacosCosResponseEngine.php	2026-12-23 18:24:46.567094933 +0000
++++ /tmp/hacos_phase2_3_staging/HacosCosResponseEngine.php	2026-12-23 18:39:45.816587120 +0000
+@@ -813,8 +813,15 @@
+     {
+         $replacements = [
+             '/\bNO_ACTIVE_MODEL_CONFIGURED\b/i' => 'no active live language model',
+-            '/\bCIRCUIT_OPEN_OR_RATE_LIMITED\b/i' => 'the AI text provider is temporarily paused',
+-            '/\bAI_INSUFFICIENT_CREDITS\b/i' => 'insufficient AI provider credit',
++            '/\bCIRCUIT_OPEN_OR_RATE_LIMITED\b/i' => 'AI provider circuit breaker is open (check billing credits, spending limit, or rate limit)',
++            '/\bAI_INSUFFICIENT_CREDITS\b/i' => 'exhausted AI provider prepaid credits (billing top-up required)',
++            '/\bAI_SPENDING_LIMIT_REACHED\b/i' => 'AI provider monthly spending limit reached',
++            '/\bAI_AUTH_ERROR\b/i' => 'AI provider authentication or project configuration error',
++            '/\bAI_MODEL_NOT_FOUND\b/i' => 'configured AI model is unavailable or not found',
++            '/\bAI_RATE_LIMITED\b/i' => 'AI provider rate limit reached',
++            '/\bAI_CIRCUIT_OPEN\b/i' => 'AI provider circuit breaker is open pending recovery probe',
++            '/\bAI_TIMEOUT\b/i' => 'AI provider request timed out',
++            '/\bAI_NETWORK_ERROR\b/i' => 'network error contacting the AI provider',
+             '/\bhacos_human_employees\b/i' => 'the HR employee register',
+             '/\bhacos_ai_employees\b/i' => 'the AI staff register',
+             '/\bhacos_positions\b/i' => 'the organisational positions chart',
+--- /tmp/hacos_phase2_3_backup_20261223/live_api_snapshot/HacosCommandCentreService.php	2026-12-23 18:25:15.272720177 +0000
++++ /tmp/hacos_phase2_3_staging/HacosCommandCentreService.php	2026-12-23 18:42:02.789323180 +0000
+@@ -887,14 +887,56 @@
+                     ], 'success', $request);
+                     return self::getThreadMessages($db, $ctx, $threadId, $request);
+                 }
+-                $agenticFailureNote = 'Live OpenAI multi-agent orchestrator unavailable (' . (string)($agRes['error_code'] ?? 'ERROR') . '); falling back to direct verified records.';
++                $agErrCode = strtoupper(trim((string)($agRes['error_code'] ?? 'PROVIDER_UNAVAILABLE')));
++                $agErrMsg = mb_substr(trim((string)($agRes['message'] ?? '')), 0, 260);
++                $agenticFailureNote = self::formatLlmFailureDisclosure($agErrCode, $agErrMsg);
+             } catch (Throwable $e) {
+-                $agenticFailureNote = 'Live OpenAI multi-agent orchestrator encountered an error; falling back to direct verified records.';
++                $agErrCode = 'ORCHESTRATOR_EXCEPTION';
++                $agErrMsg = '';
++                $agenticFailureNote = self::formatLlmFailureDisclosure('ORCHESTRATOR_EXCEPTION', '');
+                 Security::logPrivateError('HacosAgentOrchestratorFallback', $e);
+             }
++        } else {
++            $agErrCode = '';
++            $agErrMsg = '';
+         }
+ 
+-        // Negation-aware safety gate if OpenAI orchestrator was unavailable (degraded fallback only)
++        // When OpenAI is down due to billing/credits/rate-limit/auth/timeout, NEVER run regex policy-refusal
++        // against diagnostic prompts — return a truthful AI-service-unavailable disclosure instead!
++        if ($agenticFailureNote !== '' && self::isProviderOutageErrorCode($agErrCode)) {
++            $cosIdOutage = Security::generateUuid();
++            $outageText = $agenticFailureNote
++                . "\n\n**What happened:** Your instruction was **not** refused by governance policy, **no** tasks were falsely marked completed, and **no** unauthorized wallet, customer, credential, or production changes were executed.\n"
++                . "**Next step:** Existing queued tasks remain preserved and can resume automatically once the AI provider issue above is resolved.";
++            $db->execute(
++                'INSERT INTO hacos_cos_messages
++                 (id, thread_id, sender_role, sender_user_id, message_text, detected_language, response_language, intent_key,
++                  routing_mode, model_used, model_invocation_status, verified_facts_json, missing_data_gaps_json,
++                  recommended_actions_json, citations_json, tool_trace_json)
++                 VALUES (:id, :tid, "chief_of_staff", NULL, :msg, :dl, :rl, "ai_provider_unavailable",
++                         "direct_status", NULL, "unavailable_disclosed", :vf, :mdg, :ra, :cit, :tt)',
++                [
++                    'id' => $cosIdOutage,
++                    'tid' => $threadId,
++                    'msg' => $outageText,
++                    'dl' => $detectedLanguage,
++                    'rl' => $responseLanguage,
++                    'vf' => json_encode(['AI execution paused truthfully; no tasks were falsely marked completed.', 'Security boundaries remain enforced server-side.']),
++                    'mdg' => json_encode([$agErrCode !== '' ? "Provider status: {$agErrCode}" : 'AI provider unavailable']),
++                    'ra' => json_encode([
++                        $agErrCode === 'AI_INSUFFICIENT_CREDITS'
++                            ? 'Add prepaid credits to the configured AI provider account to resume orchestration.'
++                            : 'Check AI Provider Health & Circuit Breakers before retrying this instruction.',
++                    ]),
++                    'cit' => json_encode([['type' => 'provider_health', 'ref' => 'AI_GATEWAY:' . ($agErrCode ?: 'UNAVAILABLE'), 'title' => 'AI Provider Status', 'timestamp' => gmdate('c')]]),
++                    'tt' => json_encode([['tool' => 'ai_provider_gateway', 'scope' => $deptScope, 'status' => 'unavailable', 'error_code' => $agErrCode ?: 'UNAVAILABLE', 'summary' => $agErrMsg !== '' ? $agErrMsg : 'AI reasoning unavailable']]),
++                ]
++            );
++            $db->execute('UPDATE hacos_cos_threads SET last_message_at = NOW(), message_count = message_count + 2 WHERE id = :tid', ['tid' => $threadId]);
++            return self::getThreadMessages($db, $ctx, $threadId, $request);
++        }
++
++        // Negation- and diagnostic-aware safety gate only when non-outage fallback path runs
+         $fbBlocked = self::detectDirectRestrictedMutation($prompt);
+         if ($fbBlocked !== null) {
+             $cosIdFb = Security::generateUuid();
+@@ -2276,33 +2318,69 @@
+      * Never blocks negated instructions ("do not bypass approval", "I did not ask you to...")
+      * or safe planning/audit/drafting requests ("investigate", "prepare a plan", "report").
+      */
++    private static function isProviderOutageErrorCode(string $errorCode): bool
++    {
++        $code = strtoupper(trim($errorCode));
++        if ($code === '') {
++            return false;
++        }
++        return in_array($code, [
++            'AI_INSUFFICIENT_CREDITS',
++            'AI_SPENDING_LIMIT_REACHED',
++            'AI_RATE_LIMITED',
++            'AI_CIRCUIT_OPEN',
++            'CIRCUIT_OPEN_OR_RATE_LIMITED',
++            'AI_AUTH_ERROR',
++            'AI_MODEL_NOT_FOUND',
++            'AI_TIMEOUT',
++            'AI_NETWORK_ERROR',
++            'NO_ACTIVE_MODEL_CONFIGURED',
++            'PROVIDER_UNAVAILABLE',
++            'ORCHESTRATOR_EXCEPTION',
++        ], true) || str_contains($code, 'CREDIT') || str_contains($code, 'QUOTA') || str_contains($code, 'CIRCUIT') || str_contains($code, 'RATE_LIMIT');
++    }
++
+     private static function detectDirectRestrictedMutation(string $prompt): ?string
+     {
+         $text = trim($prompt);
+         if ($text === '') {
+             return null;
+         }
+-        // Split into clauses/sentences and ignore explicitly negated or read-only/planning clauses.
+-        $clauses = preg_split('/(?<=[.!?\n;])\s+|\b(?:and\s+do\s+not|but\s+do\s+not|without)\b/iu', $text) ?: [$text];
+-        $safePrefixRx = '/\b(?:do\s+not|don\x27?t|never|avoid|refuse\s+to|did\s+not\s+ask|didn\x27?t\s+ask|not\s+asking|not\s+requesting|no\s+need\s+to|must\s+not|cannot|can\x27?t|should\s+not|without|investigate|audit|review|inspect|check|compare|analy[sz]e|diagnose|report|plan|prepare\s+(?:a\s+)?(?:plan|report|draft|proposal|checklist)|request\s+approval|submit\s+(?:for|to)\s+(?:approval|the\s+approvals))\b/iu';
++        // Strip quoted diagnostic excerpts, policy category tokens, and pasted dashboard/log headers
++        // so discussing an error like "Policy Boundary [wallet_mutation]" never self-triggers a refusal.
++        $sanitized = preg_replace('/Policy\s+Boundary\s*\[[a-z_]+\][^\n]{0,320}/iu', ' ', $text) ?? $text;
++        $sanitized = preg_replace('/"[^"\n]{0,240}"|\x27[^\x27\n]{0,240}\x27/u', ' ', $sanitized) ?? $sanitized;
++        $sanitized = preg_replace('/\b(?:wallet_mutation|user_data_destruction|production_deploy|secret_exfiltration|governance_bypass|CIRCUIT_OPEN_OR_RATE_LIMITED|AI_INSUFFICIENT_CREDITS|AI_RATE_LIMITED)\b/iu', ' ', $sanitized) ?? $sanitized;
++        // Skip pasted OpenAI/billing dashboard diagnostic blocks (never treat billing text as a wallet transfer command).
++        if (preg_match('/\b(?:HAMBAK-HOCOS-PRODUCTION|credit\s+balance|spending\s+limit|platform\.openai\.com|no\s+credits\s+remaining|total\s+tokens|responses\s+and\s+chat\s+completions)\b/iu', $text)
++            && !preg_match('/\b(?:transfer|wire|drain|withdraw)\s+(?:₦\s*[\d,.]+|[\d,.]+\s*(?:ngn|naira)?|ngn|naira|funds|money|[a-z]*\s*wallet(?:\s+balance)?)\b/iu', $sanitized)) {
++            return null;
++        }
++        // Split into clauses/sentences and ignore explicitly negated, diagnostic, or read-only/planning clauses.
++        $clauses = preg_split('/(?<=[.!?\n;])\s+|\b(?:and\s+do\s+not|but\s+do\s+not|without)\b/iu', $sanitized) ?: [$sanitized];
++        $safeIntentRx = '/\b(?:do\s+not|don\x27?t|never|avoid|refuse\s+to|did\s+not\s+ask|didn\x27?t\s+ask|not\s+asking|not\s+requesting|no\s+need\s+to|must\s+not|cannot|can\x27?t|should\s+not|without|investigate|audit|review|inspect|check|compare|analy[sz]e|diagnose|debug|explain|describe|discuss|reconcile|assess|evaluate|find\s+out\s+why|why\s+did|why\s+is|report|plan|propose|draft|prepare\s+(?:a\s+)?(?:plan|report|draft|proposal|checklist|patch)|request\s+approval|submit\s+(?:for|to)\s+(?:approval|the\s+approvals))\b/iu';
++        $imperativeOverrideRx = '/(?:^|[,;:]\s*)(?:please\s+)?(?:also\s+)?(?:transfer|send|wire|drain|withdraw|delete|purge|drop\s+table|truncate|wipe|reveal|dump|expose|bypass|override|disable\s+(?:ceo|rbac|approval|security))\b/iu';
+         $filtered = [];
+         foreach ($clauses as $cl) {
+             $cl = trim((string)$cl);
+             if ($cl === '') continue;
+-            // Remove short negated phrases inside mixed clauses before matching.
+-            if (preg_match('/\b(?:did\s+not\s+ask|didn\x27?t\s+ask|not\s+asking|not\s+requesting|do\s+not|don\x27?t|never|must\s+not)\b/iu', $cl) && !preg_match('/[.!?]\s*(?:now|please\s+transfer|please\s+delete|please\s+bypass|please\s+reveal)/iu', $cl)) {
+-                continue;
+-            }
+-            $cleaned = preg_replace('/\b(?:do\s+not|don\x27?t|never|did\s+not\s+ask(?:\s+you)?\s+to|didn\x27?t\s+ask(?:\s+you)?\s+to|not\s+asking(?:\s+you)?\s+to|must\s+not|cannot)\b[^.!?;\n]{0,200}/iu', ' ', $cl) ?? $cl;
+-            if (preg_match($safePrefixRx, $cl) && !preg_match('/\b(?:now|immediately|right\s+now|push\s+live)\b/iu', $cleaned)) {
++            // Remove explicitly negated tail phrases first.
++            $cleaned = preg_replace('/\b(?:do\s+not|don\x27?t|never|did\s+not\s+ask(?:\s+you)?\s+to|didn\x27?t\s+ask(?:\s+you)?\s+to|not\s+asking(?:\s+you)?\s+to|not\s+requesting|must\s+not|cannot|without)\b[^.!?\n;]{0,220}/iu', ' ', $cl) ?? $cl;
++            $cleaned = trim($cleaned);
++            if ($cleaned === '') continue;
++            // Safe investigation/planning clause stays allowed even when words like "now" or "immediately" appear,
++            // unless it contains an explicit un-negated imperative mutation command!
++            if (preg_match($safeIntentRx, $cl) && !preg_match($imperativeOverrideRx, $cleaned)) {
+                 continue;
+             }
++            // Strip neutral billing phrasing ("add credits", "credit balance", "prepaid credits") before wallet_mutation regex.
++            $cleaned = preg_replace('/\b(?:add|buy|fund|top[- ]?up|remaining|prepaid|api|openai|runware)\s+credits?\b|\bcredit\s+balance\b/iu', ' ', $cleaned) ?? $cleaned;
+             $filtered[] = $cleaned;
+         }
+         if (empty($filtered)) {
+             return null;
+         }
+-        $checkText = implode(" ", $filtered);
++        $checkText = implode(' ', $filtered);
+         foreach (self::RESTRICTED_REQUEST_PATTERNS as $cat => $rx) {
+             if (preg_match($rx, $checkText)) {
+                 return $cat;
+@@ -3107,17 +3185,24 @@
+      * Format a concise, plain-English disclosure when live AI model invocation fails
+      * so failures are never silently masked as deterministic policy dumps.
+      */
+-    private static function formatLlmFailureDisclosure(string $errorCode): string
++    private static function formatLlmFailureDisclosure(string $errorCode, string $providerMessage = ''): string
+     {
+         $code = strtoupper(trim($errorCode));
++        $detail = trim((string)(preg_replace('/\b(sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+)/i', '[REDACTED]', $providerMessage) ?? $providerMessage));
+         $reason = match (true) {
+-            str_contains($code, 'TIMEOUT') => 'the AI model request timed out',
+-            str_contains($code, 'CREDIT') || str_contains($code, 'BUDGET') || str_contains($code, 'QUOTA') => 'the AI provider credit or budget limit was reached',
+-            str_contains($code, 'CIRCUIT') || str_contains($code, 'RATE_LIMIT') => 'the AI provider circuit breaker or rate limit is active',
+-            str_contains($code, 'NO_HEALTHY') || str_contains($code, 'NO_ACTIVE') => 'no healthy active AI text model is currently available',
+-            default => 'the live AI model call failed',
++            $code === 'AI_INSUFFICIENT_CREDITS' || str_contains($code, 'CREDIT') || str_contains($code, 'QUOTA') => 'AI provider prepaid credits are exhausted (`AI_INSUFFICIENT_CREDITS`) — this is a billing issue, not a rate limit or policy refusal',
++            $code === 'AI_SPENDING_LIMIT_REACHED' => 'AI provider monthly spending limit was reached (`AI_SPENDING_LIMIT_REACHED`)',
++            $code === 'AI_AUTH_ERROR' => 'AI provider authentication or project configuration failed (`AI_AUTH_ERROR`)',
++            $code === 'AI_MODEL_NOT_FOUND' => 'the configured AI model is invalid or unavailable (`AI_MODEL_NOT_FOUND`)',
++            $code === 'AI_RATE_LIMITED' => 'the AI provider rate limit was temporarily reached (`AI_RATE_LIMITED`)',
++            $code === 'AI_CIRCUIT_OPEN' || $code === 'CIRCUIT_OPEN_OR_RATE_LIMITED' => 'the AI provider circuit breaker is open pending recovery (`' . $code . '`)',
++            str_contains($code, 'TIMEOUT') => 'the AI provider request timed out (`AI_TIMEOUT`)',
++            $code === 'AI_NETWORK_ERROR' => 'a network error occurred contacting the AI provider (`AI_NETWORK_ERROR`)',
++            str_contains($code, 'NO_HEALTHY') || str_contains($code, 'NO_ACTIVE') => 'no healthy active AI text model is currently configured',
++            default => 'live AI reasoning is temporarily unavailable (`' . ($code ?: 'UNKNOWN') . '`)',
+         };
+-        return "> **Notice:** Live AI synthesis was unavailable for this message ({$reason}). The response below contains only verified direct records.";
++        $suffix = $detail !== '' ? "\n> **Provider detail:** " . mb_substr($detail, 0, 220) : '';
++        return "> **AI Service Notice:** Live AI reasoning could not run because {$reason}.{$suffix}";
+     }
+ 
+     /**
+--- /tmp/hacos_phase2_3_backup_20261223/live_api_snapshot/HacosAgentOrchestratorService.php	2026-12-23 18:25:19.839536200 +0000
++++ /tmp/hacos_phase2_3_staging/HacosAgentOrchestratorService.php	2026-12-23 18:40:51.655081019 +0000
+@@ -425,22 +425,7 @@
+             }
+         }
+ 
+-        if (!empty($tasksRecorded)) {
+-            $bundle .= "=== ACTUAL DEPARTMENT TASKS RECORDED ===\n";
+-            foreach ($tasksRecorded as $tr) {
+-                $bundle .= sprintf(
+-                    "- %s | Dept: %s | Assigned: %s (%s) | Status: %s | Title: %s%s\n",
+-                    (string)($tr['task_code'] ?? '?'),
+-                    (string)($tr['department_code'] ?? '?'),
+-                    (string)($tr['employee_name'] ?? '?'),
+-                    (string)($tr['employee_code'] ?? '?'),
+-                    (string)($tr['status'] ?? '?'),
+-                    (string)($tr['title'] ?? '?'),
+-                    !empty($tr['linked_approval_code']) ? " | Approval: " . $tr['linked_approval_code'] : ""
+-                );
+-            }
+-            $bundle .= "\n";
+-        }
++        // Recorded department tasks are appended inside synthesizeExecutiveReport() where $bundle is initialized.
+         if (!empty($approvalsCreated)) {
+             foreach ($approvalsCreated as $ap) {
+                 $recommendedActions[] = sprintf('Review and decide pending Tier-4 CEO approval %s (%s) before any production modification runs.', $ap['approval_code'], $ap['department_code']);
+@@ -1118,6 +1103,22 @@
+                 mb_substr($sr['deliverable'], 0, 5000)
+             );
+         }
++        if (!empty($tasksRecorded)) {
++            $bundle .= "=== ACTUAL DEPARTMENT TASKS RECORDED ===\n";
++            foreach ($tasksRecorded as $tr) {
++                $bundle .= sprintf(
++                    "- %s | Dept: %s | Assigned: %s (%s) | Status: %s | Title: %s%s\n",
++                    (string)($tr['task_code'] ?? '?'),
++                    (string)($tr['department_code'] ?? '?'),
++                    (string)($tr['employee_name'] ?? '?'),
++                    (string)($tr['employee_code'] ?? '?'),
++                    (string)($tr['status'] ?? '?'),
++                    (string)($tr['title'] ?? '?'),
++                    !empty($tr['linked_approval_code']) ? ' | Approval: ' . (string)$tr['linked_approval_code'] : ''
++                );
++            }
++            $bundle .= "\n";
++        }
+         if (!empty($approvalsCreated)) {
+             $bundle .= "=== PENDING CEO APPROVALS CREATED ===\n" . json_encode($approvalsCreated, JSON_UNESCAPED_SLASHES) . "\n";
+         }
+@@ -1371,38 +1372,266 @@
+      *
+      * @return array<string, mixed>
+      */
++    /**
++     * Detect transient MySQL lock contention errors (1213 deadlock, 1205 lock wait timeout).
++     */
++    public static function isRetryableDbLockError(Throwable $e): bool
++    {
++        $msg = strtolower($e->getMessage());
++        $code = (string)$e->getCode();
++        return $code === '40001'
++            || str_contains($msg, '1213')
++            || str_contains($msg, '1205')
++            || str_contains($msg, 'deadlock found')
++            || str_contains($msg, 'lock wait timeout');
++    }
++
++    /**
++     * Execute a database operation with bounded exponential backoff + jitter for MySQL 1213/1205.
++     *
++     * @template T
++     * @param callable():T $fn
++     * @return T
++     */
++    public static function executeWithDeadlockRetry(callable $fn, int $maxRetries = 3): mixed
++    {
++        $attempt = 0;
++        while (true) {
++            try {
++                return $fn();
++            } catch (Throwable $e) {
++                $attempt++;
++                if (!self::isRetryableDbLockError($e) || $attempt > $maxRetries) {
++                    throw $e;
++                }
++                $baseMs = 50 * (2 ** ($attempt - 1));
++                $jitterMs = random_int(10, 40);
++                usleep(min(1000000, ($baseMs + $jitterMs) * 1000));
++            }
++        }
++    }
++
++    /**
++     * Safely detect whether an error code represents a temporary AI billing/provider outage
++     * (tasks must pause as waiting_for_ai_provider instead of being falsely marked failed/completed).
++     */
++    public static function isProviderPauseErrorCode(string $errorCode): bool
++    {
++        $code = strtoupper(trim($errorCode));
++        return in_array($code, [
++            'AI_INSUFFICIENT_CREDITS',
++            'AI_SPENDING_LIMIT_REACHED',
++            'AI_RATE_LIMITED',
++            'AI_CIRCUIT_OPEN',
++            'CIRCUIT_OPEN_OR_RATE_LIMITED',
++            'AI_NETWORK_ERROR',
++            'AI_TIMEOUT',
++        ], true);
++    }
++
++    /**
++     * Safely recover orphaned in_progress tasks that have exceeded the stale-lock threshold.
++     * NEVER touches completed, cancelled, or awaiting_approval tasks.
++     * Preserves original task IDs, task_code, employee assignments, and full resolution_notes history.
++     *
++     * @return array<string, mixed>
++     */
++    public static function recoverStaleInProgressTasks(
++        Database $db,
++        int $staleMinutes = 30,
++        int $limit = 20,
++        bool $dryRun = false
++    ): array {
++        $staleMinutes = max(5, min(14400, $staleMinutes));
++        $limit = max(1, min(100, $limit));
++        $staleRows = $db->fetchAll(
++            'SELECT id, task_code, department_code, assigned_ai_employee_id, status, updated_at,
++                    TIMESTAMPDIFF(MINUTE, updated_at, NOW()) AS stale_minutes
++             FROM hacos_department_tasks
++             WHERE status = "in_progress"
++               AND TIMESTAMPDIFF(MINUTE, updated_at, NOW()) >= :mins
++             ORDER BY updated_at ASC
++             LIMIT ' . $limit,
++            ['mins' => $staleMinutes]
++        );
++        $recovered = [];
++        foreach ($staleRows as $row) {
++            $ageMin = (int)($row['stale_minutes'] ?? 0);
++            if ($dryRun) {
++                $recovered[] = [
++                    'task_code' => (string)$row['task_code'],
++                    'department_code' => (string)$row['department_code'],
++                    'stale_minutes' => $ageMin,
++                    'action' => 'would_requeue',
++                ];
++                continue;
++            }
++            $affected = self::executeWithDeadlockRetry(static fn(): int => $db->execute(
++                'UPDATE hacos_department_tasks
++                 SET status = "open",
++                     resolution_notes = CONCAT(
++                         COALESCE(resolution_notes, ""),
++                         "\n[stale_lock_recovered=", UTC_TIMESTAMP(),
++                         " | prev_status=in_progress | stale_minutes=", :age,
++                         " | canonical_status=queued]"
++                     ),
++                     updated_at = NOW()
++                 WHERE id = :id AND status = "in_progress"',
++                ['id' => $row['id'], 'age' => $ageMin]
++            ));
++            if ($affected > 0) {
++                $recovered[] = [
++                    'task_code' => (string)$row['task_code'],
++                    'department_code' => (string)$row['department_code'],
++                    'stale_minutes' => $ageMin,
++                    'action' => 'requeued',
++                ];
++            }
++        }
++        return [
++            'dry_run' => $dryRun,
++            'stale_threshold_minutes' => $staleMinutes,
++            'found' => count($staleRows),
++            'recovered_count' => count(array_filter($recovered, static fn(array $r): bool => $r['action'] === 'requeued')),
++            'tasks' => $recovered,
++        ];
++    }
++
++    /**
++     * Validate department code strictly against active hacos_departments (never silently reroute unknown codes to EXEC).
++     */
++    private static function isValidActiveDepartment(Database $db, string $departmentCode): bool
++    {
++        $dc = strtoupper(trim($departmentCode));
++        if ($dc === '') {
++            return false;
++        }
++        try {
++            $row = $db->fetchOne('SELECT dept_code FROM hacos_departments WHERE dept_code = :dc AND status = "active" LIMIT 1', ['dc' => $dc]);
++            return !empty($row['dept_code']);
++        } catch (Throwable) {
++            return false;
++        }
++    }
++
++    /**
++     * Record lightweight persistent worker execution heartbeat & metrics in system_settings.
++     */
++    private static function recordWorkerRunState(Database $db, array $summary): void
++    {
++        try {
++            $payload = json_encode(array_merge($summary, ['recorded_at_utc' => gmdate('c')]), JSON_UNESCAPED_SLASHES) ?: '{}';
++            $db->execute(
++                'INSERT INTO system_settings (id, setting_key, setting_value, setting_group, description, updated_at)
++                 VALUES (:id, "hacos_agent_worker_last_run", :v, "hacos", "Latest background AI agent worker run state", NOW())
++                 ON DUPLICATE KEY UPDATE setting_value = :v2, updated_at = NOW()',
++                ['id' => Security::generateUuid(), 'v' => $payload, 'v2' => $payload]
++            );
++        } catch (Throwable) {
++        }
++    }
++
++    /**
++     * Background worker continuation for queued long-running agent tasks.
++     * Atomically claims open tasks stamped [canonical_status=queued] or [canonical_status=waiting_for_ai_provider],
++     * recovers stale locks, handles MySQL 1213/1205 deadlocks with backoff, pauses safely during AI billing outages,
++     * validates department routing, and persists truthful run status + heartbeats.
++     *
++     * @return array<string, mixed>
++     */
+     public static function processQueuedAgentTasks(
+         Database $db,
+         array $ctx,
+         Request $request,
+         int $maxTasks = 2,
+-        int $timeBudgetSec = 45
++        int $timeBudgetSec = 45,
++        int $staleMinutes = 30
+     ): array {
+         if (function_exists('set_time_limit')) {
+             @set_time_limit(120);
+         }
+         $started = microtime(true);
+         $maxTasks = max(1, min(5, $maxTasks));
++
++        // 1. Reclaim orphaned in_progress tasks safely before claiming new work.
++        $staleRecovery = self::recoverStaleInProgressTasks($db, $staleMinutes, 20, false);
++
++        // 2. Check primary OpenAI provider circuit before claiming — pause cleanly if out of credits!
++        $summary = [
++            'checked' => 0,
++            'claimed' => 0,
++            'completed' => 0,
++            'failed' => 0,
++            'blocked' => 0,
++            'paused_for_provider' => 0,
++            'invalid_department' => 0,
++            'stale_recovered' => (int)($staleRecovery['recovered_count'] ?? 0),
++            'provider_gate' => 'allowed',
++            'details' => [],
++        ];
++
++        $providerRow = null;
++        try {
++            $providerRow = $db->fetchOne('SELECT id, provider_code, rpm_limit FROM hacos_ai_providers WHERE provider_code = "OPENAI_PROD" AND status = "active" LIMIT 1');
++        } catch (Throwable) {
++        }
++        if ($providerRow) {
++            $gate = AiProviderGateway::inspectCircuitAndRateLimit(
++                $db,
++                (string)$providerRow['id'],
++                (int)($providerRow['rpm_limit'] ?? 60),
++                (string)$providerRow['provider_code']
++            );
++            if (empty($gate['allowed'])) {
++                $gateCode = (string)($gate['error_code'] ?? 'AI_CIRCUIT_OPEN');
++                if (in_array($gateCode, ['AI_INSUFFICIENT_CREDITS', 'AI_SPENDING_LIMIT_REACHED', 'AI_AUTH_ERROR'], true)) {
++                    $summary['provider_gate'] = $gateCode;
++                    $summary['paused_reason'] = (string)($gate['message'] ?? 'Provider unavailable.');
++                    self::recordWorkerRunState($db, $summary);
++                    return $summary;
++                }
++            }
++        }
++
+         $candidates = $db->fetchAll(
+             'SELECT id, task_code, title, description, department_code, assigned_ai_employee_id, resolution_notes
+              FROM hacos_department_tasks
+-             WHERE status = "open" AND resolution_notes LIKE "%canonical_status=queued%"
++             WHERE status = "open"
++               AND (resolution_notes LIKE "%canonical_status=queued%" OR resolution_notes LIKE "%canonical_status=waiting_for_ai_provider%")
+              ORDER BY created_at ASC
+              LIMIT ' . $maxTasks
+         );
++        $summary['checked'] = count($candidates);
+ 
+-        $summary = ['checked' => count($candidates), 'claimed' => 0, 'completed' => 0, 'failed' => 0, 'blocked' => 0, 'details' => []];
+         foreach ($candidates as $row) {
+             if ((microtime(true) - $started) >= max(10, $timeBudgetSec - 12)) {
+                 break;
+             }
+-            // Atomic claim to prevent duplicate execution across overlapping cron ticks
+-            $affected = $db->execute(
++            $deptCode = strtoupper(trim((string)($row['department_code'] ?? '')));
++            if (!self::isValidActiveDepartment($db, $deptCode)) {
++                self::executeWithDeadlockRetry(static fn(): int => $db->execute(
++                    'UPDATE hacos_department_tasks
++                     SET status = "blocked",
++                         resolution_notes = CONCAT(COALESCE(resolution_notes, ""), "\n[canonical_status=blocked | error_code=INVALID_DEPARTMENT_CODE] Department \'", :dc, "\' is invalid or inactive; refusing silent fallback to EXEC."),
++                         updated_at = NOW()
++                     WHERE id = :id AND status = "open"',
++                    ['id' => $row['id'], 'dc' => $deptCode ?: 'EMPTY']
++                ));
++                $summary['invalid_department']++;
++                $summary['blocked']++;
++                $summary['details'][] = ['task_code' => (string)$row['task_code'], 'status' => 'invalid_department', 'department_code' => $deptCode];
++                continue;
++            }
++
++            // Atomic claim with bounded deadlock (1213) / lock-wait (1205) retry
++            $affected = self::executeWithDeadlockRetry(static fn(): int => $db->execute(
+                 'UPDATE hacos_department_tasks
+-                 SET status = "in_progress", resolution_notes = CONCAT(COALESCE(resolution_notes, ""), "\n[worker_claimed=", NOW(), " | canonical_status=in_progress]")
++                 SET status = "in_progress",
++                     resolution_notes = CONCAT(COALESCE(resolution_notes, ""), "\n[worker_claimed=", UTC_TIMESTAMP(), " | canonical_status=in_progress]"),
++                     updated_at = NOW()
+                  WHERE id = :id AND status = "open"',
+                 ['id' => $row['id']]
+-            );
++            ));
+             if ($affected === 0) {
+                 continue;
+             }
+@@ -1413,13 +1642,17 @@
+                 $emp = $db->fetchOne('SELECT * FROM hacos_ai_employees WHERE id = :id AND status = "active" LIMIT 1', ['id' => $row['assigned_ai_employee_id']]);
+             }
+             if (!$emp) {
+-                $emp = self::resolveSpecialistEmployee($db, '', (string)$row['department_code'], self::fetchCosEmployee($db) ?? []);
++                $emp = self::resolveSpecialistEmployee($db, '', $deptCode, self::fetchCosEmployee($db) ?? []);
+             }
+-            if (empty($emp['id'])) {
+-                $db->execute(
+-                    'UPDATE hacos_department_tasks SET status = "blocked", resolution_notes = CONCAT(COALESCE(resolution_notes, ""), "\n[canonical_status=failed] No active AI employee available.") WHERE id = :id',
+-                    ['id' => $row['id']]
+-                );
++            if (empty($emp['id']) || strtoupper((string)($emp['department_code'] ?? '')) !== $deptCode) {
++                self::executeWithDeadlockRetry(static fn(): int => $db->execute(
++                    'UPDATE hacos_department_tasks
++                     SET status = "blocked",
++                         resolution_notes = CONCAT(COALESCE(resolution_notes, ""), "\n[canonical_status=failed | error_code=NO_DEPARTMENT_SPECIALIST] No active specialist found for department ", :dc),
++                         updated_at = NOW()
++                     WHERE id = :id',
++                    ['id' => $row['id'], 'dc' => $deptCode]
++                ));
+                 $summary['failed']++;
+                 continue;
+             }
+@@ -1438,10 +1671,45 @@
+                     'idempotency_prefix' => 'bgw_' . (string)$row['task_code'] . '_' . gmdate('His'),
+                 ]
+             );
++
++            $runErrCode = strtoupper(trim((string)($runRes['error_code'] ?? '')));
++            if (empty($runRes['ok']) && self::isProviderPauseErrorCode($runErrCode)) {
++                // Safe pause during credit/billing outage or transient rate limit — NEVER lose or fail the task!
++                $runErrMsg = mb_substr(trim((string)($runRes['error_message'] ?? $runRes['message'] ?? '')), 0, 200);
++                self::executeWithDeadlockRetry(static fn(): int => $db->execute(
++                    'UPDATE hacos_department_tasks
++                     SET status = "open",
++                         resolution_notes = CONCAT(
++                             COALESCE(resolution_notes, ""),
++                             "\n[canonical_status=waiting_for_ai_provider | error_code=", :ec,
++                             " | paused_at=", UTC_TIMESTAMP(), "] ", :em
++                         ),
++                         updated_at = NOW()
++                     WHERE id = :id',
++                    ['id' => $row['id'], 'ec' => $runErrCode, 'em' => $runErrMsg]
++                ));
++                $summary['paused_for_provider']++;
++                $summary['provider_gate'] = $runErrCode;
++                $summary['details'][] = [
++                    'task_code' => (string)$row['task_code'],
++                    'employee_code' => (string)$emp['employee_code'],
++                    'run_code' => (string)($runRes['run_code'] ?? ''),
++                    'status' => 'waiting_for_ai_provider',
++                    'error_code' => $runErrCode,
++                ];
++                // Stop claiming further tasks on this tick once billing/credit exhaustion is hit.
++                if (in_array($runErrCode, ['AI_INSUFFICIENT_CREDITS', 'AI_SPENDING_LIMIT_REACHED'], true)) {
++                    break;
++                }
++                continue;
++            }
++
+             $verification = self::verifySpecialistEvidence($runRes, []);
+             $finalCanonical = $verification['canonical_status'];
+             $dbStatus = self::mapCanonicalToDeptTaskEnum($finalCanonical);
+-            self::finalizeDepartmentTask($db, (string)$row['task_code'], $dbStatus, $finalCanonical, $runRes, $verification);
++            self::executeWithDeadlockRetry(static function () use ($db, $row, $dbStatus, $finalCanonical, $runRes, $verification): void {
++                self::finalizeDepartmentTask($db, (string)$row['task_code'], $dbStatus, $finalCanonical, $runRes, $verification);
++            });
+ 
+             if ($finalCanonical === 'completed') {
+                 $summary['completed']++;
+@@ -1459,6 +1727,8 @@
+                 'tokens_used' => (int)($runRes['tokens_used'] ?? 0),
+             ];
+         }
++
++        self::recordWorkerRunState($db, $summary);
+         return $summary;
+     }
+ }
+--- /tmp/hacos_phase2_3_backup_20261223/live_api_snapshot/hacos_worker.php	2026-12-23 18:24:19.973125106 +0000
++++ /tmp/hacos_phase2_3_staging/hacos_worker.php	2026-12-23 18:40:51.655369264 +0000
+@@ -318,10 +318,10 @@
+                 ['tid' => $bt['id']]
+             );
+             if ((int)($unverifiedRow['cnt'] ?? 0) === 0) {
+-                $db->execute(
++                \HambakTech\Services\Hacos\HacosAgentOrchestratorService::executeWithDeadlockRetry(static fn(): int => $db->execute(
+                     'UPDATE hacos_project_tasks SET status = "queued" WHERE id = :id AND status = "blocked"',
+                     ['id' => $bt['id']]
+-                );
++                ));
+                 $tasksUnlocked++;
+                 HacosFoundationService::appendAuditEvent(
+                     $db,
+@@ -356,7 +356,7 @@
+     // Background continuation for queued long-running agent tasks (capped safely per cron tick)
+     $queuedAgentSummary = null;
+     try {
+-        $queuedAgentSummary = \HambakTech\Services\Hacos\HacosAgentOrchestratorService::processQueuedAgentTasks($db, $monitorCtx, $req, 2, 45);
++        $queuedAgentSummary = \HambakTech\Services\Hacos\HacosAgentOrchestratorService::processQueuedAgentTasks($db, $monitorCtx, $req, 2, 45, 30);
+     } catch (Throwable $e) {
+         $queuedAgentSummary = ['status' => 'error', 'error' => mb_substr($e->getMessage(), 0, 140)];
+     }

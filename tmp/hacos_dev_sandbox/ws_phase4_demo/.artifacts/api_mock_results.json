@@ -1,0 +1,86 @@
+{
+  "passed": 7,
+  "total": 7,
+  "results": [
+    [
+      "200_healthy",
+      "PASS",
+      {
+        "ok": true,
+        "status": "ok",
+        "http_status": 200,
+        "attempts": 1,
+        "error_code": null
+      }
+    ],
+    [
+      "401_auth_redacted",
+      "PASS",
+      {
+        "ok": false,
+        "error_code": "AI_AUTH_ERROR",
+        "http_status": 401,
+        "attempts": 1,
+        "retryable": false,
+        "message": "{\"error\":{\"message\":\"Invalid key [REDACTED]\"}}"
+      }
+    ],
+    [
+      "402_no_credits_no_retry",
+      "PASS",
+      {
+        "ok": false,
+        "error_code": "AI_INSUFFICIENT_CREDITS",
+        "http_status": 402,
+        "attempts": 1,
+        "retryable": false,
+        "message": "{\"error\":{\"message\":\"You have no credits remaining. Add credits to continue.\"}}"
+      }
+    ],
+    [
+      "429_retry_after_recovers",
+      "PASS",
+      {
+        "ok": true,
+        "status": "ok",
+        "http_status": 200,
+        "attempts": 2,
+        "error_code": null
+      }
+    ],
+    [
+      "503_bounded_retry_recovers",
+      "PASS",
+      {
+        "ok": true,
+        "status": "ok",
+        "http_status": 200,
+        "attempts": 3,
+        "error_code": null
+      }
+    ],
+    [
+      "malformed_json_rejected",
+      "PASS",
+      {
+        "ok": false,
+        "error_code": "AI_INVALID_RESPONSE",
+        "http_status": 200,
+        "attempts": 1,
+        "message": "Malformed JSON response."
+      }
+    ],
+    [
+      "timeout_handled",
+      "PASS",
+      {
+        "ok": false,
+        "error_code": "AI_TIMEOUT",
+        "http_status": 0,
+        "attempts": 1,
+        "retryable": true,
+        "message": "Upstream timeout."
+      }
+    ]
+  ]
+}

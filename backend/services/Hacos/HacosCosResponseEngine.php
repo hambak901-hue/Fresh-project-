@@ -298,7 +298,7 @@ class HacosCosResponseEngine
         $aiRows = [];
         $aiActiveByDept = [];
         try {
-            $aiRows = $db->fetchAll('SELECT id, employee_code, display_name, job_title, department_code, position_id, status FROM hacos_ai_employees ORDER BY department_code ASC, display_name ASC');
+            $aiRows = $db->fetchAll('SELECT id, employee_code, display_name, job_title, department_code, position_id, is_department_head, status FROM hacos_ai_employees ORDER BY department_code ASC, display_name ASC');
             foreach ($aiRows as $ar) {
                 if (strtolower((string)($ar['status'] ?? '')) === 'active') {
                     $dc = strtoupper((string)($ar['department_code'] ?? ''));
@@ -431,6 +431,7 @@ class HacosCosResponseEngine
             'human_suspended_count' => $humanSuspended,
             'human_active' => $humanActive,
             'ai_active_count' => count($aiActive),
+            'ai_heads_count' => count(array_filter($aiActive, static fn(array $r): bool => !empty($r['is_department_head']))),
             'ai_active' => $aiActive,
             'ai_total_count' => count($aiRows),
             'positions_total' => count($posRows),
@@ -458,6 +459,21 @@ class HacosCosResponseEngine
         $walletLiability = self::scalarFloat($db, 'SELECT COALESCE(SUM(wallet_balance), 0) AS val FROM users WHERE status = "active"');
         $totalCustomerAccounts = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM users');
         $activeFundedUsers = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM users WHERE status = "active" AND wallet_balance > 0');
+        $totalWallets = $totalCustomerAccounts;
+        $positiveWallets = $activeFundedUsers;
+        $zeroWallets = 0;
+        $negativeWallets = 0;
+        try {
+            $wRow = $db->fetchOne('SELECT COUNT(*) AS total, SUM(CASE WHEN balance > 0 THEN 1 ELSE 0 END) AS pos, SUM(CASE WHEN balance = 0 THEN 1 ELSE 0 END) AS zr, SUM(CASE WHEN balance < 0 THEN 1 ELSE 0 END) AS neg, COALESCE(SUM(balance), 0) AS bal FROM wallets');
+            if ($wRow) {
+                $totalWallets = (int)($wRow['total'] ?? 0);
+                $positiveWallets = (int)($wRow['pos'] ?? 0);
+                $zeroWallets = (int)($wRow['zr'] ?? 0);
+                $negativeWallets = (int)($wRow['neg'] ?? 0);
+                $walletLiability = (float)($wRow['bal'] ?? $walletLiability);
+            }
+        } catch (Throwable) {
+        }
 
         $txTotal = 0;
         $txCompleted = 0;
@@ -555,13 +571,22 @@ class HacosCosResponseEngine
         }
 
         return [
+            'snapshot_utc' => gmdate('c'),
             'wallet_liability_ngn' => $walletLiability,
+            'total_wallets' => $totalWallets,
+            'wallet_count' => $totalWallets,
+            'positive_wallets' => $positiveWallets,
+            'zero_wallets' => $zeroWallets,
+            'negative_wallets' => $negativeWallets,
+            'bank_balance_verified' => false,
             'total_user_accounts' => $totalCustomerAccounts,
-            'funded_active_users' => $activeFundedUsers,
+            'funded_active_users' => $positiveWallets,
             'tx_total' => $txTotal,
             'tx_completed' => $txCompleted,
             'tx_pending' => $txPending,
             'tx_failed' => $txFailed,
+            'pending_tx_count' => $txPending,
+            'failed_tx_count' => $txFailed,
             'tx_volume_30d_ngn' => $txVolume30d,
             'tx_credits_30d_ngn' => $txCredits30d,
             'tx_debits_30d_ngn' => $txDebits30d,
@@ -788,8 +813,15 @@ class HacosCosResponseEngine
     {
         $replacements = [
             '/\bNO_ACTIVE_MODEL_CONFIGURED\b/i' => 'no active live language model',
-            '/\bCIRCUIT_OPEN_OR_RATE_LIMITED\b/i' => 'the AI text provider is temporarily paused',
-            '/\bAI_INSUFFICIENT_CREDITS\b/i' => 'insufficient AI provider credit',
+            '/\bCIRCUIT_OPEN_OR_RATE_LIMITED\b/i' => 'AI provider circuit breaker is open (check billing credits, spending limit, or rate limit)',
+            '/\bAI_INSUFFICIENT_CREDITS\b/i' => 'exhausted AI provider prepaid credits (billing top-up required)',
+            '/\bAI_SPENDING_LIMIT_REACHED\b/i' => 'AI provider monthly spending limit reached',
+            '/\bAI_AUTH_ERROR\b/i' => 'AI provider authentication or project configuration error',
+            '/\bAI_MODEL_NOT_FOUND\b/i' => 'configured AI model is unavailable or not found',
+            '/\bAI_RATE_LIMITED\b/i' => 'AI provider rate limit reached',
+            '/\bAI_CIRCUIT_OPEN\b/i' => 'AI provider circuit breaker is open pending recovery probe',
+            '/\bAI_TIMEOUT\b/i' => 'AI provider request timed out',
+            '/\bAI_NETWORK_ERROR\b/i' => 'network error contacting the AI provider',
             '/\bhacos_human_employees\b/i' => 'the HR employee register',
             '/\bhacos_ai_employees\b/i' => 'the AI staff register',
             '/\bhacos_positions\b/i' => 'the organisational positions chart',

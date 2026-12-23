@@ -1,0 +1,57 @@
+--- /app/applet/tmp/hacos_dev_sandbox/ws_phase4_demo/.baselines/HacosStatusBadge.tsx.orig	2026-12-23 18:20:21.506597594 +0000
++++ /app/applet/tmp/hacos_dev_sandbox/ws_phase4_demo/frontend_sandbox/src/components/hacos/HacosStatusBadge.tsx	2026-12-23 18:58:17.113457411 +0000
+@@ -1,6 +1,7 @@
+ /**
+  * @file src/components/hacos/HacosStatusBadge.tsx
+  * Consistent semantic status badges (light + dark contrast, single-line whitespace-nowrap).
++ * Phase 4 isolated demo adds accurate AI provider billing/outage badge helpers.
+  */
+ 
+ import React from 'react';
+@@ -20,6 +21,37 @@
+   slate: 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700',
+ };
+ 
++export interface AiProviderBadgeMeta {
++  label: string;
++  tone: HacosBadgeTone;
++  billingActionRequired: boolean;
++}
++
++export function resolveAiProviderStatusBadge(code?: string | null): AiProviderBadgeMeta {
++  const normalized = (code ?? '').trim().toUpperCase();
++  switch (normalized) {
++    case '':
++    case 'HEALTHY':
++    case 'OK':
++      return { label: 'Healthy', tone: 'emerald', billingActionRequired: false };
++    case 'AI_INSUFFICIENT_CREDITS':
++      return { label: 'Credits Exhausted', tone: 'red', billingActionRequired: true };
++    case 'AI_SPENDING_LIMIT_REACHED':
++      return { label: 'Spending Limit', tone: 'red', billingActionRequired: true };
++    case 'AI_AUTH_ERROR':
++      return { label: 'Auth Error', tone: 'red', billingActionRequired: false };
++    case 'AI_RATE_LIMITED':
++      return { label: 'Rate Limited', tone: 'amber', billingActionRequired: false };
++    case 'AI_CIRCUIT_OPEN':
++    case 'CIRCUIT_OPEN_OR_RATE_LIMITED':
++      return { label: 'Circuit Open', tone: 'amber', billingActionRequired: false };
++    case 'WAITING_FOR_AI_PROVIDER':
++      return { label: 'Waiting for AI', tone: 'indigo', billingActionRequired: false };
++    default:
++      return { label: 'Unavailable', tone: 'slate', billingActionRequired: false };
++  }
++}
++
+ export function HacosStatusBadge({ label, tone = 'slate' }: HacosStatusBadgeProps) {
+   return (
+     <span
+@@ -29,3 +61,8 @@
+     </span>
+   );
+ }
++
++export function AiProviderStatusBadge({ code }: { code?: string | null }) {
++  const meta = resolveAiProviderStatusBadge(code);
++  return <HacosStatusBadge label={meta.label} tone={meta.tone} />;
++}

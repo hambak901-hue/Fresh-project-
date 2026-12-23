@@ -1,0 +1,84 @@
+--- /tmp/hacos_phase4_backup_20261223/HacosAgentToolExecutor.php.orig	2026-12-23 18:24:32.820780113 +0000
++++ backend/services/Hacos/HacosAgentToolExecutor.php	2026-12-23 18:57:59.627093116 +0000
+@@ -32,6 +32,7 @@
+         'cron',
+         'routes',
+         'middleware',
++        'src',
+         'docs/HOCOS_KNOWLEDGE',
+     ];
+ 
+@@ -98,7 +99,7 @@
+         $base = ['search_knowledge', 'get_department_roster', 'get_department_performance_metrics', 'get_prior_project_context'];
+         $map = [
+             'EXEC' => ['get_finance_and_wallet_audit', 'get_telecom_pricing_audit', 'get_provider_audit', 'get_support_tickets', 'get_operations_backlog', 'get_system_performance_health', 'inspect_db_schema', 'query_readonly_sql', 'record_task_and_status', 'create_approval_request'],
+-            'DEV'  => ['list_source_files', 'read_source_file', 'search_source_code', 'get_provider_audit', 'inspect_db_schema', 'query_readonly_sql', 'get_system_performance_health', 'create_approval_request'],
++            'DEV'  => array_merge(['list_source_files', 'read_source_file', 'search_source_code', 'get_provider_audit', 'inspect_db_schema', 'query_readonly_sql', 'get_system_performance_health', 'create_approval_request'], HacosDevWorkspaceService::allToolNames()),
+             'API'  => ['list_source_files', 'read_source_file', 'search_source_code', 'get_provider_audit', 'inspect_db_schema', 'query_readonly_sql', 'get_system_performance_health', 'create_approval_request'],
+             'TECH' => ['get_system_performance_health', 'list_source_files', 'read_source_file', 'search_source_code', 'get_provider_audit', 'inspect_db_schema', 'query_readonly_sql', 'create_approval_request'],
+             'FIN'  => ['get_finance_and_wallet_audit', 'get_telecom_pricing_audit', 'get_provider_audit', 'inspect_db_schema', 'query_readonly_sql', 'create_approval_request'],
+@@ -169,6 +170,9 @@
+                 'get_prior_project_context' => self::toolGetPriorProjectContext($db, $args),
+                 'create_approval_request' => self::toolCreateApprovalRequest($db, $ctx, $aiEmployee, $args, $options),
+                 'record_task_and_status' => self::toolRecordTaskAndStatus($db, $ctx, $aiEmployee, $args, $options),
++                'dev_ws_list_files', 'dev_ws_read_file', 'dev_ws_write_file', 'dev_ws_patch_file',
++                'dev_ws_get_diff', 'dev_ws_run_check', 'dev_ws_save_artifact', 'dev_ws_record_qa_verdict'
++                    => HacosDevWorkspaceService::execute($aiEmployee, $toolName, $args),
+                 default => ['ok' => false, 'error_code' => 'UNKNOWN_TOOL', 'error' => "Unknown tool '{$toolName}'."],
+             };
+             $ok = !isset($payload['ok']) || !empty($payload['ok']);
+@@ -1477,6 +1481,54 @@
+                 ],
+                 ['department_code', 'status']
+             ),
++            'dev_ws_list_files' => self::fn(
++                'dev_ws_list_files',
++                'List files inside the isolated non-production DEV sandbox workspace (never live production).',
++                ['workspace_id' => ['type' => 'string'], 'subdir' => ['type' => 'string']],
++                []
++            ),
++            'dev_ws_read_file' => self::fn(
++                'dev_ws_read_file',
++                'Read a file inside the isolated DEV workspace (secret-redacted).',
++                ['workspace_id' => ['type' => 'string'], 'path' => ['type' => 'string'], 'start_line' => ['type' => 'integer'], 'max_lines' => ['type' => 'integer']],
++                ['path']
++            ),
++            'dev_ws_write_file' => self::fn(
++                'dev_ws_write_file',
++                'Create or overwrite a file strictly inside the isolated non-production DEV workspace.',
++                ['workspace_id' => ['type' => 'string'], 'path' => ['type' => 'string'], 'content' => ['type' => 'string']],
++                ['path', 'content']
++            ),
++            'dev_ws_patch_file' => self::fn(
++                'dev_ws_patch_file',
++                'Apply a targeted exact search/replace patch inside the isolated DEV workspace and return a unified diff.',
++                ['workspace_id' => ['type' => 'string'], 'path' => ['type' => 'string'], 'search' => ['type' => 'string'], 'replace' => ['type' => 'string']],
++                ['path', 'search', 'replace']
++            ),
++            'dev_ws_get_diff' => self::fn(
++                'dev_ws_get_diff',
++                'Return the unified diff and SHA-256 checksum for a modified file in the isolated DEV workspace.',
++                ['workspace_id' => ['type' => 'string'], 'path' => ['type' => 'string']],
++                ['path']
++            ),
++            'dev_ws_run_check' => self::fn(
++                'dev_ws_run_check',
++                'Run an allow-listed check (php_syntax, tsc_check, vite_build, api_mock_test, unit_test) inside the isolated workspace.',
++                ['workspace_id' => ['type' => 'string'], 'check' => ['type' => 'string'], 'path' => ['type' => 'string']],
++                ['check']
++            ),
++            'dev_ws_save_artifact' => self::fn(
++                'dev_ws_save_artifact',
++                'Save a verifiable development artifact manifest requiring concrete files_modified, diff_sha256, commands, and tests.',
++                ['workspace_id' => ['type' => 'string'], 'task_code' => ['type' => 'string'], 'files_inspected' => ['type' => 'array', 'items' => ['type' => 'string']], 'files_modified' => ['type' => 'array', 'items' => ['type' => 'string']], 'diff_sha256' => ['type' => 'string'], 'commands_executed' => ['type' => 'array', 'items' => ['type' => 'string']], 'tests' => ['type' => 'array', 'items' => ['type' => 'string']], 'build_status' => ['type' => 'string']],
++                ['task_code']
++            ),
++            'dev_ws_record_qa_verdict' => self::fn(
++                'dev_ws_record_qa_verdict',
++                'Independent QA verdict recorder (AIE-DEV-QA only; blocks self-approval and requires executed test evidence).',
++                ['workspace_id' => ['type' => 'string'], 'artifact_code' => ['type' => 'string'], 'verdict' => ['type' => 'string'], 'evidence_summary' => ['type' => 'string'], 'tests_executed' => ['type' => 'array', 'items' => ['type' => 'string']], 'defects_found' => ['type' => 'array', 'items' => ['type' => 'string']]],
++                ['artifact_code', 'verdict', 'evidence_summary']
++            ),
+         ];
+     }
+ }

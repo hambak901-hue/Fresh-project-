@@ -1,0 +1,43 @@
+{
+  "task_code": "TSK-DEV-DEMO-P4-001",
+  "coordinator": "AIDEV (MR CRIS)",
+  "requirement": "Add accurate AI provider billing/outage status classification helper (PHP), React status badge helper (TSX), and mock-tested API health adapter without modifying live production.",
+  "workspace_id": "ws_phase4_demo",
+  "files_inspected": [
+    "package.json",
+    "vite.config.ts",
+    "tsconfig.json",
+    "src/components/hacos/HacosStatusBadge.tsx",
+    "backend/services/Hacos/AiProviderGateway.php"
+  ],
+  "inspected_sha256": {
+    "package.json": "4bf99a0688278699",
+    "vite.config.ts": "5b2896ebef4d9807",
+    "tsconfig.json": "390904a2b004471a",
+    "src/components/hacos/HacosStatusBadge.tsx": "df93b3fd3d02d3f8",
+    "backend/services/Hacos/AiProviderGateway.php": "c0d57f2942cf3a4b"
+  },
+  "assignments": [
+    {
+      "employee": "AIE-DEV-BE / AIE-DEV-PHP",
+      "scope": "backend/services/Hacos/HacosProviderStatusHelper.php + syntax check + diff"
+    },
+    {
+      "employee": "AIE-DEV-FE / AIE-DEV-RCT",
+      "scope": "src/components/hacos/HacosStatusBadge.tsx + tsc --noEmit + vite build"
+    },
+    {
+      "employee": "AIE-DEV-INT",
+      "scope": "mocks/ai_provider_health_adapter.py + tests/test_api_mock.py (live localhost HTTP mock)"
+    },
+    {
+      "employee": "AIE-DEV-QA",
+      "scope": "Independent defect injection catch, fix re-verification, anti-self-approval check"
+    },
+    {
+      "employee": "AIE-DEV-DEP",
+      "scope": "Read-only deployment preparation manifest & rollback instructions"
+    }
+  ],
+  "live_production_touched": false
+}

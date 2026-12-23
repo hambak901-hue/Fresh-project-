@@ -85,7 +85,8 @@ class OpenAiCompatibleAdapter extends BaseHttpAiAdapter
                 array_unshift($messages, ['role' => 'system', 'content' => (string)$request['system_prompt']]);
             }
             $isReasoningModel = (bool)preg_match('/^(o[134](-|$)|gpt-[56]([.\-]|$))/i', $modelId);
-            $maxOut = min(max(64, (int)($model['max_output_tokens'] ?? 4096)), max(64, (int)($request['max_tokens'] ?? 1024)));
+            $modelCap = max(1024, (int)($model['max_output_tokens'] ?? 8192));
+            $maxOut = min($modelCap, max(64, (int)($request['max_tokens'] ?? 1024)));
             $payload = [
                 'model' => $modelId,
                 'messages' => $messages,
@@ -96,8 +97,27 @@ class OpenAiCompatibleAdapter extends BaseHttpAiAdapter
                 $payload['max_tokens'] = $maxOut;
                 $payload['temperature'] = max(0.0, min(2.0, (float)($request['temperature'] ?? 0.3)));
             }
+            if ($isReasoningModel) {
+                $hasTools = !empty($request['tools']) && is_array($request['tools']);
+                $isGpt5Family = (bool)preg_match('/^gpt-[56]([.\-]|$)/i', $modelId);
+                if ($hasTools && $isGpt5Family) {
+                    // OpenAI Chat Completions rejects function tools combined with non-none reasoning_effort on GPT-5.x.
+                    $payload['reasoning_effort'] = 'none';
+                } elseif (!empty($request['reasoning_effort'])) {
+                    $eff = strtolower(trim((string)$request['reasoning_effort']));
+                    if (in_array($eff, ['none', 'minimal', 'low', 'medium', 'high'], true)) {
+                        $payload['reasoning_effort'] = $eff;
+                    }
+                }
+            }
             if (!empty($request['tools']) && is_array($request['tools'])) {
                 $payload['tools'] = $request['tools'];
+                if (isset($request['tool_choice'])) {
+                    $payload['tool_choice'] = $request['tool_choice'];
+                }
+                if (array_key_exists('parallel_tool_calls', $request)) {
+                    $payload['parallel_tool_calls'] = (bool)$request['parallel_tool_calls'];
+                }
             }
             if (!empty($request['response_format']) && !empty($model['supports_structured_output'])) {
                 $payload['response_format'] = $request['response_format'];
@@ -114,15 +134,42 @@ class OpenAiCompatibleAdapter extends BaseHttpAiAdapter
         $decoded = json_decode($http['body'], true);
         if (!$http['ok'] || !is_array($decoded)) {
             $errObj = is_array($decoded['error'] ?? null) ? $decoded['error'] : [];
-            $msg = (string)($errObj['message'] ?? "HTTP {$http['http_status']} error");
-            $rawErrCode = strtolower(trim((string)($errObj['code'] ?? $errObj['type'] ?? '')));
-            if ($rawErrCode === 'insufficient_quota' || $rawErrCode === 'billing_hard_limit_reached' || str_contains(strtolower($msg), 'exceeded your current quota')) {
+            $rawMsg = (string)($errObj['message'] ?? "HTTP {$http['http_status']} error");
+            $msg = (string)(preg_replace('/\b(sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+)/i', '[REDACTED]', $rawMsg) ?? $rawMsg);
+            $msgLower = strtolower($msg);
+            $rawErrCode = strtolower(trim((string)($errObj['code'] ?? '')));
+            $rawErrType = strtolower(trim((string)($errObj['type'] ?? '')));
+            $isCreditExhausted = (
+                in_array($rawErrCode, ['insufficient_quota', 'credit_balance_exhausted', 'billing_not_active', 'account_deactivated'], true)
+                || in_array($rawErrType, ['insufficient_quota'], true)
+                || $http['http_status'] === 402
+                || str_contains($msgLower, 'exceeded your current quota')
+                || str_contains($msgLower, 'no credits remaining')
+                || str_contains($msgLower, 'add credits')
+                || str_contains($msgLower, 'insufficient credits')
+                || str_contains($msgLower, 'credit balance')
+                || str_contains($msgLower, 'out of credits')
+                || str_contains($msgLower, 'check your plan and billing')
+                || str_contains($msgLower, 'billing details')
+                || str_contains($msgLower, 'payment required')
+            );
+            $isSpendingLimit = (
+                $rawErrCode === 'billing_hard_limit_reached'
+                || str_contains($msgLower, 'billing hard limit')
+                || str_contains($msgLower, 'hard limit reached')
+                || str_contains($msgLower, 'spending limit')
+                || str_contains($msgLower, 'monthly limit')
+            );
+            if ($isCreditExhausted) {
                 $code = 'AI_INSUFFICIENT_CREDITS';
                 $retryable = false;
-            } elseif ($rawErrCode === 'model_not_found' || ($http['http_status'] === 404 && str_contains(strtolower($msg), 'model'))) {
+            } elseif ($isSpendingLimit) {
+                $code = 'AI_SPENDING_LIMIT_REACHED';
+                $retryable = false;
+            } elseif ($rawErrCode === 'model_not_found' || ($http['http_status'] === 404 && str_contains($msgLower, 'model'))) {
                 $code = 'AI_MODEL_NOT_FOUND';
                 $retryable = false;
-            } elseif ($rawErrCode === 'invalid_api_key' || $http['http_status'] === 401 || $http['http_status'] === 403) {
+            } elseif (in_array($rawErrCode, ['invalid_api_key', 'invalid_project', 'invalid_organization'], true) || $http['http_status'] === 401 || $http['http_status'] === 403) {
                 $code = 'AI_AUTH_ERROR';
                 $retryable = false;
             } elseif ($http['http_status'] === 429 || $rawErrCode === 'rate_limit_exceeded') {
@@ -167,13 +214,23 @@ class OpenAiCompatibleAdapter extends BaseHttpAiAdapter
 
         $choice = $decoded['choices'][0] ?? [];
         $msgObj = is_array($choice['message'] ?? null) ? $choice['message'] : [];
+        $toolCallsOut = is_array($msgObj['tool_calls'] ?? null) ? $msgObj['tool_calls'] : [];
+        $rawAssistantMsg = [
+            'role' => 'assistant',
+            'content' => array_key_exists('content', $msgObj) ? $msgObj['content'] : null,
+        ];
+        if (!empty($toolCallsOut)) {
+            $rawAssistantMsg['tool_calls'] = $toolCallsOut;
+        }
+        $reasoningTokens = (int)($usage['completion_tokens_details']['reasoning_tokens'] ?? 0);
         return [
             'ok' => true, 'vendor_type' => 'openai_compatible', 'category' => $category, 'status' => 'completed',
             'task_uuid' => (string)($decoded['id'] ?? ''),
             'output_text' => (string)($msgObj['content'] ?? ''),
-            'tool_calls' => is_array($msgObj['tool_calls'] ?? null) ? $msgObj['tool_calls'] : [],
+            'tool_calls' => $toolCallsOut,
+            'raw_assistant_message' => $rawAssistantMsg,
             'media' => [],
-            'input_tokens' => $inTokens, 'output_tokens' => $outTokens, 'media_units' => 0,
+            'input_tokens' => $inTokens, 'output_tokens' => $outTokens, 'reasoning_tokens' => $reasoningTokens, 'media_units' => 0,
             'actual_cost_usd' => null, 'cost_basis' => 'estimated',
             'latency_ms' => $http['latency_ms'], 'http_status' => $http['http_status'],
             'finish_reason' => (string)($choice['finish_reason'] ?? 'stop'),

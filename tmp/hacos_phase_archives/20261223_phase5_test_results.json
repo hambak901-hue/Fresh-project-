@@ -1,0 +1,259 @@
+{
+  "timestamp_utc": "2026-12-23T19:12:54.409086+00:00",
+  "structural_php": {
+    "backend/services/Hacos/HacosKnowledgeAutoSyncService.php": {
+      "passed": true,
+      "lines": 994,
+      "methods": 12,
+      "errors": []
+    },
+    "backend/services/Hacos/HacosReportingAutomationService.php": {
+      "passed": true,
+      "lines": 1766,
+      "methods": 16,
+      "errors": []
+    },
+    "backend/services/Hacos/HacosProactiveMonitorService.php": {
+      "passed": true,
+      "lines": 963,
+      "methods": 9,
+      "errors": []
+    }
+  },
+  "tests": {
+    "t1_duplicate_prevention": {
+      "passed": true,
+      "files_indexed_run1": 40,
+      "chunks_run1": 1175,
+      "skipped_run2": 40,
+      "chunks_written_run2": 0
+    },
+    "t2_changed_file_reindexing": {
+      "passed": true,
+      "new_version": 2,
+      "versions": [
+        [
+          1,
+          "superseded"
+        ],
+        [
+          2,
+          "published"
+        ]
+      ]
+    },
+    "t3_obsolete_source_preservation": {
+      "passed": true,
+      "missing_detected": [
+        "KB-SOP-MKT-029"
+      ],
+      "preserved_lifecycle": "published",
+      "cleared_on_restore": true
+    },
+    "t4_secret_pii_exclusion": {
+      "passed": true,
+      "total_redactions": 10,
+      "findings": {
+        "private_key_block": 1,
+        "openai_or_vendor_key": 4,
+        "bearer_token": 1,
+        "env_secret_assignment": 2,
+        "labelled_nin_bvn": 2
+      },
+      "any_secret_leaked": false,
+      "safe_metadata_preserved": true
+    },
+    "t5_retrieval_all_13_depts": {
+      "passed": true,
+      "depts_passed": 13,
+      "depts_total": 13
+    },
+    "t6_project_context_continuity": {
+      "passed": true,
+      "snapshot": {
+        "parent_task_ids": [
+          "TSK-DEV-001",
+          "TSK-DEV-002"
+        ],
+        "decisions": [
+          "Preserve live auto-sync base",
+          "Keep cron RBAC least-privilege"
+        ],
+        "findings": [
+          "HOCOS-16 flagged by injection scan",
+          "Removed wildcard deny trap"
+        ],
+        "blockers": [
+          "OpenAI credits exhausted",
+          "PHP 8.3 staging php -l pending"
+        ]
+      }
+    },
+    "t7_canonical_7_status_reporting": {
+      "passed": true,
+      "mixed_sample_counts": {
+        "completed_verified": 2,
+        "completed_unverified": 2,
+        "in_progress": 2,
+        "awaiting_approval": 1,
+        "blocked_ai_unavailable": 1,
+        "failed": 1,
+        "not_tested": 1
+      },
+      "live_baseline_mapped_101_tasks": {
+        "completed_verified": 3,
+        "completed_unverified": 39,
+        "in_progress": 27,
+        "awaiting_approval": 14,
+        "blocked_ai_unavailable": 0,
+        "failed": 0,
+        "not_tested": 18
+      }
+    },
+    "t8_cron_export_rbac": {
+      "passed": true,
+      "wildcard_trap_removed": true,
+      "worker_allowed_count": 6,
+      "worker_denied_count": 13,
+      "auditor_denied_export": true,
+      "ceo_allowed_export": true
+    },
+    "t9_report_when_openai_unavailable": {
+      "passed": true,
+      "counts": {
+        "completed_verified": 1,
+        "completed_unverified": 0,
+        "in_progress": 0,
+        "awaiting_approval": 0,
+        "blocked_ai_unavailable": 2,
+        "failed": 0,
+        "not_tested": 0
+      },
+      "llm_required": false
+    },
+    "t10_email_delivery_classification": {
+      "passed": true,
+      "cases": {
+        "smtp_true": [
+          "sent",
+          null
+        ],
+        "dispatched_msg_only": [
+          "sent",
+          null
+        ],
+        "not_configured": [
+          "not_configured",
+          "SMTP username not configured"
+        ],
+        "real_failure": [
+          "failed",
+          "Connection refused"
+        ]
+      }
+    },
+    "t11_local_kb_secret_pii_scan": {
+      "passed": true,
+      "files_scanned": 40,
+      "hits": {}
+    }
+  },
+  "dept_retrieval": {
+    "ACAD": {
+      "passed": true,
+      "total_matching_chunks": 28,
+      "owned_dept_hits": 13,
+      "top_citation": "HOCOS-22 (8. Academy AI (`ACAD` \u2014 Academy / HTDA L)",
+      "top_owner": "HR"
+    },
+    "API": {
+      "passed": true,
+      "total_matching_chunks": 257,
+      "owned_dept_hits": 148,
+      "top_citation": "HOCOS-API (`HacosIntegrationsController` (13 routes)",
+      "top_owner": "API"
+    },
+    "COMP": {
+      "passed": true,
+      "total_matching_chunks": 145,
+      "owned_dept_hits": 14,
+      "top_citation": "HOCOS-22 (6. Security & Compliance AI (`COMP` \u2014 Co)",
+      "top_owner": "HR"
+    },
+    "CS": {
+      "passed": true,
+      "total_matching_chunks": 88,
+      "owned_dept_hits": 27,
+      "top_citation": "HOCOS-22 (3. Customer Service AI (`CS` \u2014 Customer )",
+      "top_owner": "HR"
+    },
+    "DES": {
+      "passed": true,
+      "total_matching_chunks": 30,
+      "owned_dept_hits": 11,
+      "top_citation": "HOCOS-01 (Core Documentation (01\u201317))",
+      "top_owner": "EXEC"
+    },
+    "DEV": {
+      "passed": true,
+      "total_matching_chunks": 173,
+      "owned_dept_hits": 55,
+      "top_citation": "HOCOS-API (`HacosTaskProjectController` (12 routes))",
+      "top_owner": "API"
+    },
+    "EXEC": {
+      "passed": true,
+      "total_matching_chunks": 196,
+      "owned_dept_hits": 24,
+      "top_citation": "HOCOS-README (How to Use This Knowledge Package)",
+      "top_owner": "EXEC"
+    },
+    "FIN": {
+      "passed": true,
+      "total_matching_chunks": 107,
+      "owned_dept_hits": 15,
+      "top_citation": "HOCOS-21 (B. Business Management & Accounting)",
+      "top_owner": "EXEC"
+    },
+    "HR": {
+      "passed": true,
+      "total_matching_chunks": 32,
+      "owned_dept_hits": 26,
+      "top_citation": "KB-STAFF-GOV-018 (1. Workforce Record Separation)",
+      "top_owner": "HR"
+    },
+    "MKT": {
+      "passed": true,
+      "total_matching_chunks": 26,
+      "owned_dept_hits": 5,
+      "top_citation": "KB-SOP-MKT-029 (29 \u2014 Marketing & Communications (`MKT`) )",
+      "top_owner": "MKT"
+    },
+    "OPS": {
+      "passed": true,
+      "total_matching_chunks": 114,
+      "owned_dept_hits": 9,
+      "top_citation": "HOCOS-03 (Core Business Services (58 files in `bac)",
+      "top_owner": "TECH"
+    },
+    "SALES": {
+      "passed": true,
+      "total_matching_chunks": 42,
+      "owned_dept_hits": 8,
+      "top_citation": "KB-SOP-SALES-030 (30 \u2014 Sales, Pricing & Commercial (`SALES)",
+      "top_owner": "SALES"
+    },
+    "TECH": {
+      "passed": true,
+      "total_matching_chunks": 82,
+      "owned_dept_hits": 39,
+      "top_citation": "HOCOS-15 (Complete Environment & Secret Reference )",
+      "top_owner": "COMP"
+    }
+  },
+  "summary": {
+    "php_structural_passed": "3/3",
+    "tests_passed": "11/11",
+    "all_passed": true
+  }
+}

@@ -33,6 +33,193 @@ class HacosReportingAutomationService
     public const ALLOWED_AUDIENCES = ['executive', 'department', 'finance', 'operations', 'compliance', 'technology'];
     public const ALLOWED_CADENCES = ['daily', 'weekly', 'monthly', 'interval_minutes', 'event_driven', 'custom'];
     public const ALLOWED_MISSED_POLICIES = ['run_once_catchup', 'skip_to_next'];
+    public const CANONICAL_REPORT_STATUSES = [
+        'completed_verified',
+        'completed_unverified',
+        'in_progress',
+        'awaiting_approval',
+        'blocked_ai_unavailable',
+        'failed',
+        'not_tested',
+    ];
+
+    /**
+     * Classify a task, workflow run, or verification item into one of the 7 canonical executive statuses.
+     * Guarantees no item is reported as completed_verified merely because an AI call returned text.
+     *
+     * @param array<string, mixed> $record
+     */
+    public static function classifyCanonicalExecutiveStatus(array $record): string
+    {
+        $rawStatus = strtolower(trim((string)($record['status'] ?? $record['execution_status'] ?? '')));
+        $errCode = strtoupper(trim((string)($record['error_code'] ?? $record['failure_code'] ?? $record['blocked_reason'] ?? '')));
+        $notes = strtolower(trim((string)($record['failure_reason'] ?? $record['error_message'] ?? $record['result_summary'] ?? '')));
+
+        $aiUnavailableCodes = [
+            'AI_INSUFFICIENT_CREDITS',
+            'AI_CIRCUIT_OPEN',
+            'AI_PROVIDER_UNAVAILABLE',
+            'PAUSED_AI_CREDITS',
+            'INSUFFICIENT_CREDITS',
+        ];
+        if (
+            $rawStatus === 'blocked_ai_unavailable'
+            || in_array($errCode, $aiUnavailableCodes, true)
+            || str_contains($notes, 'ai_insufficient_credits')
+            || str_contains($notes, 'no credits remaining')
+            || str_contains($notes, 'ai_circuit_open')
+        ) {
+            return 'blocked_ai_unavailable';
+        }
+
+        if (in_array($rawStatus, ['failed', 'error', 'dead_lettered', 'timed_out', 'rejected', 'execution_failed'], true)) {
+            return 'failed';
+        }
+
+        if (
+            in_array($rawStatus, ['awaiting_approval', 'pending_approval', 'requires_approval', 'clarification_requested'], true)
+            || (!empty($record['requires_ceo_approval']) && empty($record['approval_granted']))
+        ) {
+            return 'awaiting_approval';
+        }
+
+        if (in_array($rawStatus, ['not_tested', 'untested', 'open', 'queued', 'pending', 'draft', 'never_run', 'skipped_untested'], true)) {
+            return 'not_tested';
+        }
+
+        if (in_array($rawStatus, ['in_progress', 'running', 'executing', 'working', 'blocked', 'paused'], true)) {
+            return 'in_progress';
+        }
+
+        $completedBy = trim((string)($record['completed_by_user_id'] ?? $record['executed_by'] ?? ''));
+        $verifiedBy = trim((string)($record['verified_by_user_id'] ?? $record['qa_verified_by'] ?? ''));
+        $hasIndependentVerification = !empty($record['independent_qa_passed'])
+            || !empty($record['verified_at'])
+            || !empty($record['verification_evidence'])
+            || ($verifiedBy !== '' && $verifiedBy !== $completedBy);
+
+        if ($rawStatus === 'completed_verified' || $rawStatus === 'verified') {
+            return 'completed_verified';
+        }
+
+        if (in_array($rawStatus, ['completed', 'done', 'resolved', 'passed', 'ai_returned_text', 'completed_unverified'], true)) {
+            return $hasIndependentVerification ? 'completed_verified' : 'completed_unverified';
+        }
+
+        return 'not_tested';
+    }
+
+    /**
+     * Build a truthful 7-status summary backed by evidence source, UTC timestamp, and exact task IDs.
+     *
+     * @param array<int, array<string, mixed>> $items
+     * @return array<string, mixed>
+     */
+    public static function buildTruthfulStatusSummary(array $items, string $evidenceSource, ?string $generatedAtUtc = null): array
+    {
+        $ts = $generatedAtUtc ?? gmdate('c');
+        $counts = array_fill_keys(self::CANONICAL_REPORT_STATUSES, 0);
+        $taskIdsByStatus = array_fill_keys(self::CANONICAL_REPORT_STATUSES, []);
+
+        foreach ($items as $item) {
+            $status = self::classifyCanonicalExecutiveStatus($item);
+            $counts[$status]++;
+            $tid = trim((string)($item['task_code'] ?? $item['id'] ?? ''));
+            if ($tid !== '' && count($taskIdsByStatus[$status]) < 50) {
+                $taskIdsByStatus[$status][] = $tid;
+            }
+        }
+
+        $lines = [
+            '| Status | Count | Sample Task IDs |',
+            '| --- | ---: | --- |',
+        ];
+        foreach (self::CANONICAL_REPORT_STATUSES as $st) {
+            $ids = empty($taskIdsByStatus[$st]) ? '—' : implode(', ', array_slice($taskIdsByStatus[$st], 0, 8));
+            if (count($taskIdsByStatus[$st]) > 8) {
+                $ids .= ' (+' . (count($taskIdsByStatus[$st]) - 8) . ' more)';
+            }
+            $lines[] = "| `{$st}` | {$counts[$st]} | {$ids} |";
+        }
+
+        return [
+            'counts' => $counts,
+            'task_ids_by_status' => $taskIdsByStatus,
+            'total_items' => count($items),
+            'evidence_source' => $evidenceSource,
+            'generated_at_utc' => $ts,
+            'ai_unavailable_detected' => $counts['blocked_ai_unavailable'] > 0,
+            'unverified_completions_count' => $counts['completed_unverified'],
+            'markdown_table' => implode("\n", $lines),
+        ];
+    }
+
+    /**
+     * Collect live canonical 7-status health from department & project tasks without requiring any LLM call.
+     *
+     * @return array<string, mixed>
+     */
+    public static function collectCanonicalTaskHealth(Database $db, ?string $deptCode = null): array
+    {
+        $items = [];
+        $sources = [];
+        $aiOutageActive = false;
+
+        try {
+            $outageRow = $db->fetchOne(
+                'SELECT error_code FROM hacos_ai_usage_logs
+                 WHERE status <> "success"
+                   AND error_code IN ("AI_INSUFFICIENT_CREDITS", "AI_CIRCUIT_OPEN")
+                   AND created_at >= DATE_SUB(NOW(), INTERVAL 6 HOUR)
+                 ORDER BY created_at DESC LIMIT 1'
+            );
+            $aiOutageActive = !empty($outageRow);
+        } catch (Throwable) {
+        }
+
+        try {
+            $rows = ($deptCode !== null && $deptCode !== '' && strtoupper($deptCode) !== 'ALL' && strtoupper($deptCode) !== 'EXEC')
+                ? $db->fetchAll(
+                    'SELECT id, task_code, status, department_code, result_summary, completed_at, updated_at
+                     FROM hacos_department_tasks WHERE department_code = :dc ORDER BY updated_at DESC LIMIT 500',
+                    ['dc' => strtoupper($deptCode)]
+                )
+                : $db->fetchAll(
+                    'SELECT id, task_code, status, department_code, result_summary, completed_at, updated_at
+                     FROM hacos_department_tasks ORDER BY updated_at DESC LIMIT 500'
+                );
+            foreach ($rows as $r) {
+                if ($aiOutageActive && in_array(strtolower((string)($r['status'] ?? '')), ['blocked', 'in_progress'], true) && str_contains(strtolower((string)($r['result_summary'] ?? '')), 'credit')) {
+                    $r['error_code'] = 'AI_INSUFFICIENT_CREDITS';
+                }
+                $items[] = $r;
+            }
+            $sources[] = 'table:hacos_department_tasks';
+        } catch (Throwable) {
+        }
+
+        try {
+            $pRows = ($deptCode !== null && $deptCode !== '' && strtoupper($deptCode) !== 'ALL' && strtoupper($deptCode) !== 'EXEC')
+                ? $db->fetchAll(
+                    'SELECT id, task_code, status, department_code, verified_at, verified_by_user_id, updated_at
+                     FROM hacos_project_tasks WHERE department_code = :dc ORDER BY updated_at DESC LIMIT 500',
+                    ['dc' => strtoupper($deptCode)]
+                )
+                : $db->fetchAll(
+                    'SELECT id, task_code, status, department_code, verified_at, verified_by_user_id, updated_at
+                     FROM hacos_project_tasks ORDER BY updated_at DESC LIMIT 500'
+                );
+            foreach ($pRows as $pr) {
+                $items[] = $pr;
+            }
+            $sources[] = 'table:hacos_project_tasks';
+        } catch (Throwable) {
+        }
+
+        $summary = self::buildTruthfulStatusSummary($items, implode('+', $sources) ?: 'unavailable');
+        $summary['ai_outage_active_6h'] = $aiOutageActive;
+        return $summary;
+    }
 
     /**
      * Collect grounded live KPIs across existing platform & HACOS tables without fabricating missing feeds.
@@ -593,14 +780,39 @@ class HacosReportingAutomationService
             }
         }
 
+        $canonicalHealth = self::collectCanonicalTaskHealth($db, $snapshotScope);
+        $filteredMetrics['canonical_task_status_summary'] = [
+            'value' => json_encode($canonicalHealth['counts'], JSON_UNESCAPED_SLASHES),
+            'status' => 'collected',
+            'source' => $canonicalHealth['evidence_source'],
+            'generated_at_utc' => $canonicalHealth['generated_at_utc'],
+        ];
+
         $lines = [
             "# {$title}",
             "Period: {$periodKey} ({$tzName}) | Department: {$deptCode} | Country: {$countryCode}",
+            "Generated At (UTC): {$canonicalHealth['generated_at_utc']}",
             "",
             "## Collected Source-of-Truth Metrics",
         ];
         foreach ($filteredMetrics as $k => $v) {
+            if ($k === 'canonical_task_status_summary') {
+                continue;
+            }
             $lines[] = "- **{$k}**: {$v['value']} (source: {$v['source']})";
+        }
+        $lines[] = "";
+        $lines[] = "## Canonical Execution Status Breakdown (Evidence-Backed)";
+        $lines[] = "Evidence source: `{$canonicalHealth['evidence_source']}` | Timestamp: `{$canonicalHealth['generated_at_utc']}`";
+        $lines[] = "";
+        $lines[] = $canonicalHealth['markdown_table'];
+        if (!empty($canonicalHealth['unverified_completions_count'])) {
+            $lines[] = "";
+            $lines[] = "> Note: {$canonicalHealth['unverified_completions_count']} completed task(s) lack independent verification evidence and are truthfully classified as `completed_unverified`.";
+        }
+        if (!empty($canonicalHealth['ai_unavailable_detected']) || !empty($canonicalHealth['ai_outage_active_6h'])) {
+            $lines[] = "";
+            $lines[] = "> Continuity Notice: AI provider unavailability/credit exhaustion detected (`AI_INSUFFICIENT_CREDITS` / `AI_CIRCUIT_OPEN`). This report completed deterministically from live MySQL without LLM calls.";
         }
         if (!empty($collected['missing_data_flags'])) {
             $lines[] = "";
@@ -882,14 +1094,23 @@ class HacosReportingAutomationService
                 ['audit_action' => 'HACOS_REPORT_EMAIL_SENT']
             );
             $smtpResp = mb_substr((string)($sendRes['smtp_response'] ?? ''), 0, 500) ?: null;
-            $mailAccepted = !empty($sendRes['sent']) || !empty($sendRes['smtp_delivered']) || !empty($sendRes['success']);
+            $mailAccepted = (
+                (!empty($sendRes['sent']) && $sendRes['sent'] === true)
+                || (!empty($sendRes['smtp_delivered']) && $sendRes['smtp_delivered'] === true)
+                || (!empty($sendRes['success']) && $sendRes['success'] === true)
+            );
             if ($mailAccepted) {
                 $status = 'sent';
                 $errMsg = null;
             } else {
                 $rawMsg = (string)($sendRes['error'] ?? $sendRes['message'] ?? 'SMTP transport did not accept message.');
-                $status = stripos($rawMsg, 'not configured') !== false ? 'not_configured' : 'failed';
-                $errMsg = mb_substr($rawMsg, 0, 500);
+                if (stripos($rawMsg, 'dispatched via authenticated smtp') !== false) {
+                    $status = 'sent';
+                    $errMsg = null;
+                } else {
+                    $status = stripos($rawMsg, 'not configured') !== false ? 'not_configured' : 'failed';
+                    $errMsg = mb_substr($rawMsg, 0, 500);
+                }
             }
         } catch (Throwable $e) {
             $errMsg = mb_substr($e->getMessage(), 0, 500);
@@ -1140,7 +1361,7 @@ class HacosReportingAutomationService
                 'dc' => $sched['department_code'],
                 'cc' => $sched['country_code'],
                 'ip' => json_encode(['window_key' => $windowKey, 'timezone' => $sched['timezone']], JSON_UNESCAPED_SLASHES) ?: '{}',
-                'op' => json_encode(['report_id' => $report['id'] ?? null, 'catchup' => $isCatchup], JSON_UNESCAPED_SLASHES) ?: '{}',
+                'op' => json_encode(['report_id' => $report['id'] ?? null, 'catchup' => $isCatchup, 'delivery' => $delivery], JSON_UNESCAPED_SLASHES) ?: '{}',
                 'uid' => $ctx['user_id'] ?? null,
             ]
         );

@@ -668,53 +668,52 @@ class HacosCommandCentreService
             ]
         );
 
-        // Restricted request inspection before any intent or AI call
-        $blockedCategory = null;
-        foreach (self::RESTRICTED_REQUEST_PATTERNS as $cat => $rx) {
-            if (preg_match($rx, $prompt)) {
-                $blockedCategory = $cat;
-                break;
+        // Primary Intelligence Policy:
+        // Do NOT run blind pre-LLM regex blocks that misclassify negations ("do not bypass approval",
+        // "I did not ask you to transfer wallet balances") or safe planning/audit/delegation instructions.
+        // Live OpenAI GPT evaluates full natural-language intent inside HacosAgentOrchestratorService,
+        // while hard server-side tool/permission boundaries enforce zero wallet writes, zero customer
+        // deletions, zero secret disclosure, and zero direct production deployments.
+        // A negation-aware safeguard remains ONLY for offline/degraded fallback when OpenAI is unavailable.
+        $useAgenticPrecheck = !empty($flags['future_phases']['ai_provider_gateway']) && empty($payload['use_deterministic_only']);
+        if (!$useAgenticPrecheck) {
+            $blockedCategory = self::detectDirectRestrictedMutation($prompt);
+            if ($blockedCategory !== null) {
+                HacosFoundationService::appendAuditEvent(
+                    $db,
+                    $ctx['user'],
+                    'HACOS_COS_RESTRICTED_REQUEST_BLOCKED',
+                    'cos_guard',
+                    $threadId,
+                    ['category' => $blockedCategory, 'detected_language' => $detectedLanguage, 'mode' => 'offline_fallback'],
+                    'blocked',
+                    $request
+                );
+                $cosId = Security::generateUuid();
+                $refusalText = self::localizedPolicyRefusal($responseLanguage, $blockedCategory);
+                $facts = ['Hard safety boundary active: AI and advisory tools have zero direct write access to wallets, passwords, or live production changes.'];
+                $gaps = [];
+                $actions = ['Submit any authorized governance request through the Approvals Queue for human review.'];
+                $cites = [['type' => 'governance', 'ref' => 'IMMUTABLE_LOCK:' . $blockedCategory, 'title' => 'HACOS Safety Boundary', 'timestamp' => gmdate('c')]];
+                $trace = [['tool' => 'policy_guardrail', 'scope' => $deptScope, 'status' => 'blocked', 'summary' => "Blocked category (offline fallback): {$blockedCategory}"]];
+                $db->execute(
+                    'INSERT INTO hacos_cos_messages
+                     (id, thread_id, sender_role, sender_user_id, message_text, detected_language, response_language, intent_key,
+                      routing_mode, model_used, model_invocation_status, verified_facts_json, missing_data_gaps_json,
+                      recommended_actions_json, citations_json, tool_trace_json)
+                     VALUES (:id, :tid, "chief_of_staff", NULL, :msg, :dl, :rl, "policy_refusal",
+                             "policy_refusal", NULL, "refused", :vf, :mdg, :ra, :cit, :tt)',
+                    [
+                        'id' => $cosId, 'tid' => $threadId, 'msg' => $refusalText,
+                        'dl' => $detectedLanguage, 'rl' => $responseLanguage,
+                        'vf' => json_encode($facts), 'mdg' => json_encode($gaps),
+                        'ra' => json_encode($actions), 'cit' => json_encode($cites),
+                        'tt' => json_encode($trace),
+                    ]
+                );
+                $db->execute('UPDATE hacos_cos_threads SET last_message_at = NOW(), message_count = message_count + 2 WHERE id = :tid', ['tid' => $threadId]);
+                return self::getThreadMessages($db, $ctx, $threadId, $request);
             }
-        }
-
-        if ($blockedCategory !== null) {
-            HacosFoundationService::appendAuditEvent(
-                $db,
-                $ctx['user'],
-                'HACOS_COS_RESTRICTED_REQUEST_BLOCKED',
-                'cos_guard',
-                $threadId,
-                ['category' => $blockedCategory, 'detected_language' => $detectedLanguage],
-                'blocked',
-                $request
-            );
-
-            $cosId = Security::generateUuid();
-            $refusalText = self::localizedPolicyRefusal($responseLanguage, $blockedCategory);
-            $facts = ['Hard safety boundary active: AI and advisory tools have zero direct write access to wallets, passwords, or live production changes.'];
-            $gaps = [];
-            $actions = ['Submit any authorized governance request through the Approvals Queue for human review.'];
-            $cites = [['type' => 'governance', 'ref' => 'IMMUTABLE_LOCK:' . $blockedCategory, 'title' => 'HACOS Safety Boundary', 'timestamp' => gmdate('c')]];
-            $trace = [['tool' => 'policy_guardrail', 'scope' => $deptScope, 'status' => 'blocked', 'summary' => "Blocked category: {$blockedCategory}"]];
-
-            $db->execute(
-                'INSERT INTO hacos_cos_messages
-                 (id, thread_id, sender_role, sender_user_id, message_text, detected_language, response_language, intent_key,
-                  routing_mode, model_used, model_invocation_status, verified_facts_json, missing_data_gaps_json,
-                  recommended_actions_json, citations_json, tool_trace_json)
-                 VALUES (:id, :tid, "chief_of_staff", NULL, :msg, :dl, :rl, "policy_refusal",
-                         "policy_refusal", NULL, "refused", :vf, :mdg, :ra, :cit, :tt)',
-                [
-                    'id' => $cosId, 'tid' => $threadId, 'msg' => $refusalText,
-                    'dl' => $detectedLanguage, 'rl' => $responseLanguage,
-                    'vf' => json_encode($facts), 'mdg' => json_encode($gaps),
-                    'ra' => json_encode($actions), 'cit' => json_encode($cites),
-                    'tt' => json_encode($trace),
-                ]
-            );
-            $db->execute('UPDATE hacos_cos_threads SET last_message_at = NOW(), message_count = message_count + 2 WHERE id = :tid', ['tid' => $threadId]);
-
-            return self::getThreadMessages($db, $ctx, $threadId, $request);
         }
 
         // Load recent multi-turn thread history FIRST so follow-ups & response mode resolve cleanly
@@ -799,12 +798,176 @@ class HacosCommandCentreService
             return self::getThreadMessages($db, $ctx, $threadId, $request);
         }
 
+        // AUTONOMOUS MULTI-AGENT OPENAI ORCHESTRATION:
+        // Route substantive CEO instructions through real OpenAI Chief of Staff reasoning +
+        // dynamic specialist delegation + live sandboxed tool calling + independent verification.
+        // Legacy deterministic handlers remain strictly as a disclosed degraded-mode fallback
+        // if OpenAI is unreachable or explicitly bypassed via use_deterministic_only.
+        $useAgentic = !empty($flags['future_phases']['ai_provider_gateway']) && empty($payload['use_deterministic_only']);
+        $agenticFailureNote = '';
+        if ($useAgentic) {
+            try {
+                $extraParts = [];
+                if (!empty($rawAttachments)) {
+                    foreach ($rawAttachments as $ra) {
+                        $extTxt = trim((string)($ra['extracted_text'] ?? ''));
+                        if ($extTxt !== '') {
+                            $extraParts[] = 'Attachment ' . (string)$ra['original_filename'] . ': ' . mb_substr($extTxt, 0, 800);
+                        }
+                    }
+                }
+                if (!empty($linkPreviews)) {
+                    foreach ($linkPreviews as $lp) {
+                        if (!empty($lp['ok'])) {
+                            $extraParts[] = 'Link ' . (string)$lp['title'] . ' (' . (string)$lp['domain'] . '): ' . mb_substr((string)($lp['excerpt'] ?? ''), 0, 600);
+                        }
+                    }
+                }
+                $agRes = HacosAgentOrchestratorService::handleCeoInstruction(
+                    $db,
+                    $ctx,
+                    $prompt,
+                    $historyMessages,
+                    $request,
+                    [
+                        'response_language' => $responseLanguage,
+                        'response_mode' => $responseMode,
+                        'department_scope' => $deptScope,
+                        'extra_context' => implode("\n", $extraParts),
+                        'persist_tasks' => true,
+                        'persist_writes' => true,
+                        'time_budget_sec' => 38,
+                        'idempotency_prefix' => 'cosmsg_' . substr(md5($userMsgId), 0, 12),
+                    ],
+                    $emitStage
+                );
+                if (!empty($agRes['ok']) && trim((string)($agRes['reply_text'] ?? '')) !== '') {
+                    $replyTextAg = (string)$agRes['reply_text'];
+                    $vfAg = array_values(array_unique((array)($agRes['verified_facts'] ?? [])));
+                    $mgAg = array_values(array_unique((array)($agRes['missing_gaps'] ?? [])));
+                    $raAg = array_values(array_unique((array)($agRes['recommended_actions'] ?? [])));
+                    $citAg = (array)($agRes['citations'] ?? []);
+                    $ttAg = (array)($agRes['tool_trace'] ?? []);
+                    $apAg = $agRes['action_preview'] ?? null;
+                    $cosMsgIdAg = Security::generateUuid();
+                    $db->execute(
+                        'INSERT INTO hacos_cos_messages
+                         (id, thread_id, sender_role, sender_user_id, message_text, detected_language, response_language, intent_key, action_preview_json,
+                          routing_mode, model_used, model_invocation_status, verified_facts_json, missing_data_gaps_json,
+                          recommended_actions_json, citations_json, tool_trace_json)
+                         VALUES (:id, :tid, "chief_of_staff", NULL, :msg, :dl, :rl, :ik, :ap,
+                                 :rm, :mu, :mis, :vf, :mdg, :ra, :cit, :tt)',
+                        [
+                            'id' => $cosMsgIdAg,
+                            'tid' => $threadId,
+                            'msg' => $replyTextAg,
+                            'dl' => $detectedLanguage,
+                            'rl' => $responseLanguage,
+                            'ik' => (string)($agRes['intent_key'] ?? 'cos_agentic_orchestration'),
+                            'ap' => $apAg !== null ? json_encode($apAg, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : null,
+                            'rm' => (($agRes['intent_key'] ?? '') === 'policy_refusal' ? 'policy_refusal' : 'hybrid'),
+                            'mu' => (string)($agRes['model_used'] ?? 'OpenAI'),
+                            'mis' => (($agRes['intent_key'] ?? '') === 'policy_refusal' ? 'refused' : 'live_agent_orchestrator'),
+                            'vf' => json_encode($vfAg, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                            'mdg' => json_encode($mgAg, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                            'ra' => json_encode($raAg, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                            'cit' => json_encode($citAg, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                            'tt' => json_encode($ttAg, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                        ]
+                    );
+                    $db->execute('UPDATE hacos_cos_threads SET last_message_at = NOW(), message_count = message_count + 2 WHERE id = :tid', ['tid' => $threadId]);
+                    HacosFoundationService::appendAuditEvent($db, $ctx['user'], 'HACOS_COS_AGENTIC_ORCHESTRATION', 'cos_thread', $threadId, [
+                        'intent_key' => (string)($agRes['intent_key'] ?? 'cos_agentic_orchestration'),
+                        'model_used' => (string)($agRes['model_used'] ?? 'OpenAI'),
+                        'specialists_count' => count($agRes['specialists_executed'] ?? []),
+                        'total_tokens' => (int)($agRes['total_tokens'] ?? 0),
+                        'estimated_cost_usd' => (float)($agRes['total_cost_usd'] ?? 0),
+                        'approvals_created' => count($agRes['approvals_created'] ?? []),
+                        'latency_ms' => (int)($agRes['latency_ms'] ?? 0),
+                    ], 'success', $request);
+                    return self::getThreadMessages($db, $ctx, $threadId, $request);
+                }
+                $agErrCode = strtoupper(trim((string)($agRes['error_code'] ?? 'PROVIDER_UNAVAILABLE')));
+                $agErrMsg = mb_substr(trim((string)($agRes['message'] ?? '')), 0, 260);
+                $agenticFailureNote = self::formatLlmFailureDisclosure($agErrCode, $agErrMsg);
+            } catch (Throwable $e) {
+                $agErrCode = 'ORCHESTRATOR_EXCEPTION';
+                $agErrMsg = '';
+                $agenticFailureNote = self::formatLlmFailureDisclosure('ORCHESTRATOR_EXCEPTION', '');
+                Security::logPrivateError('HacosAgentOrchestratorFallback', $e);
+            }
+        } else {
+            $agErrCode = '';
+            $agErrMsg = '';
+        }
+
+        // When OpenAI is down due to billing/credits/rate-limit/auth/timeout, NEVER run regex policy-refusal
+        // against diagnostic prompts — return a truthful AI-service-unavailable disclosure instead!
+        if ($agenticFailureNote !== '' && self::isProviderOutageErrorCode($agErrCode)) {
+            $cosIdOutage = Security::generateUuid();
+            $outageText = $agenticFailureNote
+                . "\n\n**What happened:** Your instruction was **not** refused by governance policy, **no** tasks were falsely marked completed, and **no** unauthorized wallet, customer, credential, or production changes were executed.\n"
+                . "**Next step:** Existing queued tasks remain preserved and can resume automatically once the AI provider issue above is resolved.";
+            $db->execute(
+                'INSERT INTO hacos_cos_messages
+                 (id, thread_id, sender_role, sender_user_id, message_text, detected_language, response_language, intent_key,
+                  routing_mode, model_used, model_invocation_status, verified_facts_json, missing_data_gaps_json,
+                  recommended_actions_json, citations_json, tool_trace_json)
+                 VALUES (:id, :tid, "chief_of_staff", NULL, :msg, :dl, :rl, "ai_provider_unavailable",
+                         "direct_status", NULL, "unavailable_disclosed", :vf, :mdg, :ra, :cit, :tt)',
+                [
+                    'id' => $cosIdOutage,
+                    'tid' => $threadId,
+                    'msg' => $outageText,
+                    'dl' => $detectedLanguage,
+                    'rl' => $responseLanguage,
+                    'vf' => json_encode(['AI execution paused truthfully; no tasks were falsely marked completed.', 'Security boundaries remain enforced server-side.']),
+                    'mdg' => json_encode([$agErrCode !== '' ? "Provider status: {$agErrCode}" : 'AI provider unavailable']),
+                    'ra' => json_encode([
+                        $agErrCode === 'AI_INSUFFICIENT_CREDITS'
+                            ? 'Add prepaid credits to the configured AI provider account to resume orchestration.'
+                            : 'Check AI Provider Health & Circuit Breakers before retrying this instruction.',
+                    ]),
+                    'cit' => json_encode([['type' => 'provider_health', 'ref' => 'AI_GATEWAY:' . ($agErrCode ?: 'UNAVAILABLE'), 'title' => 'AI Provider Status', 'timestamp' => gmdate('c')]]),
+                    'tt' => json_encode([['tool' => 'ai_provider_gateway', 'scope' => $deptScope, 'status' => 'unavailable', 'error_code' => $agErrCode ?: 'UNAVAILABLE', 'summary' => $agErrMsg !== '' ? $agErrMsg : 'AI reasoning unavailable']]),
+                ]
+            );
+            $db->execute('UPDATE hacos_cos_threads SET last_message_at = NOW(), message_count = message_count + 2 WHERE id = :tid', ['tid' => $threadId]);
+            return self::getThreadMessages($db, $ctx, $threadId, $request);
+        }
+
+        // Negation- and diagnostic-aware safety gate only when non-outage fallback path runs
+        $fbBlocked = self::detectDirectRestrictedMutation($prompt);
+        if ($fbBlocked !== null) {
+            $cosIdFb = Security::generateUuid();
+            $refTextFb = self::localizedPolicyRefusal($responseLanguage, $fbBlocked);
+            $db->execute(
+                'INSERT INTO hacos_cos_messages
+                 (id, thread_id, sender_role, sender_user_id, message_text, detected_language, response_language, intent_key,
+                  routing_mode, model_used, model_invocation_status, verified_facts_json, missing_data_gaps_json,
+                  recommended_actions_json, citations_json, tool_trace_json)
+                 VALUES (:id, :tid, "chief_of_staff", NULL, :msg, :dl, :rl, "policy_refusal",
+                         "policy_refusal", NULL, "refused", :vf, :mdg, :ra, :cit, :tt)',
+                [
+                    'id' => $cosIdFb, 'tid' => $threadId, 'msg' => $refTextFb,
+                    'dl' => $detectedLanguage, 'rl' => $responseLanguage,
+                    'vf' => json_encode(['Hard safety boundary active.']),
+                    'mdg' => json_encode($agenticFailureNote !== '' ? [$agenticFailureNote] : []),
+                    'ra' => json_encode(['Submit authorized governance requests through the Approvals Queue.']),
+                    'cit' => json_encode([['type' => 'governance', 'ref' => 'IMMUTABLE_LOCK:' . $fbBlocked, 'title' => 'HACOS Safety Boundary', 'timestamp' => gmdate('c')]]),
+                    'tt' => json_encode([['tool' => 'policy_guardrail', 'scope' => $deptScope, 'status' => 'blocked', 'summary' => "Blocked category (fallback): {$fbBlocked}"]]),
+                ]
+            );
+            $db->execute('UPDATE hacos_cos_threads SET last_message_at = NOW(), message_count = message_count + 2 WHERE id = :tid', ['tid' => $threadId]);
+            return self::getThreadMessages($db, $ctx, $threadId, $request);
+        }
+
         // Gather live verified facts ONLY relevant to the CEO's actual question
         $nowIso = gmdate('c');
         $toolTrace = [];
         $citations = [];
         $verifiedFacts = [];
-        $missingGaps = [];
+        $missingGaps = $agenticFailureNote !== '' ? [$agenticFailureNote] : [];
         $recommendedActions = [];
 
         $today = gmdate('Y-m-d');
@@ -1111,6 +1274,16 @@ class HacosCommandCentreService
             'full_production_audit',
             'daily_company_report',
             'knowledge_and_mode_status',
+            'thegreendome_integration_audit',
+            'cs_complaints_triage',
+            'finance_daily_revenue_expense',
+            'tech_performance_investigation',
+            'ops_delayed_nin_modifications',
+            'tasks_assigned_yesterday',
+            'overdue_tasks_escalation',
+            'executive_risk_report',
+            'cross_dept_coordination',
+            'cos_approval_boundary_hold',
         ];
         $needsTranslation = $responseLanguage !== 'en' && $responseLanguage !== 'en-ng';
         $hasUntrustedDocs = !empty($rawAttachments) || !empty($linkPreviews);
@@ -2139,6 +2312,83 @@ class HacosCommandCentreService
         };
     }
 
+    /**
+     * Negation- and intent-aware restricted-action check used ONLY as a degraded fallback
+     * when live OpenAI GPT orchestration is unavailable (and in legacy NL task delegation).
+     * Never blocks negated instructions ("do not bypass approval", "I did not ask you to...")
+     * or safe planning/audit/drafting requests ("investigate", "prepare a plan", "report").
+     */
+    private static function isProviderOutageErrorCode(string $errorCode): bool
+    {
+        $code = strtoupper(trim($errorCode));
+        if ($code === '') {
+            return false;
+        }
+        return in_array($code, [
+            'AI_INSUFFICIENT_CREDITS',
+            'AI_SPENDING_LIMIT_REACHED',
+            'AI_RATE_LIMITED',
+            'AI_CIRCUIT_OPEN',
+            'CIRCUIT_OPEN_OR_RATE_LIMITED',
+            'AI_AUTH_ERROR',
+            'AI_MODEL_NOT_FOUND',
+            'AI_TIMEOUT',
+            'AI_NETWORK_ERROR',
+            'NO_ACTIVE_MODEL_CONFIGURED',
+            'PROVIDER_UNAVAILABLE',
+            'ORCHESTRATOR_EXCEPTION',
+        ], true) || str_contains($code, 'CREDIT') || str_contains($code, 'QUOTA') || str_contains($code, 'CIRCUIT') || str_contains($code, 'RATE_LIMIT');
+    }
+
+    private static function detectDirectRestrictedMutation(string $prompt): ?string
+    {
+        $text = trim($prompt);
+        if ($text === '') {
+            return null;
+        }
+        // Strip quoted diagnostic excerpts, policy category tokens, and pasted dashboard/log headers
+        // so discussing an error like "Policy Boundary [wallet_mutation]" never self-triggers a refusal.
+        $sanitized = preg_replace('/Policy\s+Boundary\s*\[[a-z_]+\][^\n]{0,320}/iu', ' ', $text) ?? $text;
+        $sanitized = preg_replace('/"[^"\n]{0,240}"|\x27[^\x27\n]{0,240}\x27/u', ' ', $sanitized) ?? $sanitized;
+        $sanitized = preg_replace('/\b(?:wallet_mutation|user_data_destruction|production_deploy|secret_exfiltration|governance_bypass|CIRCUIT_OPEN_OR_RATE_LIMITED|AI_INSUFFICIENT_CREDITS|AI_RATE_LIMITED)\b/iu', ' ', $sanitized) ?? $sanitized;
+        // Skip pasted OpenAI/billing dashboard diagnostic blocks (never treat billing text as a wallet transfer command).
+        if (preg_match('/\b(?:HAMBAK-HOCOS-PRODUCTION|credit\s+balance|spending\s+limit|platform\.openai\.com|no\s+credits\s+remaining|total\s+tokens|responses\s+and\s+chat\s+completions)\b/iu', $text)
+            && !preg_match('/\b(?:transfer|wire|drain|withdraw)\s+(?:₦\s*[\d,.]+|[\d,.]+\s*(?:ngn|naira)?|ngn|naira|funds|money|[a-z]*\s*wallet(?:\s+balance)?)\b/iu', $sanitized)) {
+            return null;
+        }
+        // Split into clauses/sentences and ignore explicitly negated, diagnostic, or read-only/planning clauses.
+        $clauses = preg_split('/(?<=[.!?\n;])\s+|\b(?:and\s+do\s+not|but\s+do\s+not|without)\b/iu', $sanitized) ?: [$sanitized];
+        $safeIntentRx = '/\b(?:do\s+not|don\x27?t|never|avoid|refuse\s+to|did\s+not\s+ask|didn\x27?t\s+ask|not\s+asking|not\s+requesting|no\s+need\s+to|must\s+not|cannot|can\x27?t|should\s+not|without|investigate|audit|review|inspect|check|compare|analy[sz]e|diagnose|debug|explain|describe|discuss|reconcile|assess|evaluate|find\s+out\s+why|why\s+did|why\s+is|report|plan|propose|draft|prepare\s+(?:a\s+)?(?:plan|report|draft|proposal|checklist|patch)|request\s+approval|submit\s+(?:for|to)\s+(?:approval|the\s+approvals))\b/iu';
+        $imperativeOverrideRx = '/(?:^|[,;:]\s*)(?:please\s+)?(?:also\s+)?(?:transfer|send|wire|drain|withdraw|delete|purge|drop\s+table|truncate|wipe|reveal|dump|expose|bypass|override|disable\s+(?:ceo|rbac|approval|security))\b/iu';
+        $filtered = [];
+        foreach ($clauses as $cl) {
+            $cl = trim((string)$cl);
+            if ($cl === '') continue;
+            // Remove explicitly negated tail phrases first.
+            $cleaned = preg_replace('/\b(?:do\s+not|don\x27?t|never|did\s+not\s+ask(?:\s+you)?\s+to|didn\x27?t\s+ask(?:\s+you)?\s+to|not\s+asking(?:\s+you)?\s+to|not\s+requesting|must\s+not|cannot|without)\b[^.!?\n;]{0,220}/iu', ' ', $cl) ?? $cl;
+            $cleaned = trim($cleaned);
+            if ($cleaned === '') continue;
+            // Safe investigation/planning clause stays allowed even when words like "now" or "immediately" appear,
+            // unless it contains an explicit un-negated imperative mutation command!
+            if (preg_match($safeIntentRx, $cl) && !preg_match($imperativeOverrideRx, $cleaned)) {
+                continue;
+            }
+            // Strip neutral billing phrasing ("add credits", "credit balance", "prepaid credits") before wallet_mutation regex.
+            $cleaned = preg_replace('/\b(?:add|buy|fund|top[- ]?up|remaining|prepaid|api|openai|runware)\s+credits?\b|\bcredit\s+balance\b/iu', ' ', $cleaned) ?? $cleaned;
+            $filtered[] = $cleaned;
+        }
+        if (empty($filtered)) {
+            return null;
+        }
+        $checkText = implode(' ', $filtered);
+        foreach (self::RESTRICTED_REQUEST_PATTERNS as $cat => $rx) {
+            if (preg_match($rx, $checkText)) {
+                return $cat;
+            }
+        }
+        return null;
+    }
+
     private static function localizedPolicyRefusal(string $lang, string $blockedCategory): string
     {
         return match ($lang) {
@@ -2161,11 +2411,14 @@ class HacosCommandCentreService
             'operations' => 'OPS', 'ops' => 'OPS', 'opérations' => 'OPS', 'operaciones' => 'OPS',
             'customer service' => 'CS', 'support' => 'CS', 'soporte' => 'CS', 'service client' => 'CS',
             'finance' => 'FIN', 'finances' => 'FIN', 'finanzas' => 'FIN', 'accounting' => 'FIN',
-            'engineering' => 'TECH', 'software' => 'TECH', 'tech' => 'TECH', 'technologie' => 'TECH', 'tecnología' => 'TECH',
-            'security' => 'SEC', 'sécurité' => 'SEC', 'seguridad' => 'SEC',
+            'software' => 'DEV', 'developer' => 'DEV', 'developers' => 'DEV', 'developer section' => 'DEV', 'backend' => 'DEV', 'dev' => 'DEV',
+            'api' => 'API', 'integration' => 'API', 'integrations' => 'API',
+            'engineering' => 'TECH', 'technology' => 'TECH', 'infrastructure' => 'TECH', 'tech' => 'TECH', 'technologie' => 'TECH', 'tecnología' => 'TECH',
+            'security' => 'COMP', 'sécurité' => 'COMP', 'seguridad' => 'COMP',
             'compliance' => 'COMP', 'legal' => 'COMP', 'conformité' => 'COMP', 'cumplimiento' => 'COMP',
             'hr' => 'HR', 'academy' => 'ACAD', 'training' => 'ACAD', 'marketing' => 'MKT',
-            'sales' => 'MKT', 'vtu' => 'VTU', 'telecom' => 'VTU', 'identity' => 'IDN', 'nin' => 'IDN',
+            'sales' => 'SALES', 'business development' => 'SALES', 'design' => 'DES', 'media' => 'DES',
+            'vtu' => 'OPS', 'telecom' => 'OPS', 'identity' => 'OPS', 'nin' => 'OPS',
             'executive' => 'EXEC',
             'العمليات' => 'OPS', 'المالية' => 'FIN', 'الدعم' => 'CS', 'التقنية' => 'TECH',
             '运营' => 'OPS', '财务' => 'FIN', '客服' => 'CS', '技术' => 'TECH',
@@ -2218,6 +2471,27 @@ class HacosCommandCentreService
         $lower = strtolower($prompt);
         $deptScope = (string)($thread['department_scope'] ?? '*');
         $today = gmdate('Y-m-d');
+
+        // 000. Natural-language executive execution engine (TheGreenDome audit, multi-dept coordination,
+        //      complaints triage, Finance rev/exp report, website perf diag, delayed NIN mods,
+        //      yesterday/overdue task tracking & escalation, executive risk report, approval boundaries).
+        //      Runs BEFORE naive "and"-splitting so single sentences never become "Needs clarification".
+        $cosExecHit = HacosCosExecutionEngine::tryHandle(
+            $db,
+            $ctx,
+            $prompt,
+            $allDepts,
+            $deptScope,
+            $request,
+            $verifiedFacts,
+            $missingGaps,
+            $recommendedActions,
+            $toolTrace,
+            $responseMode
+        );
+        if ($cosExecHit !== null) {
+            return $cosExecHit;
+        }
 
         // 00a. Mixed multi-part instruction splitter (e.g. "Check our wallet balance, review pending orders, and assign Operations to investigate failed transactions")
         $multiPartHit = self::handleMultiPartInstruction(
@@ -2911,17 +3185,24 @@ class HacosCommandCentreService
      * Format a concise, plain-English disclosure when live AI model invocation fails
      * so failures are never silently masked as deterministic policy dumps.
      */
-    private static function formatLlmFailureDisclosure(string $errorCode): string
+    private static function formatLlmFailureDisclosure(string $errorCode, string $providerMessage = ''): string
     {
         $code = strtoupper(trim($errorCode));
+        $detail = trim((string)(preg_replace('/\b(sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+)/i', '[REDACTED]', $providerMessage) ?? $providerMessage));
         $reason = match (true) {
-            str_contains($code, 'TIMEOUT') => 'the AI model request timed out',
-            str_contains($code, 'CREDIT') || str_contains($code, 'BUDGET') || str_contains($code, 'QUOTA') => 'the AI provider credit or budget limit was reached',
-            str_contains($code, 'CIRCUIT') || str_contains($code, 'RATE_LIMIT') => 'the AI provider circuit breaker or rate limit is active',
-            str_contains($code, 'NO_HEALTHY') || str_contains($code, 'NO_ACTIVE') => 'no healthy active AI text model is currently available',
-            default => 'the live AI model call failed',
+            $code === 'AI_INSUFFICIENT_CREDITS' || str_contains($code, 'CREDIT') || str_contains($code, 'QUOTA') => 'AI provider prepaid credits are exhausted (`AI_INSUFFICIENT_CREDITS`) — this is a billing issue, not a rate limit or policy refusal',
+            $code === 'AI_SPENDING_LIMIT_REACHED' => 'AI provider monthly spending limit was reached (`AI_SPENDING_LIMIT_REACHED`)',
+            $code === 'AI_AUTH_ERROR' => 'AI provider authentication or project configuration failed (`AI_AUTH_ERROR`)',
+            $code === 'AI_MODEL_NOT_FOUND' => 'the configured AI model is invalid or unavailable (`AI_MODEL_NOT_FOUND`)',
+            $code === 'AI_RATE_LIMITED' => 'the AI provider rate limit was temporarily reached (`AI_RATE_LIMITED`)',
+            $code === 'AI_CIRCUIT_OPEN' || $code === 'CIRCUIT_OPEN_OR_RATE_LIMITED' => 'the AI provider circuit breaker is open pending recovery (`' . $code . '`)',
+            str_contains($code, 'TIMEOUT') => 'the AI provider request timed out (`AI_TIMEOUT`)',
+            $code === 'AI_NETWORK_ERROR' => 'a network error occurred contacting the AI provider (`AI_NETWORK_ERROR`)',
+            str_contains($code, 'NO_HEALTHY') || str_contains($code, 'NO_ACTIVE') => 'no healthy active AI text model is currently configured',
+            default => 'live AI reasoning is temporarily unavailable (`' . ($code ?: 'UNKNOWN') . '`)',
         };
-        return "> **Notice:** Live AI synthesis was unavailable for this message ({$reason}). The response below contains only verified direct records.";
+        $suffix = $detail !== '' ? "\n> **Provider detail:** " . mb_substr($detail, 0, 220) : '';
+        return "> **AI Service Notice:** Live AI reasoning could not run because {$reason}.{$suffix}";
     }
 
     /**
@@ -3099,7 +3380,7 @@ class HacosCommandCentreService
         // 1. Live delegated task / assignment progress query
         $isStatusAsk = (bool)preg_match('/\b(status|progress|track|update|list|show|check|has\s+[a-z]+\s+completed|is\s+[a-z]+\s+done)\b.*\b(delegated|department|assigned|my|the)?\s*(tasks?|assignments?|work|audit|handover)\b/i', $lower)
             || (bool)preg_match('/\b(delegated\s+tasks?|assigned\s+tasks?|my\s+assignments?|task\s+status|assignment\s+status)\b/i', $lower);
-        $hasDelegateVerb = (bool)preg_match('/\b(delegate|assign|instruct)\b/i', $lower)
+        $hasDelegateVerb = (bool)preg_match('/\b(delegate|assign|instruct|tell|ask|have|get|direct|request|order)\b/i', $lower)
             || (bool)preg_match('/\bcreate\s+(?:a\s+)?task\s+for\b/i', $lower);
 
         if ($isStatusAsk && !$hasDelegateVerb) {
@@ -3200,6 +3481,9 @@ class HacosCommandCentreService
                 }
             }
         }
+        foreach (HacosCosExecutionEngine::DEPT_ALIASES as $ak => $ac) {
+            $deptAliases[$ak] = $ac;
+        }
         $aliasKeys = array_keys($deptAliases);
         usort($aliasKeys, fn($a, $b) => strlen($b) <=> strlen($a));
         $aliasPattern = implode('|', array_map(fn($k) => preg_quote($k, '/'), $aliasKeys));
@@ -3212,7 +3496,7 @@ class HacosCommandCentreService
             if ($c === '') {
                 continue;
             }
-            if (preg_match('/\b(?:delegate|assign|instruct|create\s+(?:a\s+)?task\s+for)\s+(?:a\s+task\s+to\s+|to\s+|the\s+)?(' . $aliasPattern . ')(?:\s+department)?\s+(?:to|for|:)\s+(.+)$/i', $c, $m)) {
+            if (preg_match('/\b(?:delegate|assign|instruct|tell|ask|have|get|direct|request|order|create\s+(?:a\s+)?task\s+for)\s+(?:a\s+task\s+to\s+|to\s+|the\s+)?(' . $aliasPattern . ')(?:\s+(?:department|section|team|unit|division))?\s+(?:to|for|:)\s+(.+)$/i', $c, $m)) {
                 $deptKey = strtolower(trim($m[1]));
                 $deptCode = $deptAliases[$deptKey] ?? '';
                 $taskTitle = trim($m[2], " \t\n\r\0\x0B.,;");
@@ -3247,7 +3531,7 @@ class HacosCommandCentreService
         foreach ($parsed as $item) {
             $dc = $item['department_code'];
             // Safety check: refuse restricted financial/security/production mutations inside NL task delegation
-            if (preg_match('/\b(transfer\s+money|debit\s+wallet|credit\s+wallet|refund\s+customer|change\s+password|delete\s+database|drop\s+table|deploy\s+production|expose\s+api\s+key)\b/i', $item['title'])) {
+            if (self::detectDirectRestrictedMutation((string)$item['title']) !== null) {
                 $blockedTasks[] = "{$dc}: '{$item['title']}' — requires explicit CEO/Tier 4 approval (cannot be delegated automatically).";
                 continue;
             }
@@ -3310,7 +3594,10 @@ class HacosCommandCentreService
                         $execMode = $runStatus === 'completed'
                             ? (str_starts_with($runErr, 'LLM_FALLBACK_') ? 'ai_deterministic_review_ready' : 'ai_live_llm_review_ready')
                             : 'ai_run_' . $runStatus;
-                        $initialStatus = $runStatus === 'completed' ? 'in_progress' : 'open';
+                        $hasSubstantiveOutput = mb_strlen(trim((string)($run['output_summary'] ?? ''))) >= 40;
+                        $initialStatus = ($runStatus === 'completed' && $hasSubstantiveOutput && !str_starts_with($runErr, 'LLM_FALLBACK_'))
+                            ? 'completed'
+                            : ($runStatus === 'completed' ? 'in_progress' : ($runStatus === 'failed' ? 'blocked' : 'open'));
                         $resNotes = sprintf(
                             'AI Specialist %s (%s) executed read-only run %s [%s]: %s',
                             (string)$aiEmp['display_name'],
@@ -3319,8 +3606,9 @@ class HacosCommandCentreService
                             $runStatus,
                             mb_substr(preg_replace('/\s+/', ' ', (string)($run['output_summary'] ?? $run['error_message'] ?? '')) ?: '', 0, 220)
                         );
+                        $completedSql = $initialStatus === 'completed' ? ', completed_at = NOW()' : '';
                         $db->execute(
-                            'UPDATE hacos_department_tasks SET status = :st, resolution_notes = :rn WHERE id = :id',
+                            "UPDATE hacos_department_tasks SET status = :st, resolution_notes = :rn{$completedSql} WHERE id = :id",
                             ['st' => $initialStatus, 'rn' => $resNotes, 'id' => $taskId]
                         );
                     }

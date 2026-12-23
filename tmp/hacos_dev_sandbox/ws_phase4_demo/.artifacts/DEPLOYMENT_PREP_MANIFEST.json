@@ -1,0 +1,38 @@
+{
+  "manifest_code": "DEP-PREP-P4-001",
+  "prepared_by": "AIE-DEV-DEP",
+  "coordinator": "AIDEV (MR CRIS)",
+  "task_code": "TSK-DEV-DEMO-P4-001",
+  "qa_verdict": "approved",
+  "qa_reviewer": "AIE-DEV-QA",
+  "deployment_executed": false,
+  "requires_ceo_approval": true,
+  "artifacts": {
+    "php_backend_diff": {
+      "path": ".artifacts/php_backend.diff",
+      "sha256": "30519ede1a2ac325f1d461c1b02c641b995a7e387ba21e14b84c08adaee065af"
+    },
+    "frontend_react_diff": {
+      "path": ".artifacts/frontend_react.diff",
+      "sha256": "b144069494c1bc0e54a1738068b051e605c9f5df9e09d520ddf9225655eb31db"
+    },
+    "api_mock_results": {
+      "path": ".artifacts/api_mock_results.json",
+      "sha256": "c1225f2a2c806075d1320c45b233843c95e600a2013f6a4620b2e3069ae0e903"
+    },
+    "qa_cycle_report": {
+      "path": ".artifacts/qa_cycle_report.json",
+      "sha256": "73c4a638f2c7541c830b5244fb18e140a0e758863a16ed1dca4182f24a995f40"
+    }
+  },
+  "target_files_if_later_approved": [
+    "backend/services/Hacos/HacosDevWorkspaceService.php (new)",
+    "backend/services/Hacos/HacosAgentToolExecutor.php (+53 / -1)",
+    "Optional demo feature: HacosProviderStatusHelper.php + HacosStatusBadge.tsx"
+  ],
+  "rollback_plan": [
+    "Restore backend/services/Hacos/HacosAgentToolExecutor.php from /tmp/hacos_phase4_backup_20261223/HacosAgentToolExecutor.php.orig",
+    "Remove backend/services/Hacos/HacosDevWorkspaceService.php",
+    "Delete isolated sandbox tmp/hacos_dev_sandbox/ws_phase4_demo/"
+  ]
+}

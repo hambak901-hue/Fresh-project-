@@ -63,9 +63,12 @@ class HacosProactiveMonitorService
                 'hacos.ai.execute',
             ],
             'denied_permissions' => [
-                '*',
                 'hacos.ceo.governance',
                 'hacos.role.ceo',
+                'hacos.roles.manage',
+                'hacos.permissions.manage',
+                'hacos.sessions.manage',
+                'hacos.data.write',
                 'hacos.tasks.verify',
                 'hacos.approvals.decide',
                 'wallet',
@@ -800,22 +803,41 @@ class HacosProactiveMonitorService
         try {
             $mail = new MailService();
             if ($mail->isConfigured()) {
-                $ceos = $db->fetchAll('SELECT email FROM users WHERE status = "active" AND role IN ("superadmin", "super_admin") AND email IS NOT NULL AND email <> "" LIMIT 3');
-                foreach ($ceos as $c) {
-                    $em = strtolower(trim((string)($c['email'] ?? '')));
-                    if ($em === '') {
-                        continue;
-                    }
-                    $alreadySent = $db->fetchOne(
-                        'SELECT id FROM hacos_report_deliveries WHERE report_id = :rid AND channel = "email" AND recipient = :rec AND status = "sent" LIMIT 1',
-                        ['rid' => $reportId, 'rec' => $em]
+                if (!HacosPermissionService::hasPermissionInContext($ctx, 'hacos.reports.export')) {
+                    $db->execute(
+                        'INSERT INTO hacos_report_deliveries
+                         (id, report_id, report_code, channel, recipient, status, file_size_bytes, sha256_hash, error_message, department_code, country_code, actor_user_id)
+                         VALUES (:id, :rid, :rc, "email", "superadmin_recipients", "permission_denied", :sz, :sha, "Caller context lacks hacos.reports.export; email skipped to prevent cron retry loop.", :dc, :cc, :uid)',
+                        [
+                            'id' => Security::generateUuid(),
+                            'rid' => $reportId,
+                            'rc' => $reportCode,
+                            'sz' => $summaryBytes,
+                            'sha' => $summarySha,
+                            'dc' => $dept,
+                            'cc' => $cc,
+                            'uid' => $ctx['user_id'] ?? null,
+                        ]
                     );
-                    if ($alreadySent) {
-                        $results['email'][] = 'already_sent';
-                        continue;
+                    $results['email'] = ['status' => 'permission_denied', 'required_permission' => 'hacos.reports.export'];
+                } else {
+                    $ceos = $db->fetchAll('SELECT email FROM users WHERE status = "active" AND role IN ("superadmin", "super_admin") AND email IS NOT NULL AND email <> "" LIMIT 3');
+                    foreach ($ceos as $c) {
+                        $em = strtolower(trim((string)($c['email'] ?? '')));
+                        if ($em === '') {
+                            continue;
+                        }
+                        $alreadySent = $db->fetchOne(
+                            'SELECT id FROM hacos_report_deliveries WHERE report_id = :rid AND channel = "email" AND recipient = :rec AND status = "sent" LIMIT 1',
+                            ['rid' => $reportId, 'rec' => $em]
+                        );
+                        if ($alreadySent) {
+                            $results['email'][] = 'already_sent';
+                            continue;
+                        }
+                        $emailRes = HacosReportingAutomationService::deliverReportEmail($db, $ctx, $reportId, ['recipient_email' => $em], $request);
+                        $results['email'][] = $emailRes['delivery']['status'] ?? 'attempted';
                     }
-                    $emailRes = HacosReportingAutomationService::deliverReportEmail($db, $ctx, $reportId, ['recipient_email' => $em], $request);
-                    $results['email'][] = $emailRes['delivery']['status'] ?? 'attempted';
                 }
             } else {
                 $db->execute(

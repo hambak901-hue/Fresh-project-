@@ -63,6 +63,12 @@ class HacosKnowledgeAutoSyncService
             '26_CUSTOMER_GUIDE_TELECOM_UTILITIES_NECO_PRINTING.md' => ['code' => 'KB-CUST-UTIL-026', 'dept' => 'CS', 'shared' => ['OPS', 'SALES', 'DES', 'EXEC'], 'cls' => 'public', 'aud' => 'customer_approved'],
             '27_CUSTOMER_GUIDE_WALLET_PAYMENTS_REFERRALS_SECURITY.md' => ['code' => 'KB-CUST-WAL-027', 'dept' => 'CS', 'shared' => ['FIN', 'MKT', 'SALES', 'COMP', 'EXEC'], 'cls' => 'public', 'aud' => 'customer_approved'],
             '28_CUSTOMER_GUIDE_ACADEMY_PORTAL_AND_NAVIGATION.md' => ['code' => 'KB-CUST-ACAD-028', 'dept' => 'ACAD', 'shared' => ['CS', 'MKT', 'SALES', 'DES', 'EXEC'], 'cls' => 'public', 'aud' => 'customer_approved'],
+            '29_MARKETING_OPERATING_PROCEDURES.md' => ['code' => 'KB-SOP-MKT-029', 'dept' => 'MKT', 'shared' => ['SALES', 'DES', 'CS', 'ACAD', 'COMP', 'EXEC'], 'cls' => 'internal', 'aud' => 'internal_staff'],
+            '30_SALES_AND_COMMERCIAL_OPERATING_PROCEDURES.md' => ['code' => 'KB-SOP-SALES-030', 'dept' => 'SALES', 'shared' => ['MKT', 'API', 'FIN', 'OPS', 'CS', 'EXEC'], 'cls' => 'internal', 'aud' => 'internal_staff'],
+            '31_DESIGN_AND_BRAND_SYSTEM_PROCEDURES.md' => ['code' => 'KB-SOP-DES-031', 'dept' => 'DES', 'shared' => ['MKT', 'DEV', 'ACAD', 'OPS', 'EXEC'], 'cls' => 'internal', 'aud' => 'internal_staff'],
+            '32_ACADEMY_LMS_AND_ADMISSIONS_PROCEDURES.md' => ['code' => 'KB-SOP-ACAD-032', 'dept' => 'ACAD', 'shared' => ['CS', 'MKT', 'SALES', 'DES', 'FIN', 'EXEC'], 'cls' => 'internal', 'aud' => 'internal_staff'],
+            '33_HR_WORKFORCE_AND_PERFORMANCE_PROCEDURES.md' => ['code' => 'KB-SOP-HR-033', 'dept' => 'HR', 'shared' => ['EXEC', 'COMP', 'OPS', 'FIN'], 'cls' => 'internal', 'aud' => 'internal_staff'],
+            '34_FINANCE_RECONCILIATION_AND_TREASURY_PROCEDURES.md' => ['code' => 'KB-SOP-FIN-034', 'dept' => 'FIN', 'shared' => ['COMP', 'OPS', 'CS', 'SALES', 'EXEC'], 'cls' => 'internal', 'aud' => 'internal_staff'],
             'API_ENDPOINT_INDEX.md' => ['code' => 'HOCOS-API', 'dept' => 'API', 'shared' => ['DEV', 'TECH', 'EXEC'], 'cls' => 'internal', 'aud' => 'internal_staff'],
             'DATABASE_RELATIONSHIP_DIAGRAM.md' => ['code' => 'HOCOS-ERD', 'dept' => 'DEV', 'shared' => ['TECH', 'EXEC'], 'cls' => 'internal', 'aud' => 'internal_staff'],
             'ENVIRONMENT_COMPARISON.md' => ['code' => 'HOCOS-ENV', 'dept' => 'TECH', 'shared' => ['DEV', 'COMP', 'EXEC'], 'cls' => 'internal', 'aud' => 'internal_staff'],
@@ -117,7 +123,8 @@ class HacosKnowledgeAutoSyncService
         // Also compute live route count and MySQL runtime snapshot fingerprint (never from stale archive)
         $liveSnapshotMd = self::buildLiveRuntimeSnapshotMarkdown($db, count($diskFiles));
         $liveSnapHash = hash('sha256', $liveSnapshotMd['fingerprint_payload']);
-        $combinedHash = hash('sha256', json_encode($fileChecksums, JSON_UNESCAPED_SLASHES) . '|' . $liveSnapHash);
+        $codeFingerprint = self::computeSourceTreeFingerprint();
+        $combinedHash = hash('sha256', json_encode($fileChecksums, JSON_UNESCAPED_SLASHES) . '|' . $liveSnapHash . '|' . $codeFingerprint);
 
         // Read previous sync state
         $prevState = [];
@@ -137,6 +144,8 @@ class HacosKnowledgeAutoSyncService
         $deptRealigned = 0;
         $chunksWritten = 0;
         $skipped = 0;
+        $redactionsApplied = 0;
+        $indexMetadata = [];
         $errors = [];
 
         if (!$unchanged) {
@@ -166,6 +175,16 @@ class HacosKnowledgeAutoSyncService
                         $skipped++;
                     }
                     $chunksWritten += (int)$res['chunks_written'];
+                    $redactionsApplied += (int)($res['redactions_applied'] ?? 0);
+                    $indexMetadata[] = [
+                        'doc_code' => $item['meta']['code'],
+                        'source_file' => $filename,
+                        'department_code' => $item['meta']['dept'],
+                        'version_number' => (int)($res['version_number'] ?? 1),
+                        'sync_status' => (string)$res['action'],
+                        'redactions_applied' => (int)($res['redactions_applied'] ?? 0),
+                        'indexed_at_utc' => gmdate('c'),
+                    ];
                 } catch (Throwable $e) {
                     $errors[] = $filename . ': ' . mb_substr($e->getMessage(), 0, 120);
                 }
@@ -196,8 +215,50 @@ class HacosKnowledgeAutoSyncService
                     $deptRealigned++;
                 }
                 $chunksWritten += (int)$res['chunks_written'];
+                $redactionsApplied += (int)($res['redactions_applied'] ?? 0);
             } catch (Throwable $e) {
                 $errors[] = 'HOCOS-LIVE-RUNTIME: ' . mb_substr($e->getMessage(), 0, 120);
+            }
+
+            // Auto-index live backend codebase architecture, DB schema metadata & provider config matrix (NO SECRETS)
+            foreach (self::buildLiveArchitectureDocs($db) as $archDoc) {
+                try {
+                    $aHash = hash('sha256', $archDoc['markdown']);
+                    $res = self::upsertPublishedDocument(
+                        $db,
+                        $archDoc['code'],
+                        $archDoc['title'],
+                        $archDoc['filename'],
+                        $archDoc['markdown'],
+                        $aHash,
+                        $archDoc['dept'],
+                        $archDoc['shared'],
+                        'internal',
+                        'internal_staff',
+                        $actorUserId,
+                        $archDoc['note']
+                    );
+                    if ($res['action'] === 'created') {
+                        $created++;
+                    } elseif ($res['action'] === 'updated') {
+                        $updated++;
+                    } elseif ($res['action'] === 'realigned') {
+                        $deptRealigned++;
+                    }
+                    $chunksWritten += (int)$res['chunks_written'];
+                    $redactionsApplied += (int)($res['redactions_applied'] ?? 0);
+                    $indexMetadata[] = [
+                        'doc_code' => $archDoc['code'],
+                        'source_file' => $archDoc['filename'],
+                        'department_code' => $archDoc['dept'],
+                        'version_number' => (int)($res['version_number'] ?? 1),
+                        'sync_status' => (string)$res['action'],
+                        'redactions_applied' => (int)($res['redactions_applied'] ?? 0),
+                        'indexed_at_utc' => gmdate('c'),
+                    ];
+                } catch (Throwable $e) {
+                    $errors[] = $archDoc['code'] . ': ' . mb_substr($e->getMessage(), 0, 120);
+                }
             }
 
             // Ensure every active department has at least one published department-owned profile doc
@@ -211,6 +272,34 @@ class HacosKnowledgeAutoSyncService
             }
         } else {
             $skipped = count($diskFiles);
+        }
+
+        // Non-destructive obsolete/deleted-source detection (NEVER deletes approved/published docs)
+        $obsoleteSources = [];
+        try {
+            $obsoleteSources = self::detectObsoleteSources($db, array_keys($diskFiles), $map);
+        } catch (Throwable $e) {
+            $errors[] = 'OBSOLETE_SCAN: ' . mb_substr($e->getMessage(), 0, 120);
+        }
+
+        // Track published docs currently quarantined from RAG by prompt_injection_flagged = 1
+        $flaggedPublishedDocs = [];
+        try {
+            $fpRows = $db->fetchAll(
+                'SELECT doc_code, title, department_code, current_version FROM hacos_knowledge_documents
+                 WHERE lifecycle_status = "published" AND prompt_injection_flagged = 1
+                 ORDER BY doc_code'
+            );
+            foreach ($fpRows as $fr) {
+                $flaggedPublishedDocs[] = [
+                    'doc_code' => (string)$fr['doc_code'],
+                    'title' => (string)$fr['title'],
+                    'department_code' => (string)$fr['department_code'],
+                    'version_number' => (int)($fr['current_version'] ?? 1),
+                    'rag_status' => 'quarantined_pending_human_review',
+                ];
+            }
+        } catch (Throwable) {
         }
 
         // Persist refresh audit state
@@ -249,6 +338,11 @@ class HacosKnowledgeAutoSyncService
             'dept_realigned' => $deptRealigned,
             'skipped' => $skipped,
             'chunks_written' => $chunksWritten,
+            'redactions_applied' => $redactionsApplied,
+            'obsolete_sources' => $obsoleteSources,
+            'missing_source_count' => count($obsoleteSources),
+            'flagged_published_docs' => $flaggedPublishedDocs,
+            'index_metadata_sample' => array_slice($indexMetadata, 0, 60),
             'duration_ms' => $durationMs,
             'dept_coverage' => $deptCoverage,
             'errors' => array_slice($errors, 0, 10),
@@ -456,8 +550,11 @@ class HacosKnowledgeAutoSyncService
         string $changeNotes
     ): array {
         $sharedJson = json_encode(array_values(array_unique(array_map('strtoupper', $sharedDepts))));
-        $summary = mb_substr(preg_replace('/\s+/u', ' ', strip_tags(preg_replace('/^#+\s*/m', '', $content) ?? $content)) ?? '', 0, 280);
-        $scan = HacosKnowledgeService::scanPromptInjection($content);
+        $redaction = self::redactSecretsAndPiiBeforeIndex($content);
+        $safeContent = $redaction['content'];
+        $redactionCount = (int)$redaction['total_redactions'];
+        $summary = mb_substr(preg_replace('/\s+/u', ' ', strip_tags(preg_replace('/^#+\s*/m', '', $safeContent) ?? $safeContent)) ?? '', 0, 280);
+        $scan = HacosKnowledgeService::scanPromptInjection($safeContent);
         $existing = $db->fetchOne('SELECT * FROM hacos_knowledge_documents WHERE doc_code = :dc LIMIT 1', ['dc' => $docCode]);
 
         if ($existing) {
@@ -468,7 +565,7 @@ class HacosKnowledgeAutoSyncService
             $isPublished = (string)$existing['lifecycle_status'] === 'published';
 
             if ($sameHash && $sameDept && $sameShared && $isPublished) {
-                return ['action' => 'skipped', 'chunks_written' => 0];
+                return ['action' => 'skipped', 'chunks_written' => 0, 'version_number' => (int)$existing['current_version'], 'redactions_applied' => $redactionCount];
             }
 
             if ($sameHash && $isPublished && (!$sameDept || !$sameShared)) {
@@ -482,19 +579,19 @@ class HacosKnowledgeAutoSyncService
                     'UPDATE hacos_knowledge_chunks SET department_code = :dc, classification = :cls, audience_scope = :aud WHERE document_id = :id',
                     ['dc' => $deptCode, 'cls' => $classification, 'aud' => $audienceScope, 'id' => $docId]
                 );
-                return ['action' => 'realigned', 'chunks_written' => 0];
+                return ['action' => 'realigned', 'chunks_written' => 0, 'version_number' => (int)$existing['current_version'], 'redactions_applied' => $redactionCount];
             }
 
             // Create new version, supersede old, re-chunk and publish
             $nextVer = ((int)$existing['current_version']) + 1;
             $db->execute('UPDATE hacos_knowledge_versions SET status = "superseded" WHERE document_id = :id AND status = "published"', ['id' => $docId]);
-            $chunks = HacosKnowledgeService::chunkText($content);
+            $chunks = HacosKnowledgeService::chunkText($safeContent);
             $db->execute(
                 'INSERT INTO hacos_knowledge_versions (id, document_id, version_number, extracted_text, content_checksum, chunk_count, change_notes, created_by_user_id, approved_by_user_id, approved_at, status)
                  VALUES (:id, :did, :ver, :txt, :sum, :cc, :notes, :cby, :aby, NOW(), "published")',
                 [
                     'id' => Security::generateUuid(), 'did' => $docId, 'ver' => $nextVer,
-                    'txt' => $content, 'sum' => $checksum, 'cc' => count($chunks),
+                    'txt' => $safeContent, 'sum' => $checksum, 'cc' => count($chunks),
                     'notes' => mb_substr($changeNotes, 0, 250), 'cby' => $actorUserId, 'aby' => $actorUserId,
                 ]
             );
@@ -507,19 +604,19 @@ class HacosKnowledgeAutoSyncService
                      approved_by_user_id = :aby, approved_at = NOW(), published_at = NOW(), updated_by_user_id = :uby
                  WHERE id = :id',
                 [
-                    't' => mb_substr($title, 0, 195), 's' => $summary, 'fn' => $filename, 'sz' => strlen($content),
+                    't' => mb_substr($title, 0, 195), 's' => $summary, 'fn' => $filename, 'sz' => strlen($safeContent),
                     'sum' => $checksum, 'dc' => $deptCode, 'sh' => $sharedJson, 'cls' => $classification,
                     'aud' => $audienceScope, 'ver' => $nextVer, 'pif' => $scan['flagged'] ? 1 : 0,
                     'inj' => json_encode($scan['findings'] ?? []), 'aby' => $actorUserId, 'uby' => $actorUserId, 'id' => $docId,
                 ]
             );
             $written = self::insertChunks($db, $docId, $nextVer, $chunks, $deptCode, $classification, $audienceScope);
-            return ['action' => 'updated', 'chunks_written' => $written];
+            return ['action' => 'updated', 'chunks_written' => $written, 'version_number' => $nextVer, 'redactions_applied' => $redactionCount];
         }
 
         // Insert brand new published document
         $docId = 'hkd_' . substr(bin2hex(random_bytes(8)), 0, 16);
-        $chunks = HacosKnowledgeService::chunkText($content);
+        $chunks = HacosKnowledgeService::chunkText($safeContent);
         $db->execute(
             'INSERT INTO hacos_knowledge_documents
              (id, doc_code, title, summary, source_type, original_filename, mime_type, file_size_bytes, source_checksum,
@@ -533,7 +630,7 @@ class HacosKnowledgeAutoSyncService
               "indexed", "published", :pif, :inj, :cby, :uby)',
             [
                 'id' => $docId, 'code' => $docCode, 't' => mb_substr($title, 0, 195), 's' => $summary,
-                'fn' => $filename, 'sz' => strlen($content), 'sum' => $checksum,
+                'fn' => $filename, 'sz' => strlen($safeContent), 'sum' => $checksum,
                 'tk' => strtolower($docCode), 'dc' => $deptCode, 'sh' => $sharedJson,
                 'cls' => $classification, 'aud' => $audienceScope, 'ou' => $actorUserId,
                 'aby' => $actorUserId, 'pif' => $scan['flagged'] ? 1 : 0,
@@ -544,13 +641,13 @@ class HacosKnowledgeAutoSyncService
             'INSERT INTO hacos_knowledge_versions (id, document_id, version_number, extracted_text, content_checksum, chunk_count, change_notes, created_by_user_id, approved_by_user_id, approved_at, status)
              VALUES (:id, :did, 1, :txt, :sum, :cc, :notes, :cby, :aby, NOW(), "published")',
             [
-                'id' => Security::generateUuid(), 'did' => $docId, 'txt' => $content,
+                'id' => Security::generateUuid(), 'did' => $docId, 'txt' => $safeContent,
                 'sum' => $checksum, 'cc' => count($chunks), 'notes' => mb_substr($changeNotes, 0, 250),
                 'cby' => $actorUserId, 'aby' => $actorUserId,
             ]
         );
         $written = self::insertChunks($db, $docId, 1, $chunks, $deptCode, $classification, $audienceScope);
-        return ['action' => 'created', 'chunks_written' => $written];
+        return ['action' => 'created', 'chunks_written' => $written, 'version_number' => 1, 'redactions_applied' => $redactionCount];
     }
 
     /**
@@ -598,5 +695,300 @@ class HacosKnowledgeAutoSyncService
             return trim(strip_tags($m[1]));
         }
         return ucwords(strtolower(str_replace(['_', '.md'], [' ', ''], $fallbackFile)));
+    }
+
+    private static function computeSourceTreeFingerprint(): string
+    {
+        $parts = [];
+        $root = dirname(__DIR__, 2);
+        foreach (['adapters', 'controllers', 'services', 'core', 'cron'] as $sub) {
+            $dir = $root . '/' . $sub;
+            if (!is_dir($dir)) {
+                continue;
+            }
+            $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($dir, \FilesystemIterator::SKIP_DOTS));
+            foreach ($it as $fi) {
+                /** @var \SplFileInfo $fi */
+                if (!$fi->isFile() || strtolower($fi->getExtension()) !== 'php') {
+                    continue;
+                }
+                $name = $fi->getFilename();
+                if (str_starts_with($name, '_tmp_')) {
+                    continue;
+                }
+                $parts[] = $sub . '/' . $name . ':' . $fi->getSize() . ':' . $fi->getMTime();
+            }
+        }
+        // Also fingerprint React/Vite frontend source tree (src/) when present
+        $frontendSrc = dirname(__DIR__, 3) . '/src';
+        if (is_dir($frontendSrc)) {
+            $fit = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($frontendSrc, \FilesystemIterator::SKIP_DOTS));
+            foreach ($fit as $fi) {
+                /** @var \SplFileInfo $fi */
+                if (!$fi->isFile()) {
+                    continue;
+                }
+                $ext = strtolower($fi->getExtension());
+                if (!in_array($ext, ['ts', 'tsx'], true)) {
+                    continue;
+                }
+                $name = $fi->getFilename();
+                if (str_starts_with($name, '_tmp_')) {
+                    continue;
+                }
+                $rel = str_replace($frontendSrc . DIRECTORY_SEPARATOR, '', $fi->getPathname());
+                $parts[] = 'src/' . str_replace('\\', '/', $rel) . ':' . $fi->getSize() . ':' . $fi->getMTime();
+            }
+        }
+        sort($parts);
+        return hash('sha256', implode('|', $parts));
+    }
+
+    /**
+     * Auto-generate secret-free live architecture, DB schema, and provider matrix docs.
+     *
+     * @return array<int, array{code: string, title: string, filename: string, dept: string, shared: array<int, string>, note: string, markdown: string}>
+     */
+    private static function buildLiveArchitectureDocs(Database $db): array
+    {
+        $docs = [];
+        $root = dirname(__DIR__, 2);
+
+        // 1. Live Backend Source Code Inventory
+        $codeMd = "# Live Backend Source Code Index\n\n*Auto-synced from production source files (secret-free metadata).*\n";
+        foreach (['adapters/verification', 'adapters/telecom', 'adapters/payment', 'controllers', 'services', 'services/Hacos', 'services/Hacos/Adapters', 'core', 'cron'] as $sub) {
+            $dir = $root . '/' . $sub;
+            if (!is_dir($dir)) {
+                continue;
+            }
+            $files = [];
+            foreach (@scandir($dir) ?: [] as $f) {
+                if (!str_ends_with($f, '.php') || str_starts_with($f, '_tmp_')) {
+                    continue;
+                }
+                $full = $dir . '/' . $f;
+                if (!is_file($full)) {
+                    continue;
+                }
+                $raw = (string)@file_get_contents($full, false, null, 0, 12000);
+                preg_match_all('/public\s+(?:static\s+)?function\s+([A-Za-z0-9_]+)\s*\(/', $raw, $m);
+                $methods = !empty($m[1]) ? implode(', ', array_slice(array_unique($m[1]), 0, 10)) : '';
+                $files[] = sprintf('- `%s/%s` (%d bytes, mod %s)%s', $sub, $f, filesize($full) ?: 0, gmdate('Y-m-d', filemtime($full) ?: time()), $methods ? " — methods: `{$methods}`" : '');
+            }
+            if (!empty($files)) {
+                $codeMd .= "\n## `api/{$sub}/` (" . count($files) . " files)\n" . implode("\n", $files) . "\n";
+            }
+        }
+        $docs[] = [
+            'code' => 'HOCOS-LIVE-CODE-INDEX',
+            'title' => 'Live Backend Source Code Architecture Index',
+            'filename' => 'LIVE_CODE_INDEX.md',
+            'dept' => 'DEV',
+            'shared' => ['TECH', 'API', 'OPS', 'EXEC', 'COMP'],
+            'note' => 'Auto-indexed from live api/ PHP source tree',
+            'markdown' => $codeMd,
+        ];
+
+        // 2. Live MySQL Key Operational Schema Index
+        $schemaMd = "# Live Operational MySQL Schema Reference\n\n*Auto-synced from production information_schema / SHOW COLUMNS.*\n\n";
+        $keyTables = [
+            'providers', 'provider_service_mappings', 'service_catalogue', 'telecom_plans',
+            'wallets', 'transactions', 'accounting_entries', 'accounting_reconciliations', 'financial_alerts',
+            'support_tickets', 'support_replies', 'modification_requests',
+            'hacos_departments', 'hacos_ai_employees', 'hacos_department_tasks', 'hacos_ai_task_runs',
+            'hacos_approvals', 'hacos_ops_incidents', 'hacos_executive_alerts', 'hacos_audit_issues',
+        ];
+        foreach ($keyTables as $tbl) {
+            try {
+                $cols = $db->fetchAll("SHOW COLUMNS FROM `{$tbl}`");
+                $colStr = implode(', ', array_map(static fn(array $c): string => "`{$c['Field']}` ({$c['Type']})", $cols));
+                $schemaMd .= "- **`{$tbl}`**: {$colStr}\n";
+            } catch (Throwable) {
+            }
+        }
+        $docs[] = [
+            'code' => 'HOCOS-LIVE-DB-SCHEMA',
+            'title' => 'Live Operational MySQL Schema Reference',
+            'filename' => 'LIVE_DB_SCHEMA.md',
+            'dept' => 'TECH',
+            'shared' => ['DEV', 'API', 'FIN', 'OPS', 'CS', 'COMP', 'EXEC'],
+            'note' => 'Auto-indexed from live MySQL column metadata',
+            'markdown' => $schemaMd,
+        ];
+
+        // 3. Live Provider Configuration & Service Mapping Matrix (STRICTLY NO SECRETS)
+        $provMd = "# Live Provider & Service Mapping Matrix (No Credentials)\n\n*Auto-synced from live MySQL.*\n\n";
+        try {
+            $provs = $db->fetchAll('SELECT id, name, provider_type, base_url, is_active, timeout_seconds, balance, last_ping_status FROM providers ORDER BY provider_type, id');
+            $provMd .= "## External Providers\n";
+            foreach ($provs as $p) {
+                $provMd .= sprintf(
+                    '- **%s** (`%s`, %s) — active=%d, timeout=%ds, balance=₦%s, ping=%s, base_url=`%s`' . "\n",
+                    (string)$p['name'], (string)$p['id'], (string)$p['provider_type'],
+                    (int)$p['is_active'], (int)$p['timeout_seconds'], number_format((float)$p['balance'], 2),
+                    (string)$p['last_ping_status'], (string)$p['base_url']
+                );
+            }
+            $maps = $db->fetchAll('SELECT provider_id, COUNT(*) AS total, SUM(is_active) AS active_cnt FROM provider_service_mappings GROUP BY provider_id ORDER BY provider_id');
+            $provMd .= "\n## Service Mappings Summary\n";
+            foreach ($maps as $m) {
+                $provMd .= sprintf('- `%s`: %d active / %d total mappings' . "\n", (string)$m['provider_id'], (int)$m['active_cnt'], (int)$m['total']);
+            }
+            $lossTel = (int)($db->fetchOne('SELECT COUNT(*) AS c FROM telecom_plans WHERE is_active = 1 AND wholesale_cost > 0 AND price < wholesale_cost')['c'] ?? 0);
+            $lossSvc = (int)($db->fetchOne('SELECT COUNT(*) AS c FROM service_catalogue WHERE is_active = 1 AND wholesale_cost > 0 AND selling_price < wholesale_cost')['c'] ?? 0);
+            $provMd .= "\n## Live Pricing Health Flags\n- Active loss-making telecom plans: {$lossTel}\n- Active loss-making service catalogue items: {$lossSvc}\n";
+        } catch (Throwable) {
+        }
+        $docs[] = [
+            'code' => 'HOCOS-LIVE-PROVIDER-MATRIX',
+            'title' => 'Live Provider Configuration & Service Mapping Matrix',
+            'filename' => 'LIVE_PROVIDER_MATRIX.md',
+            'dept' => 'API',
+            'shared' => ['DEV', 'TECH', 'OPS', 'FIN', 'COMP', 'EXEC'],
+            'note' => 'Auto-indexed from live providers and mappings (secret-free)',
+            'markdown' => $provMd,
+        ];
+
+        // 4. Live React/Vite Frontend Architecture Index (STRICTLY SECRET-FREE)
+        $frontendRoot = dirname(__DIR__, 3) . '/src';
+        if (is_dir($frontendRoot)) {
+            $feMd = "# Live React / TypeScript Frontend Architecture Index\n\n*Auto-synced from src/ source metadata (secret-free).*\n";
+            foreach (['pages', 'components/hacos', 'services', 'hooks'] as $feSub) {
+                $feDir = $frontendRoot . '/' . $feSub;
+                if (!is_dir($feDir)) {
+                    continue;
+                }
+                $feFiles = [];
+                $feIt = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($feDir, \FilesystemIterator::SKIP_DOTS));
+                foreach ($feIt as $fi) {
+                    /** @var \SplFileInfo $fi */
+                    if (!$fi->isFile()) {
+                        continue;
+                    }
+                    $ext = strtolower($fi->getExtension());
+                    if (!in_array($ext, ['ts', 'tsx'], true)) {
+                        continue;
+                    }
+                    $fname = $fi->getFilename();
+                    if (str_starts_with($fname, '_tmp_') || stripos($fname, '.env') !== false) {
+                        continue;
+                    }
+                    $relPath = str_replace('\\', '/', str_replace($frontendRoot . DIRECTORY_SEPARATOR, '', $fi->getPathname()));
+                    $rawHead = (string)@file_get_contents($fi->getPathname(), false, null, 0, 8000);
+                    preg_match_all('/export\s+(?:default\s+)?(?:function|const|class|interface|type)\s+([A-Za-z0-9_]+)/', $rawHead, $em);
+                    $exports = !empty($em[1]) ? implode(', ', array_slice(array_unique($em[1]), 0, 8)) : '';
+                    $feFiles[] = sprintf('- `src/%s` (%d bytes)%s', $relPath, $fi->getSize(), $exports ? " — exports: `{$exports}`" : '');
+                }
+                sort($feFiles);
+                if (!empty($feFiles)) {
+                    $feMd .= "\n## `src/{$feSub}/` (" . count($feFiles) . " files)\n" . implode("\n", array_slice($feFiles, 0, 120)) . "\n";
+                }
+            }
+            $docs[] = [
+                'code' => 'HOCOS-LIVE-FRONTEND-INDEX',
+                'title' => 'Live React & TypeScript Frontend Architecture Index',
+                'filename' => 'LIVE_FRONTEND_INDEX.md',
+                'dept' => 'DEV',
+                'shared' => ['DES', 'TECH', 'MKT', 'EXEC'],
+                'note' => 'Auto-indexed from src/ React/TypeScript frontend tree (secret-free)',
+                'markdown' => $feMd,
+            ];
+        }
+
+        return $docs;
+    }
+
+    /**
+     * Redact secrets, tokens, private keys, and labelled 11-digit BVN/NIN values BEFORE chunking or indexing.
+     *
+     * @return array{content: string, redacted: bool, total_redactions: int, findings: array<string, int>}
+     */
+    public static function redactSecretsAndPiiBeforeIndex(string $content): array
+    {
+        $patterns = [
+            'private_key_block' => ['/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/m', '[REDACTED_PRIVATE_KEY_BLOCK]'],
+            'openai_or_vendor_key' => ['/\b(?:sk-proj-[A-Za-z0-9_-]{12,}|sk-live-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{20,}|AIzaSy[0-9A-Za-z_-]{20,}|rw_[A-Za-z0-9_-]{12,}|pk_live_[A-Za-z0-9_-]{12,}|sk_live_[A-Za-z0-9_-]{12,})\b/', '[REDACTED_API_KEY]'],
+            'bearer_token' => ['/\bBearer\s+[A-Za-z0-9\-._~+\/=]{16,}/i', 'Bearer [REDACTED_TOKEN]'],
+            'env_secret_assignment' => ['/\b(DB_PASS|DB_PASSWORD|OPENAI_API_KEY|RUNWARE_API_KEY|PAYSTACK_SECRET_KEY|CRON_SECRET|HACOS_CRON_SECRET|SMTP_PASS|SMTP_PASSWORD|JWT_SECRET|API_SECRET|APP_KEY)\s*=\s*(["\']?)[^\s"\'\r\n]+\2/i', '$1=$2[REDACTED_SECRET]$2'],
+            'labelled_nin_bvn' => ['/\b(BVN|NIN)\b(\s*[:=#-]?\s*)\d{11}\b/i', '$1$2[REDACTED_11DIGIT_ID]'],
+        ];
+
+        $out = $content;
+        $findings = [];
+        $total = 0;
+        foreach ($patterns as $key => [$rx, $replacement]) {
+            $count = 0;
+            $replaced = preg_replace($rx, $replacement, $out, -1, $count);
+            if ($replaced !== null && $count > 0) {
+                $out = $replaced;
+                $findings[$key] = $count;
+                $total += $count;
+            }
+        }
+
+        return [
+            'content' => $out,
+            'redacted' => $total > 0,
+            'total_redactions' => $total,
+            'findings' => $findings,
+        ];
+    }
+
+    /**
+     * Detect approved/published knowledge documents whose backing markdown file was removed from disk.
+     * STRICTLY NON-DESTRUCTIVE: never deletes documents, versions, or chunks; tags `source_missing` only.
+     *
+     * @param array<int, string> $presentFilenames
+     * @param array<string, array{code: string, dept: string, shared: array<int, string>, cls: string, aud: string}> $map
+     * @return array<int, array<string, mixed>>
+     */
+    public static function detectObsoleteSources(Database $db, array $presentFilenames, array $map): array
+    {
+        $presentSet = array_fill_keys($presentFilenames, true);
+        $missing = [];
+
+        foreach ($map as $filename => $meta) {
+            $docCode = $meta['code'];
+            $row = $db->fetchOne(
+                'SELECT id, doc_code, title, department_code, lifecycle_status, current_version, tags_json
+                 FROM hacos_knowledge_documents WHERE doc_code = :dc LIMIT 1',
+                ['dc' => $docCode]
+            );
+            if (!$row) {
+                continue;
+            }
+
+            $tags = json_decode((string)($row['tags_json'] ?? '[]'), true);
+            if (!is_array($tags)) {
+                $tags = [];
+            }
+
+            if (!isset($presentSet[$filename])) {
+                if (!in_array('source_missing', $tags, true)) {
+                    $tags[] = 'source_missing';
+                    $db->execute(
+                        'UPDATE hacos_knowledge_documents SET tags_json = :tg WHERE id = :id',
+                        ['tg' => json_encode(array_values(array_unique($tags))), 'id' => $row['id']]
+                    );
+                }
+                $missing[] = [
+                    'doc_code' => $docCode,
+                    'source_file' => $filename,
+                    'department_code' => (string)$row['department_code'],
+                    'lifecycle_status' => (string)$row['lifecycle_status'],
+                    'version_number' => (int)($row['current_version'] ?? 1),
+                    'source_status' => 'missing_source',
+                    'preserved' => true,
+                ];
+            } elseif (in_array('source_missing', $tags, true)) {
+                $cleaned = array_values(array_diff($tags, ['source_missing']));
+                $db->execute(
+                    'UPDATE hacos_knowledge_documents SET tags_json = :tg WHERE id = :id',
+                    ['tg' => json_encode($cleaned), 'id' => $row['id']]
+                );
+            }
+        }
+
+        return $missing;
     }
 }
