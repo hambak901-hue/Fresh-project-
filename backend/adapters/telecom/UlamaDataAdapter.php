@@ -45,7 +45,7 @@ class UlamaDataAdapter implements TelecomAdapterInterface
         $this->baseUrl = rtrim($resolved, '/');
 
         $this->apiKey = $apiKey ?: (getenv('ULAMADATA_API_KEY') ?: (!empty($dbProvider['api_key']) ? (string)$dbProvider['api_key'] : (string)($providerConfig['api_key'] ?? '')));
-        $this->timeout = max(55, (int)($timeout ?: ($dbProvider['timeout_seconds'] ?? ($providerConfig['timeout'] ?? 55))));
+        $this->timeout = min(25, max(10, (int)($timeout ?: ($dbProvider['timeout_seconds'] ?? ($providerConfig['timeout'] ?? 20)))));
     }
 
     public function getName(): string
@@ -196,6 +196,7 @@ class UlamaDataAdapter implements TelecomAdapterInterface
         curl_setopt_array($ch, [
             CURLOPT_URL => $url,
             CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT => $this->timeout,
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_SSL_VERIFYPEER => true,

@@ -482,6 +482,13 @@ export const VerificationHistoryView: React.FC<VerificationHistoryViewProps> = (
                               )}
                               <span>Summary PDF</span>
                             </button>
+                          ) : item.document_status_label ? (
+                            <span
+                              title={item.document_status_message || undefined}
+                              className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-[11px] font-semibold"
+                            >
+                              {item.document_status_label}
+                            </span>
                           ) : null}
                         </>
                       )}
@@ -640,6 +647,14 @@ export const VerificationHistoryView: React.FC<VerificationHistoryViewProps> = (
                     </div>
 
                     <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      {!hasResultPdf && String(item.status || '').toLowerCase() === 'completed' && item.document_status_label && (
+                        <span
+                          title={item.document_status_message || undefined}
+                          className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-[11px] font-semibold"
+                        >
+                          {item.document_status_label}
+                        </span>
+                      )}
                       {hasResultPdf && item.result_document && (() => {
                         const docLabel = getResultTypeLabel(
                           item.result_document.mime_type,
@@ -753,6 +768,14 @@ export const VerificationHistoryView: React.FC<VerificationHistoryViewProps> = (
                       </div>
 
                       <div className="flex items-center gap-2 flex-wrap shrink-0">
+                        {!hasResultPdf && String(item.status || '').toLowerCase() === 'completed' && item.document_status_label && (
+                          <span
+                            title={item.document_status_message || undefined}
+                            className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-[11px] font-semibold"
+                          >
+                            {item.document_status_label}
+                          </span>
+                        )}
                         {hasResultPdf && item.result_document && (() => {
                           const docLabel = getResultTypeLabel(
                             item.result_document.mime_type,

@@ -36,8 +36,13 @@ class HacosFoundationService
         $cacheKey = 'hacos_schema_ready_' . self::HACOS_SCHEMA_VERSION;
         $hasApcu = function_exists('apcu_fetch') && function_exists('apcu_store') && function_exists('apcu_enabled') && @apcu_enabled();
 
+        $stampKey = 'hacos_foundation_' . self::HACOS_SCHEMA_VERSION;
         if (!$force) {
             if ($hasApcu && @apcu_fetch($cacheKey) === true) {
+                $ready = true;
+                return;
+            }
+            if (SchemaSync::isStampFresh($stampKey, 3600)) {
                 $ready = true;
                 return;
             }
@@ -50,6 +55,7 @@ class HacosFoundationService
                     if ($hasApcu) {
                         @apcu_store($cacheKey, true, 300);
                     }
+                    SchemaSync::markStampFresh($stampKey);
                     $ready = true;
                     return;
                 }

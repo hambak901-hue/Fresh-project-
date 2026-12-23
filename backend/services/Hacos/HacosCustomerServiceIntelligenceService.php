@@ -731,7 +731,7 @@ class HacosCustomerServiceIntelligenceService
             ['telecom_vtu', ['airtime', 'data', 'mtn', 'airtel', 'glo', '9mobile', 'dstv', 'gotv', 'startimes', 'electricity', 'meter', 'token', 'vtu', 'recharge', 'cable'], 'high', 'OPS', 'Confirm VTU transaction reference against provider delivery status before responding.', 0.86],
             ['printing_order', ['print', 'printing', 'card', 'flyer', 'banner', 'delivery', 'dispatch', 'lagos', 'order'], 'medium', 'OPS', 'Check printing production stage and delivery zone SLA with Printing Coordinator.', 0.84],
             ['academy_lms', ['neco', 'ncee', 'academy', 'course', 'student', 'cohort', 'admission', 'certificate', 'lms', 'exam', 'pin'], 'medium', 'ACAD', 'Review student admission or batch registration record with Academy/NECO desk.', 0.85],
-            ['referral_rewards', ['referral', 'reward', 'bonus', 'commission', 'invite', 'promo'], 'low', 'SALES', 'Confirm referral eligibility rules from published knowledge base before replying.', 0.80],
+            ['referral_rewards', ['referral', 'referal', 'refer', 'referee', 'reward', 'bonus', 'commission', 'invite', 'promo'], 'low', 'SALES', 'Confirm referral eligibility rules from published knowledge base before replying.', 0.80],
             ['account_problem', ['login', 'password', 'otp', 'reset', 'locked', 'suspended', 'signup', 'register', 'email', 'verify account', '2fa', 'pin'], 'high', 'CS', 'Guide customer through self-service password/OTP reset without exposing account details.', 0.83],
             ['technical_issue', ['bug', 'crash', '500', '404', 'timeout', 'api', 'webhook', 'loading', 'screen', 'blank', 'error'], 'high', 'TECH', 'Collect masked request reference and escalate to SRE/Engineering if reproducible.', 0.82],
         ];
@@ -741,7 +741,7 @@ class HacosCustomerServiceIntelligenceService
         foreach ($rules as [$intent, $keywords, $priority, $dept, $nextAction, $baseConf]) {
             $hits = 0;
             foreach ($keywords as $kw) {
-                if (str_contains($t, $kw)) {
+                if (preg_match('/\b' . preg_quote($kw, '/') . '\b/i', $t)) {
                     $hits++;
                 }
             }

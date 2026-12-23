@@ -57,7 +57,7 @@ class FlutterwaveAdapter implements PaymentGatewayInterface
         $this->publicKey = $publicKey ?: (getenv('FLUTTERWAVE_PUBLIC_KEY') ?: (!empty($dbProvider['public_key']) ? (string)$dbProvider['public_key'] : (string)($providerConfig['public_key'] ?? '')));
         $this->encryptionKey = $encryptionKey ?: (getenv('FLUTTERWAVE_ENCRYPTION_KEY') ?: (string)($providerConfig['encryption_key'] ?? ''));
         $this->secretHash = getenv('FLUTTERWAVE_SECRET_HASH') ?: (getenv('FLW_SECRET_HASH') ?: (getenv('FLUTTERWAVE_WEBHOOK_SECRET') ?: (string)($providerConfig['secret_hash'] ?? '')));
-        $this->timeout = $timeout ?: ((int)($dbProvider['timeout_seconds'] ?? 30));
+        $this->timeout = min(25, max(10, (int)($timeout ?: ($dbProvider['timeout_seconds'] ?? 20))));
 
         $rawBase = $baseUrl ?: (getenv('FLUTTERWAVE_BASE_URL') ?: (!empty($dbProvider['base_url']) ? (string)$dbProvider['base_url'] : (string)($providerConfig['base_url'] ?? '')));
         $flwEnv = strtolower((string)(getenv('FLUTTERWAVE_ENV') ?: ($config['app']['env'] ?? 'production')));
@@ -127,6 +127,7 @@ class FlutterwaveAdapter implements PaymentGatewayInterface
                 'Content-Type: application/x-www-form-urlencoded',
                 'Accept: application/json',
             ],
+            CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT => min($this->timeout, 15),
             CURLOPT_SSL_VERIFYPEER => true,
         ]);
@@ -212,6 +213,7 @@ class FlutterwaveAdapter implements PaymentGatewayInterface
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => json_encode($payload),
             CURLOPT_HTTPHEADER => $this->getAuthHeaders($reference),
+            CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT => $this->timeout,
             CURLOPT_SSL_VERIFYPEER => true,
         ]);
@@ -395,6 +397,7 @@ class FlutterwaveAdapter implements PaymentGatewayInterface
         $opts = [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT => $this->timeout,
             CURLOPT_SSL_VERIFYPEER => true,
         ];
@@ -451,6 +454,7 @@ class FlutterwaveAdapter implements PaymentGatewayInterface
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_HTTPHEADER => $this->getAuthHeaders(),
+            CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT => $this->timeout,
             CURLOPT_SSL_VERIFYPEER => true,
         ]);
@@ -662,6 +666,7 @@ class FlutterwaveAdapter implements PaymentGatewayInterface
             curl_setopt_array($ch, [
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_HTTPHEADER => $headers,
+                CURLOPT_CONNECTTIMEOUT => 8,
                 CURLOPT_TIMEOUT => 15,
                 CURLOPT_SSL_VERIFYPEER => true,
             ]);
@@ -704,6 +709,7 @@ class FlutterwaveAdapter implements PaymentGatewayInterface
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_HTTPHEADER => $this->getAuthHeaders(),
+            CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT => 15,
             CURLOPT_SSL_VERIFYPEER => true,
         ]);

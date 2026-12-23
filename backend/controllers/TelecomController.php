@@ -116,10 +116,12 @@ class TelecomController
      */
     public function ensureDataSchema(): void
     {
-        if (self::$schemaChecked) {
+        if (self::$schemaChecked || SchemaSync::isStampFresh('telecom_ensure_data_schema', 86400)) {
+            self::$schemaChecked = true;
             return;
         }
         self::$schemaChecked = true;
+        SchemaSync::markStampFresh('telecom_ensure_data_schema');
         try {
             $cols = $this->db->fetchAll('SHOW COLUMNS FROM telecom_plans');
             $colMap = [];
@@ -1256,13 +1258,14 @@ class TelecomController
         $this->ensureDataSchema();
         $network = strtoupper((string)$request->query('network', ''));
 
-        // Auto-sync Ulamadata live plans when uninitialized or sync cache is older than 30 minutes
-        $forceRefresh = filter_var($request->query('refresh', false), FILTER_VALIDATE_BOOLEAN);
-        $this->refreshDataPlansIfStale($forceRefresh);
-
         // Check if requester is authenticated admin
         $user = Auth::user($request);
         $isAdmin = $user && in_array($user['role'] ?? '', ['admin', 'superadmin'], true);
+
+        // Serve DB-cached plans instantly to customers; only sync live upstream when table is empty
+        // or when an authenticated admin explicitly requests ?refresh=true.
+        $forceRefresh = $isAdmin && filter_var($request->query('refresh', false), FILTER_VALIDATE_BOOLEAN);
+        $this->refreshDataPlansIfStale($forceRefresh, $isAdmin);
 
         if ($isAdmin) {
             $sql = 'SELECT id, provider_plan_id, network, network_id, name, size, plan_type as type, validity, wholesale_cost, price, pricing_mode, fixed_price, markup_percent, discount_percent, admin_price_locked, is_active as enabled, provider_id as provider 
@@ -4855,7 +4858,7 @@ class TelecomController
         Response::success($payload);
     }
 
-    private function refreshDataPlansIfStale(bool $force = false): void
+    private function refreshDataPlansIfStale(bool $force = false, bool $allowBackgroundSync = false): void
     {
         if (!($this->adapter instanceof UlamaDataAdapter)) {
             return;
@@ -4863,10 +4866,13 @@ class TelecomController
         try {
             $liveRow = $this->db->fetchOne('SELECT COUNT(*) AS cnt FROM telecom_plans WHERE id LIKE "plan_ud_%" AND is_active = 1');
             $cnt = (int)($liveRow['cnt'] ?? 0);
+            if ($cnt > 0 && !$force && !$allowBackgroundSync) {
+                return;
+            }
             $meta = $this->readSyncMeta('data_plans');
-            $lastAttemptStr = (string)($meta['last_synced_at'] ?? ($meta['last_attempt_at'] ?? ''));
+            $lastAttemptStr = (string)($meta['last_attempt_at'] ?? ($meta['last_synced_at'] ?? ''));
             $elapsed = $lastAttemptStr !== '' ? (time() - (int)strtotime($lastAttemptStr)) : 999999;
-            $shouldSync = $cnt === 0 || ($force && $elapsed >= 60) || $elapsed >= 1800;
+            $shouldSync = $cnt === 0 || ($force && $elapsed >= 60);
             if ($shouldSync) {
                 $this->adapter->syncLivePlans();
             }
@@ -4879,13 +4885,14 @@ class TelecomController
         if (!($this->adapter instanceof UlamaDataAdapter)) {
             return;
         }
+        if (!$force) {
+            return;
+        }
         try {
             $meta = $this->readSyncMeta('data_pins');
             $lastAttemptStr = (string)($meta['last_attempt_at'] ?? ($meta['last_synced_at'] ?? ''));
             $elapsed = $lastAttemptStr !== '' ? (time() - (int)strtotime($lastAttemptStr)) : 999999;
-            $minInterval = (array_key_exists('catalogue_supported', $meta) && $meta['catalogue_supported'] === false) ? 86400 : 3600;
-            $shouldSync = ($force && $elapsed >= 60) || $elapsed >= $minInterval;
-            if ($shouldSync) {
+            if ($elapsed >= 60) {
                 $this->adapter->syncDataPinCatalogue(false);
             }
         } catch (Throwable) {
@@ -4900,7 +4907,7 @@ class TelecomController
         $this->ensureDataSchema();
         $user = Auth::user($request);
         $isAdmin = $user && in_array($user['role'] ?? '', ['admin', 'superadmin'], true);
-        $forceRefresh = filter_var($request->query('refresh', false), FILTER_VALIDATE_BOOLEAN);
+        $forceRefresh = $isAdmin && filter_var($request->query('refresh', false), FILTER_VALIDATE_BOOLEAN);
 
         $this->refreshDataPinsIfStale($forceRefresh);
 

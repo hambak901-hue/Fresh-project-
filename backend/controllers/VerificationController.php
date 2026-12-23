@@ -45,6 +45,13 @@ class VerificationController
 
     public static function ensureSlipSchemaAndDefaults(Database $db): void
     {
+        static $checked = false;
+        if ($checked || SchemaSync::isStampFresh('verification_slip_schema_defaults', 86400)) {
+            $checked = true;
+            return;
+        }
+        $checked = true;
+        SchemaSync::markStampFresh('verification_slip_schema_defaults');
         try {
             $db->execute(
                 'CREATE TABLE IF NOT EXISTS slip_templates (

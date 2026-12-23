@@ -68,12 +68,15 @@ class HacosReportingAutomationService
         $settledRevenue = $safeSum('SELECT COALESCE(SUM(amount), 0) AS total_val FROM transactions WHERE type = "debit" AND status IN ("successful", "success", "completed")');
         $pendingFunding = $safeCount('SELECT COUNT(*) AS cnt FROM manual_funding_requests WHERE status = "pending"');
 
-        $openAlerts = $deptCode
-            ? $safeCount('SELECT COUNT(*) AS cnt FROM hacos_executive_alerts WHERE status = "open" AND department_code = :dc', ['dc' => $deptCode])
-            : $safeCount('SELECT COUNT(*) AS cnt FROM hacos_executive_alerts WHERE status = "open"');
-        $pendingApprovals = $deptCode
-            ? $safeCount('SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status = "pending" AND department_code = :dc', ['dc' => $deptCode])
-            : $safeCount('SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status = "pending"');
+        $isExecScope = ($deptCode === null || $deptCode === '' || strtoupper($deptCode) === 'ALL' || strtoupper($deptCode) === 'EXEC');
+        $openAlerts = $isExecScope
+            ? $safeCount('SELECT COUNT(*) AS cnt FROM hacos_executive_alerts WHERE status = "open"')
+            : $safeCount('SELECT COUNT(*) AS cnt FROM hacos_executive_alerts WHERE status = "open" AND department_code = :dc', ['dc' => $deptCode]);
+        // Accurate pending_approvals excludes already-expired items
+        $pendingApprovals = $isExecScope
+            ? $safeCount('SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status = "pending" AND (expires_at IS NULL OR expires_at > NOW())')
+            : $safeCount('SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status = "pending" AND (expires_at IS NULL OR expires_at > NOW()) AND department_code = :dc', ['dc' => $deptCode]);
+        $expiredApprovals = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status = "expired" OR (status = "pending" AND expires_at IS NOT NULL AND expires_at <= NOW())');
         $deptTasks = $deptCode
             ? $safeCount('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE department_code = :dc', ['dc' => $deptCode])
             : $safeCount('SELECT COUNT(*) AS cnt FROM hacos_department_tasks');
@@ -86,12 +89,69 @@ class HacosReportingAutomationService
         $overdueTasks = $deptCode
             ? $safeCount('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE department_code = :dc AND status NOT IN ("completed", "cancelled") AND due_at IS NOT NULL AND due_at < NOW()', ['dc' => $deptCode])
             : $safeCount('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status NOT IN ("completed", "cancelled") AND due_at IS NOT NULL AND due_at < NOW()');
-        $aiBudgetUsed = $safeSum('SELECT COALESCE(SUM(GREATEST(spent_estimated_usd, COALESCE(spent_actual_usd, 0))), 0) AS total_val FROM hacos_budgets');
+        $aiBudgetTableUsed = $safeSum('SELECT COALESCE(SUM(GREATEST(spent_estimated_usd, COALESCE(spent_actual_usd, 0))), 0) AS total_val FROM hacos_budgets');
+        $aiUsageLiveUsed = $safeSum('SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total_val FROM hacos_ai_usage_logs WHERE status = "success"');
+        $aiBudgetUsed = max((float)($aiBudgetTableUsed ?? 0.0), (float)($aiUsageLiveUsed ?? 0.0));
         $aiBudgetLimit = $safeSum('SELECT COALESCE(SUM(limit_usd), 0) AS total_val FROM hacos_budgets WHERE status = "active"');
         $knowledgeRecent = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_knowledge_documents WHERE lifecycle_status = "published" AND updated_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)');
 
         $outboundHealthy = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_outbound_providers WHERE health_status = "healthy"');
         $outboundTotal = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_outbound_providers');
+
+        // Authoritative accounting cost, profit, unreconciled entries, wallet-vs-ledger delta, refunds & failed orders
+        $acctTotals = null;
+        try {
+            $acctTotals = $db->fetchOne(
+                'SELECT ROUND(COALESCE(SUM(revenue_amount), 0), 2) AS net_rev,
+                        ROUND(COALESCE(SUM(cost_amount), 0), 2) AS total_cost,
+                        ROUND(COALESCE(SUM(gross_amount), 0), 2) AS gross_total,
+                        SUM(CASE WHEN reconciliation_status = "unreconciled" THEN 1 ELSE 0 END) AS unrec_cnt
+                 FROM accounting_entries'
+            );
+        } catch (Throwable) {
+        }
+        $walletParity = null;
+        try {
+            $walletParity = $db->fetchOne(
+                'SELECT ROUND(SUM(t.bal), 2) AS total_bal,
+                        ROUND(SUM(t.ledger_net), 2) AS total_ledger,
+                        ROUND(SUM(t.bal - t.ledger_net), 2) AS net_delta,
+                        SUM(CASE WHEN ABS(t.bal - t.ledger_net) > 0.009 THEN 1 ELSE 0 END) AS mismatch_cnt
+                 FROM (
+                     SELECT w.id, w.balance AS bal,
+                            COALESCE(SUM(CASE WHEN l.entry_type = "credit" THEN l.amount ELSE -l.amount END), 0) AS ledger_net
+                     FROM wallets w
+                     LEFT JOIN wallet_ledger l ON l.wallet_id = w.id
+                     GROUP BY w.id, w.balance
+                 ) t'
+            );
+        } catch (Throwable) {
+        }
+        $failedOrders24h = $safeCount('SELECT COUNT(*) AS cnt FROM transactions WHERE status = "failed" AND created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)');
+        $refundedMods = $safeCount('SELECT COUNT(*) AS cnt FROM modification_requests WHERE status = "refunded"');
+        $negMarginTp = $safeCount('SELECT COUNT(*) AS cnt FROM telecom_plans WHERE is_active = 1 AND wholesale_cost >= price') ?? 0;
+        $negMarginSc = $safeCount('SELECT COUNT(*) AS cnt FROM service_catalogue WHERE is_active = 1 AND wholesale_cost >= selling_price') ?? 0;
+        $openTicketsCnt = $safeCount('SELECT COUNT(*) AS cnt FROM support_tickets WHERE status IN ("open", "pending")') ?? 0;
+        $openAuditP0P1 = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_audit_issues WHERE severity IN ("P0", "P1") AND status NOT IN ("verified", "closed", "resolved")') ?? 0;
+        $completedDeptTasks = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status = "completed"') ?? 0;
+        $openOpsIncidents = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ops_incidents WHERE status IN ("open", "investigating", "mitigating")') ?? 0;
+
+        // Live external provider wallet balances from authoritative `providers` table
+        $providerBalancesSummary = null;
+        try {
+            $provRows = $db->fetchAll(
+                'SELECT id, balance, last_ping_status FROM providers WHERE is_active = 1 AND provider_type IN ("identity", "telecom") ORDER BY id'
+            );
+            if (!empty($provRows)) {
+                $parts = [];
+                foreach ($provRows as $pr) {
+                    $bal = number_format((float)($pr['balance'] ?? 0), 2);
+                    $parts[] = $pr['id'] . ': ₦' . $bal;
+                }
+                $providerBalancesSummary = implode(' | ', $parts);
+            }
+        } catch (Throwable) {
+        }
 
         // Authoritative Phase N Finance & Reconciliation metrics (read-only)
         $finSummary = HacosFinanceService::getAuthoritativeSummaryForReporting($db, $countryCode);
@@ -115,16 +175,39 @@ class HacosReportingAutomationService
             }
         };
 
+        $acctNetRev = isset($acctTotals['net_rev']) ? (float)$acctTotals['net_rev'] : $finSummary['accounting_net_revenue_ngn'];
+        $acctTotalCost = isset($acctTotals['total_cost']) ? (float)$acctTotals['total_cost'] : null;
+        $grossProfit = ($acctNetRev !== null && $acctTotalCost !== null) ? round((float)$acctNetRev - $acctTotalCost, 2) : null;
+        $effectiveAlerts = (int)($openAlerts ?? 0);
+        $activeCriticalRisks = ((int)($walletParity['mismatch_cnt'] ?? 0) > 0 ? 1 : 0)
+            + (($negMarginTp + $negMarginSc) > 0 ? 1 : 0)
+            + $openAuditP0P1
+            + $openOpsIncidents;
+
         $assignMetric('active_users', $activeUsers, 'table:users');
-        $assignMetric('settled_revenue_ngn', $settledRevenue, 'table:transactions');
+        $assignMetric('settled_revenue_ngn', $acctNetRev, 'table:accounting_entries(net_service_revenue)');
+        $assignMetric('gross_customer_charges_ngn', $settledRevenue, 'table:transactions(type=debit,successful)');
+        $assignMetric('total_cost_ngn', $acctTotalCost, 'table:accounting_entries(cost_amount)');
+        $assignMetric('gross_profit_ngn', $grossProfit, 'computed:accounting_net_revenue-total_cost');
+        $assignMetric('unreconciled_entries_count', isset($acctTotals['unrec_cnt']) ? (int)$acctTotals['unrec_cnt'] : null, 'table:accounting_entries');
         $assignMetric('customer_wallet_liability_ngn', $finSummary['customer_wallet_liability_ngn'], 'table:users(role=customer)');
-        $assignMetric('total_wallet_balance_ngn', $finSummary['total_wallet_balance_ngn'], 'table:users(status=active)');
-        $assignMetric('accounting_net_revenue_ngn', $finSummary['accounting_net_revenue_ngn'], 'table:accounting_entries');
+        $assignMetric('total_wallet_balance_ngn', $walletParity['total_bal'] ?? $finSummary['total_wallet_balance_ngn'], 'table:wallets');
+        $assignMetric('wallet_ledger_delta_ngn', $walletParity['net_delta'] ?? null, 'computed:wallets-wallet_ledger');
+        $assignMetric('wallet_mismatch_accounts', isset($walletParity['mismatch_cnt']) ? (int)$walletParity['mismatch_cnt'] : null, 'computed:wallets-wallet_ledger');
+        $assignMetric('accounting_net_revenue_ngn', $acctNetRev, 'table:accounting_entries');
         $assignMetric('paystack_funding_total_ngn', $finSummary['paystack_funding_total_ngn'], 'table:transactions(gateway=paystack)');
         $assignMetric('pending_funding_requests', $pendingFunding, 'table:manual_funding_requests');
-        $assignMetric('open_alerts', $openAlerts, 'table:hacos_executive_alerts');
-        $assignMetric('pending_approvals', $pendingApprovals, 'table:hacos_approvals');
+        $assignMetric('failed_orders_24h', $failedOrders24h, 'table:transactions(status=failed,24h)');
+        $assignMetric('refunded_orders_total', $refundedMods, 'table:modification_requests(status=refunded)');
+        $assignMetric('negative_margin_items_count', $negMarginTp + $negMarginSc, 'table:telecom_plans+service_catalogue');
+        $assignMetric('open_support_tickets', $openTicketsCnt, 'table:support_tickets');
+        $assignMetric('open_alerts', $effectiveAlerts, 'table:hacos_executive_alerts(company_wide)');
+        $assignMetric('open_ops_incidents', $openOpsIncidents, 'table:hacos_ops_incidents(open)');
+        $assignMetric('active_critical_risks_count', $activeCriticalRisks, 'computed:audit_issues+incidents+margins+wallet_delta');
+        $assignMetric('pending_approvals', $pendingApprovals, 'table:hacos_approvals(non_expired)');
+        $assignMetric('expired_approvals_count', $expiredApprovals, 'table:hacos_approvals(expired)');
         $assignMetric('department_tasks', $deptTasks, 'table:hacos_department_tasks');
+        $assignMetric('department_tasks_completed', $completedDeptTasks, 'table:hacos_department_tasks');
         $assignMetric('overdue_tasks', $overdueTasks, 'table:hacos_department_tasks');
         $assignMetric('project_tasks', $projectTasks, 'table:hacos_project_tasks');
         $assignMetric('open_finance_discrepancies', $finSummary['open_finance_discrepancies'] ?? $openDiscrepancies, 'table:hacos_finance_discrepancies');
@@ -140,13 +223,13 @@ class HacosReportingAutomationService
                 : ($publishedKnowledge === 0 ? '0% (no published docs)' : null),
             'table:hacos_knowledge_documents'
         );
-        $assignMetric('ai_budget_spent_usd', $aiBudgetUsed, 'table:hacos_budgets');
+        $assignMetric('ai_budget_spent_usd', round($aiBudgetUsed, 6), 'table:hacos_ai_usage_logs+hacos_budgets');
         $assignMetric(
             'ai_budget_utilization',
-            ($aiBudgetUsed !== null && $aiBudgetLimit !== null && $aiBudgetLimit > 0)
-                ? round(($aiBudgetUsed / $aiBudgetLimit) * 100, 2) . '% ($' . number_format($aiBudgetUsed, 4) . ' / $' . number_format($aiBudgetLimit, 2) . ')'
-                : ($aiBudgetUsed !== null ? '$' . number_format($aiBudgetUsed, 4) . ' used (no cap set)' : null),
-            'table:hacos_budgets'
+            ($aiBudgetLimit !== null && $aiBudgetLimit > 0)
+                ? round(($aiBudgetUsed / $aiBudgetLimit) * 100, 4) . '% ($' . number_format($aiBudgetUsed, 4) . ' / $' . number_format($aiBudgetLimit, 2) . ')'
+                : '$' . number_format($aiBudgetUsed, 4) . ' used (no cap set)',
+            'table:hacos_ai_usage_logs+hacos_budgets'
         );
         if ($outboundTotal === null || $outboundTotal === 0) {
             $assignMetric('outbound_provider_health', null, 'table:hacos_outbound_providers');
@@ -154,13 +237,16 @@ class HacosReportingAutomationService
             $assignMetric('outbound_provider_health', "{$outboundHealthy}/{$outboundTotal} healthy", 'table:hacos_outbound_providers');
         }
 
-        // Uncollected external telemetry feed explicitly labeled unavailable
-        $metrics['live_provider_wallet_balances'] = [
-            'value' => 'N/A (not collected)',
-            'status' => 'unavailable',
-            'source' => 'external_provider_balance_api',
-        ];
-        $missingFlags[] = 'live_provider_wallet_balances: N/A (not collected)';
+        if ($providerBalancesSummary !== null) {
+            $assignMetric('live_provider_wallet_balances', $providerBalancesSummary, 'table:providers(live_active)');
+        } else {
+            $metrics['live_provider_wallet_balances'] = [
+                'value' => 'N/A (not collected)',
+                'status' => 'unavailable',
+                'source' => 'table:providers',
+            ];
+            $missingFlags[] = 'live_provider_wallet_balances: N/A (not collected)';
+        }
 
         return [
             'department_code' => $deptCode ?: 'ALL',
@@ -796,10 +882,12 @@ class HacosReportingAutomationService
                 ['audit_action' => 'HACOS_REPORT_EMAIL_SENT']
             );
             $smtpResp = mb_substr((string)($sendRes['smtp_response'] ?? ''), 0, 500) ?: null;
-            if (!empty($sendRes['success'])) {
+            $mailAccepted = !empty($sendRes['sent']) || !empty($sendRes['smtp_delivered']) || !empty($sendRes['success']);
+            if ($mailAccepted) {
                 $status = 'sent';
+                $errMsg = null;
             } else {
-                $rawMsg = (string)($sendRes['message'] ?? 'SMTP transport did not accept message.');
+                $rawMsg = (string)($sendRes['error'] ?? $sendRes['message'] ?? 'SMTP transport did not accept message.');
                 $status = stripos($rawMsg, 'not configured') !== false ? 'not_configured' : 'failed';
                 $errMsg = mb_substr($rawMsg, 0, 500);
             }
@@ -1019,6 +1107,7 @@ class HacosReportingAutomationService
         $runId = Security::generateUuid();
         $runCode = 'RUN-' . gmdate('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 5));
 
+        $delivery = null;
         if (($sched['schedule_kind'] ?? 'report_generation') === 'report_generation') {
             $report = self::generateReport($db, $ctx, [
                 'definition_id' => $sched['target_id'],
@@ -1028,6 +1117,12 @@ class HacosReportingAutomationService
                 'timezone' => $sched['timezone'],
                 'report_type' => $sched['cadence'] === 'weekly' ? 'executive_weekly' : ($sched['cadence'] === 'monthly' ? 'executive_monthly' : 'executive_daily'),
             ], $request, (string)$sched['id']);
+            if (!empty($report['id'])) {
+                try {
+                    $delivery = HacosProactiveMonitorService::deliverReportAutomatically($db, $ctx, $report, $request);
+                } catch (Throwable) {
+                }
+            }
         }
 
         $db->execute(

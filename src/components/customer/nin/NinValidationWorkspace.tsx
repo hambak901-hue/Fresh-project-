@@ -27,6 +27,7 @@ import { useAuth } from '../../../context/AuthContext';
 import { useAdminOpsWorkbench } from '../../../context/AdminOpsWorkbenchContext';
 import { ServiceSubmissionCallout } from './ServiceSubmissionCallout';
 import { AdditionalServiceCatalogItem, AdditionalServiceRequest } from '../../../types';
+import { sanitizeCustomerReply } from '../../../lib/customerMessage';
 
 interface NinValidationWorkspaceProps {
   service: AdditionalServiceCatalogItem;
@@ -148,16 +149,15 @@ function extractValidationFields(req: AdditionalServiceRequest): ParsedValidatio
     String(
       req.provider_tracking_id || details.tracking_id || details.nimc_tracking_id || ''
     ).trim() || '—';
-  const reply =
-    String(
-      details.reply ||
-        details.remarks ||
-        details.remark ||
-        details.admin_note ||
-        req.provider_remarks ||
-        details.message ||
-        ''
-    ).trim() || '—';
+  const reply = sanitizeCustomerReply(
+    details.reply ||
+      details.remarks ||
+      details.remark ||
+      details.admin_note ||
+      req.provider_remarks ||
+      details.message ||
+      ''
+  );
 
   const st = getValidationStatusMeta(req.status);
 
@@ -1056,7 +1056,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
                   <div className="flex items-start justify-between gap-3 pt-1 border-t border-slate-200/70 dark:border-slate-800/70">
                     <span className="text-slate-500 dark:text-slate-400 shrink-0">Reply</span>
                     <span className="text-slate-700 dark:text-slate-300 text-right leading-relaxed">
-                      {manualLookup.lookup.reply || manualLookup.message || '—'}
+                      {sanitizeCustomerReply(manualLookup.lookup.reply || manualLookup.message || '')}
                     </span>
                   </div>
                 </div>

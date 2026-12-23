@@ -17,7 +17,13 @@ class Auth
     private static ?array $cachedPayload = null;
     private static ?array $cachedUser = null;
     private static ?string $cachedToken = null;
+    private static ?array $cachedSecuritySettings = null;
     private static ?string $lastAuthFailureReason = null;
+
+    public static function resetSecuritySettingsCache(): void
+    {
+        self::$cachedSecuritySettings = null;
+    }
 
     public static function getLastAuthFailureReason(): ?string
     {
@@ -61,6 +67,10 @@ class Auth
 
     public static function getSecuritySettings(): array
     {
+        if (self::$cachedSecuritySettings !== null) {
+            return self::$cachedSecuritySettings;
+        }
+
         $defaults = [
             'enforce_transaction_pin' => true,
             'pin_max_attempts' => 5,
@@ -144,6 +154,7 @@ class Auth
         $defaults['bind_session_user_agent'] = $bindUa;
         $defaults['enforce_cors_allowlist'] = (bool)($defaults['enforce_cors_allowlist'] ?? false);
         $defaults['allowed_origins'] = (string)($defaults['allowed_origins'] ?? '');
+        self::$cachedSecuritySettings = $defaults;
         return $defaults;
     }
 

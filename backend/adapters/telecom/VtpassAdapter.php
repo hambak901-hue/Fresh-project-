@@ -45,7 +45,7 @@ class VtpassAdapter implements TelecomAdapterInterface
         $this->apiKey = $apiKey ?: (getenv('VTPASS_API_KEY') ?: (!empty($dbRow['api_key']) ? (string)$dbRow['api_key'] : (string)($cfg['api_key'] ?? '')));
         $this->publicKey = $publicKey ?: (getenv('VTPASS_PUBLIC_KEY') ?: (!empty($dbRow['public_key']) ? (string)$dbRow['public_key'] : (string)($cfg['public_key'] ?? '')));
         $this->secretKey = $secretKey ?: (getenv('VTPASS_SECRET_KEY') ?: (!empty($dbRow['secret_key']) ? (string)$dbRow['secret_key'] : (string)($cfg['secret_key'] ?? '')));
-        $this->timeout = $timeout ?: (int)($dbRow['timeout_seconds'] ?? ($cfg['timeout'] ?? 30));
+        $this->timeout = min(25, max(10, (int)($timeout ?: ($dbRow['timeout_seconds'] ?? ($cfg['timeout'] ?? 20)))));
     }
 
     public function getName(): string
@@ -127,6 +127,7 @@ class VtpassAdapter implements TelecomAdapterInterface
 
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT => $this->timeout,
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_SSL_VERIFYPEER => true,

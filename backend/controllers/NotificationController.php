@@ -28,6 +28,13 @@ class NotificationController
 
     private function ensureMessagingTables(): void
     {
+        static $checked = false;
+        if ($checked || \HambakTech\Core\SchemaSync::isStampFresh('notif_messaging_tables', 86400)) {
+            $checked = true;
+            return;
+        }
+        $checked = true;
+        \HambakTech\Core\SchemaSync::markStampFresh('notif_messaging_tables');
         try {
             $this->db->execute(
                 'CREATE TABLE IF NOT EXISTS broadcasts (

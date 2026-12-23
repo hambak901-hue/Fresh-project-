@@ -1361,7 +1361,7 @@ class WalletController
                     OR (status = "abandoned" AND created_at >= DATE_SUB(NOW(), INTERVAL 6 HOUR))
                )
              ORDER BY created_at DESC
-             LIMIT 3',
+             LIMIT 1',
             ['uid' => $userId]
         );
         if (empty($pendingRows)) {
@@ -1372,7 +1372,7 @@ class WalletController
         foreach ($pendingRows as $pr) {
             $raw = is_string($pr['raw_response'] ?? null) ? json_decode((string)$pr['raw_response'], true) : [];
             $lastTs = is_array($raw) ? (int)($raw['_last_verify_ts'] ?? 0) : 0;
-            if ($lastTs > ($now - 45)) {
+            if ($lastTs > ($now - 180)) {
                 continue;
             }
             $ref = trim((string)($pr['reference'] ?? ''));

@@ -13,6 +13,57 @@ use Throwable;
 
 class SchemaSync
 {
+    /**
+     * Cross-request persistent schema-sync stamp directory (temp storage).
+     * Stamps auto-invalidate whenever SchemaSync.php's mtime changes on deploy,
+     * and respect the supplied TTL so shared hosts without APCu avoid running
+     * DDL / INFORMATION_SCHEMA / catalog syncs on every single HTTP request.
+     */
+    private static function stampPath(string $key): string
+    {
+        static $baseDir = null;
+        static $version = null;
+        if ($baseDir === null) {
+            $baseDir = rtrim(sys_get_temp_dir(), '/\\') . '/hambak_schema_stamps';
+            if (!is_dir($baseDir)) {
+                @mkdir($baseDir, 0700, true);
+            }
+            $version = (string)(@filemtime(__FILE__) ?: '0');
+        }
+        $safeKey = md5(__FILE__ . '|' . $version . '|' . $key);
+        return $baseDir . '/' . $safeKey . '.stamp';
+    }
+
+    public static function isStampFresh(string $key, int $ttlSeconds = 86400): bool
+    {
+        $file = self::stampPath($key);
+        $mtime = @filemtime($file);
+        if ($mtime === false) {
+            return false;
+        }
+        return (time() - $mtime) < $ttlSeconds;
+    }
+
+    public static function markStampFresh(string $key): void
+    {
+        $file = self::stampPath($key);
+        @file_put_contents($file, (string)time(), LOCK_EX);
+    }
+
+    public static function clearStamps(): void
+    {
+        $baseDir = rtrim(sys_get_temp_dir(), '/\\') . '/hambak_schema_stamps';
+        if (!is_dir($baseDir)) {
+            return;
+        }
+        $files = @glob($baseDir . '/*.stamp');
+        if (is_array($files)) {
+            foreach ($files as $f) {
+                @unlink($f);
+            }
+        }
+    }
+
     public static function sync(Database $db): array
     {
         $applied = [];
@@ -1904,6 +1955,9 @@ class SchemaSync
             return;
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncPaystackDvaSchema', 86400)) {
+            return;
+        }
 
         try {
             $db->execute(
@@ -2072,6 +2126,7 @@ class SchemaSync
             }
         } catch (Throwable) {
         }
+            self::markStampFresh('schemasync_syncPaystackDvaSchema');
     }
 
     public static function syncModificationCatalog(Database $db, bool $force = false): array
@@ -2081,6 +2136,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncModificationCatalog', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -2983,6 +3041,9 @@ class SchemaSync
             $errors[] = 'phase3_sync => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncModificationCatalog');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -2993,6 +3054,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $enrSynced = true;
+        if (!$force && self::isStampFresh('schemasync_syncEnrolmentCatalog', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -3442,6 +3506,9 @@ class SchemaSync
         $applied = array_merge($applied, $accSync['applied'] ?? []);
         $errors = array_merge($errors, $accSync['errors'] ?? []);
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncEnrolmentCatalog');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -3452,6 +3519,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $addSynced = true;
+        if (!$force && self::isStampFresh('schemasync_syncAdditionalServicesCatalog', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -3812,6 +3882,9 @@ class SchemaSync
             $errors[] = 'add_psm_sync => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncAdditionalServicesCatalog');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -3822,6 +3895,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $syncedSecRef = true;
+        if (!$force && self::isStampFresh('schemasync_syncSecurityAndReferralSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -4444,6 +4520,9 @@ class SchemaSync
             }
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncSecurityAndReferralSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -4454,6 +4533,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $syncedAcc = true;
+        if (!$force && self::isStampFresh('schemasync_syncAccountingSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -4779,6 +4861,9 @@ class SchemaSync
             $errors[] = 'setting:accounting_settings => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncAccountingSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -4792,6 +4877,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncPrintingModuleSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -5317,6 +5405,9 @@ class SchemaSync
             $errors[] = 'setting:printing_settings => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncPrintingModuleSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -5327,6 +5418,9 @@ class SchemaSync
             return;
         }
         $syncedAcademy = true;
+        if (!$force && self::isStampFresh('schemasync_syncAcademyPhase1Schema', 86400)) {
+            return;
+        }
 
         try {
             $db->execute(
@@ -5410,6 +5504,7 @@ class SchemaSync
             }
         } catch (Throwable) {
         }
+            self::markStampFresh('schemasync_syncAcademyPhase1Schema');
     }
 
     /**
@@ -5423,6 +5518,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $syncedLms = true;
+        if (!$force && self::isStampFresh('schemasync_syncAcademyLmsSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         self::syncAcademyPhase1Schema($db, $force);
 
@@ -5804,6 +5902,9 @@ class SchemaSync
             }
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncAcademyLmsSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -5990,6 +6091,9 @@ class SchemaSync
             return;
         }
         $syncedP5 = true;
+        if (!$force && self::isStampFresh('schemasync_syncManualFulfilmentPhase5Schema', 86400)) {
+            return;
+        }
 
         try {
             $db->execute(
@@ -6087,6 +6191,7 @@ class SchemaSync
             }
         } catch (Throwable) {
         }
+            self::markStampFresh('schemasync_syncManualFulfilmentPhase5Schema');
     }
 
     /**
@@ -6100,6 +6205,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $syncedP6b = true;
+        if (!$force && self::isStampFresh('schemasync_syncSecureDocumentsPhase6BSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -6310,6 +6418,9 @@ class SchemaSync
             $errors[] = 'phase6b_sync => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncSecureDocumentsPhase6BSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -6328,6 +6439,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncPhase7FinancialIdempotencySchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -6648,6 +6762,9 @@ class SchemaSync
             $errors[] = 'idx:identity_webhook_deliveries => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncPhase7FinancialIdempotencySchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -6664,6 +6781,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $syncedP7g = true;
+        if (!$force && self::isStampFresh('schemasync_syncManualCostSchemaAndDefaults', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -6937,6 +7057,9 @@ class SchemaSync
             $errors[] = 'routing:phase7g => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncManualCostSchemaAndDefaults');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -6952,6 +7075,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $syncedNecoP1 = true;
+        if (!$force && self::isStampFresh('schemasync_syncNecoNceePhase1Schema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -7334,6 +7460,9 @@ class SchemaSync
             $errors[] = 'seed:neco_ncee => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncNecoNceePhase1Schema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -7348,6 +7477,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncNecoNceePhase2Schema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         self::syncNecoNceePhase1Schema($db, $force);
 
@@ -7400,6 +7532,9 @@ class SchemaSync
             $errors[] = 'idx:neco_candidates.uniq_nc_user_idemp => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncNecoNceePhase2Schema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -7414,6 +7549,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncNecoNceePhase3Schema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         self::syncNecoNceePhase2Schema($db, $force);
 
@@ -7463,6 +7601,9 @@ class SchemaSync
             }
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncNecoNceePhase3Schema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -7477,6 +7618,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncNecoNceePhase4Schema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         self::syncNecoNceePhase3Schema($db, $force);
 
@@ -7542,6 +7686,9 @@ class SchemaSync
             }
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncNecoNceePhase4Schema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -7556,6 +7703,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncNecoNceePhase5Schema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         self::syncNecoNceePhase4Schema($db, $force);
 
@@ -7614,6 +7764,9 @@ class SchemaSync
             }
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncNecoNceePhase5Schema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -7627,6 +7780,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncNecoNceePhase6Schema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         self::syncNecoNceePhase5Schema($db, $force);
 
@@ -7667,6 +7823,9 @@ class SchemaSync
             $errors[] = 'table:neco_document_downloads => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncNecoNceePhase6Schema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -7681,6 +7840,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncPricingSafeguardSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -7779,6 +7941,9 @@ class SchemaSync
             $errors[] = 'setting:airtime_wholesale_discount_percent => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncPricingSafeguardSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -7793,6 +7958,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncAccountingReconciliationSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -7877,6 +8045,9 @@ class SchemaSync
             }
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncAccountingReconciliationSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -7891,6 +8062,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncAccountingBiAndAlertsSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -7963,6 +8137,9 @@ class SchemaSync
             }
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncAccountingBiAndAlertsSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -7976,6 +8153,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $done = true;
+        if (!$force && self::isStampFresh('schemasync_syncServiceAvailabilitySchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -8047,6 +8227,9 @@ class SchemaSync
             }
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncServiceAvailabilitySchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -8060,6 +8243,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $done = true;
+        if (!$force && self::isStampFresh('schemasync_syncAvailabilityNotificationSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
         $applied = [];
         $errors = [];
 
@@ -8150,6 +8336,9 @@ class SchemaSync
             }
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncAvailabilityNotificationSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -8164,6 +8353,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $done = true;
+        if (!$force && self::isStampFresh('schemasync_syncWebPushAndAnnouncementsSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
         $applied = [];
         $errors = [];
 
@@ -8286,6 +8478,9 @@ class SchemaSync
             $errors[] = 'col:notifications.category => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncWebPushAndAnnouncementsSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -8300,6 +8495,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $done = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosFoundationSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
         $applied = [];
         $errors = [];
 
@@ -8536,6 +8734,9 @@ class SchemaSync
             $errors[] = 'seed:hacos_feature_flags => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncHacosFoundationSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -8544,6 +8745,12 @@ class SchemaSync
      */
     public static function syncHacosIdentityPhaseDSchema(Database $db): array
     {
+        static $stampChecked = false;
+        if ($stampChecked || self::isStampFresh('schemasync_syncHacosIdentityPhaseDSchema', 86400)) {
+            $stampChecked = true;
+            return ['applied' => [], 'errors' => []];
+        }
+        $stampChecked = true;
         $applied = [];
         $errors = [];
 
@@ -8708,6 +8915,9 @@ class SchemaSync
             $errors[] = 'seed:phase_d_identity => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncHacosIdentityPhaseDSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -8716,6 +8926,12 @@ class SchemaSync
      */
     public static function syncHacosPhaseESchema(Database $db): array
     {
+        static $stampChecked = false;
+        if ($stampChecked || self::isStampFresh('schemasync_syncHacosPhaseESchema', 86400)) {
+            $stampChecked = true;
+            return ['applied' => [], 'errors' => []];
+        }
+        $stampChecked = true;
         $applied = [];
         $errors = [];
 
@@ -9450,6 +9666,9 @@ class SchemaSync
             $errors[] = 'seed:phase_e_org_ai => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncHacosPhaseESchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -9459,6 +9678,12 @@ class SchemaSync
      */
     public static function syncHacosCommercialPhaseFGSchema(Database $db): array
     {
+        static $stampChecked = false;
+        if ($stampChecked || self::isStampFresh('schemasync_syncHacosCommercialPhaseFGSchema', 86400)) {
+            $stampChecked = true;
+            return ['applied' => [], 'errors' => []];
+        }
+        $stampChecked = true;
         $applied = [];
         $errors = [];
 
@@ -9767,6 +9992,9 @@ class SchemaSync
             $errors[] = 'seed:commercial_api_gate => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncHacosCommercialPhaseFGSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -9780,6 +10008,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosDeveloperWorkforceSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -9863,6 +10094,9 @@ class SchemaSync
             }
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncHacosDeveloperWorkforceSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -9876,6 +10110,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosCentralModelCatalogPart24Schema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -9926,6 +10163,9 @@ class SchemaSync
             }
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncHacosCentralModelCatalogPart24Schema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -9939,6 +10179,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosPhaseHKnowledgeSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -10096,6 +10339,9 @@ class SchemaSync
             }
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncHacosPhaseHKnowledgeSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -10109,6 +10355,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosPhaseICommandCentreSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -10283,6 +10532,9 @@ class SchemaSync
             }
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncHacosPhaseICommandCentreSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -10293,6 +10545,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosPhaseJTasksProjectsSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
         $ddlRes = self::applyHacosDdlMap($db, [
             'hacos_projects' => "CREATE TABLE IF NOT EXISTS `hacos_projects` (
                 `id` VARCHAR(36) NOT NULL,
@@ -10547,6 +10802,9 @@ class SchemaSync
             }
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncHacosPhaseJTasksProjectsSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -10557,6 +10815,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosPhaseKWorkflowsSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
         $res = self::applyHacosDdlMap($db, [
             'hacos_position_templates' => "CREATE TABLE IF NOT EXISTS `hacos_position_templates` (
                 `id` VARCHAR(36) NOT NULL,
@@ -10723,6 +10984,9 @@ class SchemaSync
             $res['errors'][] = 'seed:hacos_position_templates_40 => ' . $e->getMessage();
         }
 
+        if (empty($res['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhaseKWorkflowsSchema');
+        }
         return $res;
     }
 
@@ -10733,6 +10997,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosPhaseLIntegrationsSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
         $res = self::applyHacosDdlMap($db, [
             'hacos_business_integration_adapters' => "CREATE TABLE IF NOT EXISTS `hacos_business_integration_adapters` (
                 `id` VARCHAR(36) NOT NULL,
@@ -10801,6 +11068,9 @@ class SchemaSync
         } catch (Throwable $e) {
             $res['errors'][] = 'seed:hacos_business_integration_adapters_8 => ' . $e->getMessage();
         }
+        if (empty($res['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhaseLIntegrationsSchema');
+        }
         return $res;
     }
 
@@ -10811,6 +11081,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosPhaseMCustomerServiceSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
         $res = self::applyHacosDdlMap($db, [
             'hacos_cs_ticket_analyses' => "CREATE TABLE IF NOT EXISTS `hacos_cs_ticket_analyses` (
                 `id` VARCHAR(36) NOT NULL,
@@ -10907,6 +11180,9 @@ class SchemaSync
                 $res['errors'][] = "col:{$tbl}.{$col} => " . $e->getMessage();
             }
         }
+        if (empty($res['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhaseMCustomerServiceSchema');
+        }
         return $res;
     }
 
@@ -10917,6 +11193,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosPhaseNFinanceReconSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
         $res = self::applyHacosDdlMap($db, [
             'hacos_finance_discrepancies' => "CREATE TABLE IF NOT EXISTS `hacos_finance_discrepancies` (
                 `id` VARCHAR(36) NOT NULL,
@@ -11032,6 +11311,9 @@ class SchemaSync
                 $res['errors'][] = "col:{$tbl}.{$col} => " . $e->getMessage();
             }
         }
+        if (empty($res['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhaseNFinanceReconSchema');
+        }
         return $res;
     }
 
@@ -11046,6 +11328,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosPhaseODevDeptSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $res = self::applyHacosDdlMap($db, [
             'hacos_dev_roles' => "CREATE TABLE IF NOT EXISTS `hacos_dev_roles` (
@@ -11231,6 +11516,9 @@ class SchemaSync
             }
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncHacosPhaseODevDeptSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -11245,6 +11533,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosPhasePOutboundProvidersSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $res = self::applyHacosDdlMap($db, [
             'hacos_outbound_providers' => "CREATE TABLE IF NOT EXISTS `hacos_outbound_providers` (
@@ -11411,6 +11702,9 @@ class SchemaSync
             $res['errors'][] = 'enum:hacos_outbound_providers.health_status => ' . $e->getMessage();
         }
 
+        if (empty($res['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhasePOutboundProvidersSchema');
+        }
         return $res;
     }
 
@@ -11421,6 +11715,12 @@ class SchemaSync
      */
     public static function syncHacosPhaseQPublicApiSchema(Database $db, bool $returnReport = false): array
     {
+        static $stampChecked = false;
+        if ($stampChecked || self::isStampFresh('schemasync_syncHacosPhaseQPublicApiSchema', 86400)) {
+            $stampChecked = true;
+            return ['applied' => [], 'errors' => []];
+        }
+        $stampChecked = true;
         $ddls = [
             'hacos_public_api_apps' => "CREATE TABLE IF NOT EXISTS `hacos_public_api_apps` (
                 `id` VARCHAR(36) NOT NULL,
@@ -11619,6 +11919,9 @@ class SchemaSync
             $res['errors'][] = 'seed:hacos_public_api_endpoints => ' . $e->getMessage();
         }
 
+        if (empty($res['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhaseQPublicApiSchema');
+        }
         return $res;
     }
 
@@ -11629,6 +11932,12 @@ class SchemaSync
      */
     public static function syncHacosPhase5aApiOpsSchema(Database $db, bool $quiet = false): array
     {
+        static $stampChecked = false;
+        if ($stampChecked || self::isStampFresh('schemasync_syncHacosPhase5aApiOpsSchema', 86400)) {
+            $stampChecked = true;
+            return ['applied' => [], 'errors' => []];
+        }
+        $stampChecked = true;
         $ddls = [
             'hacos_developer_api_pricing' => "CREATE TABLE IF NOT EXISTS `hacos_developer_api_pricing` (
                 `id` VARCHAR(36) NOT NULL,
@@ -11770,6 +12079,9 @@ class SchemaSync
             $db->execute("ALTER TABLE `hacos_commercial_services` MODIFY COLUMN `category` ENUM('text', 'image', 'video', 'audio_tts', 'audio_stt', 'embedding', 'multimodal', 'telecom', 'bills', 'cable', 'education', 'identity', 'printing') NOT NULL DEFAULT 'text'");
         } catch (Throwable) {
         }
+        if (empty($res['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhase5aApiOpsSchema');
+        }
         return $res;
     }
 
@@ -11779,6 +12091,12 @@ class SchemaSync
      */
     public static function syncHacosPhaseRDevPortalSchema(Database $db, bool $quiet = false): array
     {
+        static $stampChecked = false;
+        if ($stampChecked || self::isStampFresh('schemasync_syncHacosPhaseRDevPortalSchema', 86400)) {
+            $stampChecked = true;
+            return ['applied' => [], 'errors' => []];
+        }
+        $stampChecked = true;
         $ddls = [
             'hacos_developer_portal_profiles' => "CREATE TABLE IF NOT EXISTS `hacos_developer_portal_profiles` (
                 `id` VARCHAR(36) NOT NULL,
@@ -11816,7 +12134,11 @@ class SchemaSync
                 KEY `idx_hddf_status` (`status`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ];
-        return self::applyHacosDdlMap($db, $ddls);
+        $__stampRes = self::applyHacosDdlMap($db, $ddls);
+        if (empty($__stampRes['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhaseRDevPortalSchema');
+        }
+        return $__stampRes;
     }
 
     /**
@@ -11826,6 +12148,12 @@ class SchemaSync
      */
     public static function syncHacosPhaseSBillingSchema(Database $db, bool $quiet = false): array
     {
+        static $stampChecked = false;
+        if ($stampChecked || self::isStampFresh('schemasync_syncHacosPhaseSBillingSchema', 86400)) {
+            $stampChecked = true;
+            return ['applied' => [], 'errors' => []];
+        }
+        $stampChecked = true;
         $ddls = [
             'hacos_commercial_plans' => "CREATE TABLE IF NOT EXISTS `hacos_commercial_plans` (
                 `id` VARCHAR(36) NOT NULL,
@@ -11959,6 +12287,9 @@ class SchemaSync
             $res['errors'][] = 'seed:hacos_commercial_plans => ' . $e->getMessage();
         }
 
+        if (empty($res['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhaseSBillingSchema');
+        }
         return $res;
     }
 
@@ -11969,6 +12300,12 @@ class SchemaSync
      */
     public static function syncHacosPhaseTReportingAutomationSchema(Database $db, bool $quiet = false): array
     {
+        static $stampChecked = false;
+        if ($stampChecked || self::isStampFresh('schemasync_syncHacosPhaseTReportingAutomationSchema', 86400)) {
+            $stampChecked = true;
+            return ['applied' => [], 'errors' => []];
+        }
+        $stampChecked = true;
         $ddls = [
             'hacos_report_definitions' => "CREATE TABLE IF NOT EXISTS `hacos_report_definitions` (
                 `id` VARCHAR(36) NOT NULL,
@@ -12212,6 +12549,9 @@ class SchemaSync
             $res['errors'][] = 'seed:hacos_phase_t_reporting_automation => ' . $e->getMessage();
         }
 
+        if (empty($res['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhaseTReportingAutomationSchema');
+        }
         return $res;
     }
 
@@ -12222,6 +12562,12 @@ class SchemaSync
      */
     public static function syncHacosPhaseUSecurityComplianceSchema(Database $db, bool $quiet = false): array
     {
+        static $stampChecked = false;
+        if ($stampChecked || self::isStampFresh('schemasync_syncHacosPhaseUSecurityComplianceSchema', 86400)) {
+            $stampChecked = true;
+            return ['applied' => [], 'errors' => []];
+        }
+        $stampChecked = true;
         $ddls = [
             'hacos_security_events' => "CREATE TABLE IF NOT EXISTS `hacos_security_events` (
                 `id` VARCHAR(36) NOT NULL,
@@ -12394,6 +12740,9 @@ class SchemaSync
             }
         }
 
+        if (empty($res['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhaseUSecurityComplianceSchema');
+        }
         return $res;
     }
 
@@ -12403,6 +12752,12 @@ class SchemaSync
      */
     public static function syncHacosPhaseVResilienceSchema(Database $db, bool $quiet = false): array
     {
+        static $stampChecked = false;
+        if ($stampChecked || self::isStampFresh('schemasync_syncHacosPhaseVResilienceSchema', 86400)) {
+            $stampChecked = true;
+            return ['applied' => [], 'errors' => []];
+        }
+        $stampChecked = true;
         $ddls = [
             'hacos_resilience_drills' => "CREATE TABLE IF NOT EXISTS `hacos_resilience_drills` (
                 `id` VARCHAR(36) NOT NULL,
@@ -12474,6 +12829,9 @@ class SchemaSync
                 $res['errors'][] = 'index:' . $tbl . '.' . $idx . ' => ' . $e->getMessage();
             }
         }
+        if (empty($res['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhaseVResilienceSchema');
+        }
         return $res;
     }
 
@@ -12483,6 +12841,12 @@ class SchemaSync
      */
     public static function syncHacosPhaseXOperationsSchema(Database $db, bool $quiet = false): array
     {
+        static $stampChecked = false;
+        if ($stampChecked || self::isStampFresh('schemasync_syncHacosPhaseXOperationsSchema', 86400)) {
+            $stampChecked = true;
+            return ['applied' => [], 'errors' => []];
+        }
+        $stampChecked = true;
         $ddls = [
             'hacos_ops_incidents' => "CREATE TABLE IF NOT EXISTS `hacos_ops_incidents` (
                 `id` VARCHAR(36) NOT NULL,
@@ -12603,6 +12967,9 @@ class SchemaSync
                 ('hpr_backup_14d', 'REV-BACKUP-14D', 'backup_restore_drill', 'Bi-Weekly Staging MySQL Backup & Rollback Restore Verification', 'OPS', 'dept_head', 14, DATE_ADD(NOW(), INTERVAL 7 DAY), 'scheduled', 'Confirm reversible migration rollback scripts restore cleanly on disposable DB.')");
         } catch (Throwable) {
         }
+        if (empty($res['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhaseXOperationsSchema');
+        }
         return $res;
     }
 
@@ -12612,6 +12979,12 @@ class SchemaSync
      */
     public static function syncHacosPhaseYScaleMultitenantSchema(Database $db, bool $quiet = false): array
     {
+        static $stampChecked = false;
+        if ($stampChecked || self::isStampFresh('schemasync_syncHacosPhaseYScaleMultitenantSchema', 86400)) {
+            $stampChecked = true;
+            return ['applied' => [], 'errors' => []];
+        }
+        $stampChecked = true;
         $ddls = [
             'hacos_tenants' => "CREATE TABLE IF NOT EXISTS `hacos_tenants` (
                 `id` VARCHAR(36) NOT NULL,
@@ -12793,6 +13166,9 @@ class SchemaSync
             );
         } catch (Throwable) {
         }
+        if (empty($res['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhaseYScaleMultitenantSchema');
+        }
         return $res;
     }
 
@@ -12803,6 +13179,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosPhaseAAWorkforceSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -12923,6 +13302,9 @@ class SchemaSync
             }
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncHacosPhaseAAWorkforceSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -12937,6 +13319,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosPhaseABNlCommsSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $applied = [];
         $errors = [];
@@ -13009,6 +13394,9 @@ class SchemaSync
             $errors[] = 'col:hacos_cos_messages.seq_no => ' . $e->getMessage();
         }
 
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncHacosPhaseABNlCommsSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -13023,6 +13411,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosPhaseACLearningSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $res = self::applyHacosDdlMap($db, [
             'hacos_learning_lessons' => "
@@ -13080,6 +13471,9 @@ class SchemaSync
             $res['errors'][] = 'alter:hacos_learning_lessons => ' . $e->getMessage();
         }
 
+        if (empty($res['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhaseACLearningSchema');
+        }
         return $res;
     }
 
@@ -13095,6 +13489,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosPhaseAC2CosChatSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $ddls = [
             'hacos_cos_attachments' => "CREATE TABLE IF NOT EXISTS `hacos_cos_attachments` (
@@ -13167,6 +13564,9 @@ class SchemaSync
             }
         }
 
+        if (empty($res['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhaseAC2CosChatSchema');
+        }
         return $res;
     }
 
@@ -13183,6 +13583,9 @@ class SchemaSync
             return ['applied' => [], 'errors' => []];
         }
         $synced = true;
+        if (!$force && self::isStampFresh('schemasync_syncHacosPhaseAC3CredentialAccessSchema', 86400)) {
+            return ['applied' => [], 'errors' => []];
+        }
 
         $ddls = [
             'hacos_credential_categories' => "CREATE TABLE IF NOT EXISTS `hacos_credential_categories` (
@@ -13321,6 +13724,9 @@ class SchemaSync
             }
         }
 
+        if (empty($res['errors'])) {
+            self::markStampFresh('schemasync_syncHacosPhaseAC3CredentialAccessSchema');
+        }
         return $res;
     }
 
@@ -13357,6 +13763,12 @@ class SchemaSync
      */
     public static function syncWholesalePricingAuditSchema(Database $db): array
     {
+        static $stampChecked = false;
+        if ($stampChecked || self::isStampFresh('schemasync_syncWholesalePricingAuditSchema', 86400)) {
+            $stampChecked = true;
+            return ['applied' => [], 'errors' => []];
+        }
+        $stampChecked = true;
         $applied = [];
         $errors = [];
         try {
@@ -13377,6 +13789,9 @@ class SchemaSync
         } catch (Throwable $e) {
             $errors[] = 'provider_service_mappings => ' . $e->getMessage();
         }
+        if (empty($errors)) {
+            self::markStampFresh('schemasync_syncWholesalePricingAuditSchema');
+        }
         return ['applied' => $applied, 'errors' => $errors];
     }
 
@@ -13388,6 +13803,12 @@ class SchemaSync
      */
     public static function syncHacosKnowledgeIssuesHandoverSchema(Database $db): array
     {
+        static $stampChecked = false;
+        if ($stampChecked || self::isStampFresh('schemasync_syncHacosKnowledgeIssuesHandoverSchema', 86400)) {
+            $stampChecked = true;
+            return ['applied' => [], 'errors' => []];
+        }
+        $stampChecked = true;
         $ddls = [
             'hacos_audit_issues' => "CREATE TABLE IF NOT EXISTS `hacos_audit_issues` (
                 `id` VARCHAR(64) NOT NULL,
@@ -13482,7 +13903,11 @@ class SchemaSync
                 KEY `idx_hacos_recommendations_status` (`status`, `department_code`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
         ];
-        return self::applyHacosDdlMap($db, $ddls);
+        $__stampRes = self::applyHacosDdlMap($db, $ddls);
+        if (empty($__stampRes['errors'])) {
+            self::markStampFresh('schemasync_syncHacosKnowledgeIssuesHandoverSchema');
+        }
+        return $__stampRes;
     }
 }
 

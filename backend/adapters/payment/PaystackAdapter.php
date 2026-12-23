@@ -37,7 +37,7 @@ class PaystackAdapter implements PaymentGatewayInterface
         $this->baseUrl = rtrim($baseUrl ?: ($dbProvider['base_url'] ?? ($providerConfig['base_url'] ?? 'https://api.paystack.co')), '/');
         $this->secretKey = $secretKey ?: (getenv('PAYSTACK_SECRET_KEY') ?: (!empty($dbProvider['secret_key']) ? $dbProvider['secret_key'] : (!empty($dbProvider['api_key']) ? $dbProvider['api_key'] : ($providerConfig['secret_key'] ?? ''))));
         $this->publicKey = $publicKey ?: (getenv('PAYSTACK_PUBLIC_KEY') ?: (!empty($dbProvider['public_key']) ? $dbProvider['public_key'] : ($providerConfig['public_key'] ?? '')));
-        $this->timeout = $timeout ?: ((int)($dbProvider['timeout_seconds'] ?? 30));
+        $this->timeout = min(25, max(10, (int)($timeout ?: ($dbProvider['timeout_seconds'] ?? 20))));
     }
 
     public function getName(): string
@@ -84,6 +84,7 @@ class PaystackAdapter implements PaymentGatewayInterface
         $upperMethod = strtoupper($method);
         $opts = [
             CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT => $this->timeout,
             CURLOPT_SSL_VERIFYPEER => true,
         ];
@@ -444,6 +445,7 @@ class PaystackAdapter implements PaymentGatewayInterface
                 'Content-Type: application/json',
                 'Accept: application/json',
             ],
+            CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT => $this->timeout,
             CURLOPT_SSL_VERIFYPEER => true,
         ]);
@@ -496,6 +498,7 @@ class PaystackAdapter implements PaymentGatewayInterface
                 "Authorization: Bearer {$this->secretKey}",
                 'Accept: application/json',
             ],
+            CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT => $this->timeout,
             CURLOPT_SSL_VERIFYPEER => true,
         ]);

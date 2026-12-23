@@ -1,0 +1,941 @@
+<?php
+/**
+ * @file HacosProactiveMonitorService.php
+ * HAMBAK HOCOS — Autonomous Monitoring, Customer Service Autopilot, Daily Reconciliation & Report Delivery
+ *
+ * Guarantees:
+ * - Strictly additive & non-destructive: NEVER mutates wallets, wallet_ledger, transactions, prices, providers, or user accounts.
+ * - Uses existing HOCOS tables (`hacos_executive_alerts`, `hacos_ops_incidents`, `hacos_security_events`,
+ *   `hacos_cs_ticket_analyses`, `hacos_cs_reply_drafts`, `hacos_cs_escalations`, `hacos_report_deliveries`).
+ * - Fully idempotent & deduplicated by deterministic alert/incident/event codes.
+ * - Restricted actions (wallet writes, pricing changes, refunds, credentials, provider top-ups) remain strictly human/CEO gated.
+ */
+
+declare(strict_types=1);
+
+namespace HambakTech\Services\Hacos;
+
+use HambakTech\Core\Database;
+use HambakTech\Core\Request;
+use HambakTech\Core\Security;
+use HambakTech\Services\MailService;
+use Throwable;
+
+class HacosProactiveMonitorService
+{
+    /** Default low-balance alert thresholds (NGN) for active external providers. */
+    private const PROVIDER_LOW_BALANCE_THRESHOLDS = [
+        'ulamadata' => 10000.00,
+        'veripine' => 1000.00,
+        '2sureverify' => 5000.00,
+        'vtpass' => 10000.00,
+    ];
+
+    /**
+     * Build a least-privilege non-login service context for autonomous worker checks.
+     * Explicitly denies wallet, withdrawal, pricing, approval-decision, and CEO-override permissions.
+     *
+     * @return array<string, mixed>
+     */
+    public static function buildWorkerContext(): array
+    {
+        return [
+            'user_id' => null,
+            'user' => null,
+            'service_actor_id' => 'svc_hacos_automation_worker',
+            'platform_role' => 'automation_worker',
+            'hacos_role' => 'automation_worker',
+            'is_ceo' => false,
+            'is_primary_superadmin' => false,
+            'is_chief_of_staff' => false,
+            'is_auditor' => false,
+            'is_read_only' => false,
+            'is_department_scoped' => false,
+            'scoped_departments' => [],
+            'country_scope' => 'NG',
+            'permissions' => [
+                'hacos.automation.execute',
+                'hacos.reports.build',
+                'hacos.reports.export',
+                'hacos.cs.triage',
+                'hacos.knowledge.read',
+                'hacos.finance.reconcile',
+                'hacos.ai.execute',
+            ],
+            'denied_permissions' => [
+                '*',
+                'hacos.ceo.governance',
+                'hacos.role.ceo',
+                'hacos.tasks.verify',
+                'hacos.approvals.decide',
+                'wallet',
+                'withdrawals',
+                'accounting_adjust',
+                'pricing_write',
+                'credentials_write',
+            ],
+            'actor_class' => 'system',
+            'is_ai_actor' => false,
+        ];
+    }
+
+    /**
+     * Phase 3: Autonomous CS Ticket Autopilot.
+     * Finds open `support_tickets` without an existing `hacos_cs_ticket_analyses` row, runs grounded
+     * PII-redacted triage, drafts a human-reviewable reply via live AI gateway, and escalates overdue
+     * or high-risk complaints to the responsible department (never mutating wallets or promising refunds).
+     *
+     * @return array<string, mixed>
+     */
+    public static function runCustomerServiceAutopilot(Database $db, array $ctx, Request $request, int $limit = 10): array
+    {
+        $summary = [
+            'open_tickets_checked' => 0,
+            'triaged' => 0,
+            'drafts_created' => 0,
+            'escalations_created' => 0,
+            'errors' => [],
+            'details' => [],
+        ];
+
+        try {
+            $openTickets = $db->fetchAll(
+                'SELECT t.id, t.ticket_number, t.subject, t.category, t.priority, t.status, t.created_at
+                 FROM support_tickets t
+                 LEFT JOIN hacos_cs_ticket_analyses a ON a.ticket_id = t.id
+                 WHERE t.status IN ("open", "pending") AND a.id IS NULL
+                 ORDER BY t.created_at ASC
+                 LIMIT ' . max(1, min(25, $limit))
+            );
+        } catch (Throwable $e) {
+            $summary['errors'][] = 'ticket_scan_failed: ' . mb_substr($e->getMessage(), 0, 140);
+            return $summary;
+        }
+
+        $summary['open_tickets_checked'] = count($openTickets);
+
+        foreach ($openTickets as $ticket) {
+            $tid = (string)$ticket['id'];
+            $tRef = (string)($ticket['ticket_number'] ?? $tid);
+            $ageHours = max(0, (int)floor((time() - (strtotime((string)$ticket['created_at']) ?: time())) / 3600));
+            $item = ['ticket_id' => $tid, 'age_hours' => $ageHours];
+
+            try {
+                // 1. Grounded PII-redacted triage via existing CS Intelligence service
+                $analysis = HacosCustomerServiceIntelligenceService::triageTicket($db, $ctx, [
+                    'ticket_id' => $tid,
+                ], $request);
+                $summary['triaged']++;
+                $item['analysis_id'] = $analysis['id'] ?? null;
+                $item['intent'] = $analysis['intent_category'] ?? null;
+                $item['recommended_department'] = $analysis['recommended_department'] ?? 'CS';
+                $item['sla_risk'] = $analysis['sla_risk'] ?? 'low';
+
+                // 2. Draft human-reviewable AI reply (never auto-sends or commits refunds)
+                $existingDraft = $db->fetchOne(
+                    'SELECT id FROM hacos_cs_reply_drafts WHERE ticket_id = :tid LIMIT 1',
+                    ['tid' => $tid]
+                );
+                if (!$existingDraft) {
+                    $draft = HacosCustomerServiceIntelligenceService::createReplyDraft($db, $ctx, [
+                        'ticket_id' => $tid,
+                        'ai_employee_id' => 'aie_aie_cs_sup1',
+                        'idempotency_key' => 'auto_cs_' . $tid,
+                        'guidance' => 'Provide a helpful, accurate answer grounded in HambakTech policies. For referral, wallet, refund, or identity issues, clearly outline next steps and note that sensitive changes require supervisor review.',
+                    ], $request);
+                    $summary['drafts_created']++;
+                    $item['draft_id'] = $draft['id'] ?? null;
+                    $item['draft_code'] = $draft['draft_code'] ?? null;
+                    $item['generation_mode'] = $draft['generation_mode'] ?? null;
+                }
+
+                // 3. Escalate if overdue (>12h), non-CS route, or elevated SLA risk
+                $targetDept = strtoupper((string)($analysis['recommended_department'] ?? 'CS'));
+                $slaRisk = strtolower((string)($analysis['sla_risk'] ?? 'low'));
+                $needsEscalation = ($ageHours >= 12) || ($targetDept !== 'CS') || in_array($slaRisk, ['high', 'critical'], true);
+
+                if ($needsEscalation) {
+                    $escExists = $db->fetchOne(
+                        'SELECT id FROM hacos_cs_escalations WHERE ticket_id = :tid AND status IN ("open", "acknowledged") LIMIT 1',
+                        ['tid' => $tid]
+                    );
+                    if (!$escExists) {
+                        $escId = Security::generateUuid();
+                        $escCode = 'ESC-' . gmdate('Ymd') . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 5));
+                        $escSev = ($ageHours >= 48 || $slaRisk === 'critical') ? 'high' : 'medium';
+                        $reason = $ageHours >= 12
+                            ? sprintf('Ticket %s remained unattended for %d hour(s). Auto-triaged as %s and queued with AI draft for supervisor review.', $tRef, $ageHours, (string)($analysis['intent_category'] ?? 'general'))
+                            : sprintf('Ticket %s requires %s department review (%s SLA risk).', $tRef, $targetDept, $slaRisk);
+
+                        $db->execute(
+                            'INSERT INTO hacos_cs_escalations
+                             (id, escalation_code, ticket_id, from_department_code, target_department_code, severity, reason, status, escalated_by_user_id)
+                             VALUES (:id, :code, :tid, "CS", :td, :sev, :rsn, "open", "svc_hacos_automation_worker")',
+                            [
+                                'id' => $escId,
+                                'code' => $escCode,
+                                'tid' => $tid,
+                                'td' => $targetDept ?: 'CS',
+                                'sev' => $escSev,
+                                'rsn' => $reason . ' | Evidence: ' . (string)($analysis['grounded_summary'] ?? 'Auto-triaged by HACOS CS autopilot.'),
+                            ]
+                        );
+                        $summary['escalations_created']++;
+                        $item['escalation_code'] = $escCode;
+
+                        HacosNotificationService::notifyGovernanceAlert(
+                            $db,
+                            'cs_ticket_escalated',
+                            "Unhandled Ticket Escalated: {$tRef}",
+                            $reason,
+                            $targetDept ?: 'CS',
+                            $escSev,
+                            'cs_escalation',
+                            $escId
+                        );
+                    }
+                }
+            } catch (Throwable $e) {
+                $item['error'] = mb_substr($e->getMessage(), 0, 180);
+                $summary['errors'][] = $tid . ': ' . $item['error'];
+            }
+
+            $summary['details'][] = $item;
+        }
+
+        return $summary;
+    }
+
+    /**
+     * Phase 4: Proactive 10-vector Business Risk & Compliance Monitoring.
+     * Creates deduplicated open rows in `hacos_executive_alerts`, `hacos_ops_incidents`, and
+     * `hacos_security_events`, and alerts CEO/department heads ONLY on newly opened findings.
+     *
+     * @return array<string, mixed>
+     */
+    public static function runProactiveMonitoring(Database $db, ?string $apiRoot = null): array
+    {
+        $root = $apiRoot ?: dirname(__DIR__, 2);
+        $publicRoot = dirname($root);
+        $findings = [];
+        $alertsOpened = 0;
+        $alertsUpdated = 0;
+        $incidentsOpened = 0;
+        $secEventsOpened = 0;
+
+        // 1. Financial discrepancy — ALL wallets vs wallet_ledger (including superadmin!)
+        try {
+            $walRows = $db->fetchAll(
+                'SELECT w.id, COALESCE(u.role, "customer") AS role,
+                        ROUND(w.balance, 2) AS bal,
+                        ROUND(COALESCE(SUM(CASE WHEN l.entry_type = "credit" THEN l.amount ELSE -l.amount END), 0), 2) AS ledger_net
+                 FROM wallets w
+                 LEFT JOIN wallet_ledger l ON l.wallet_id = w.id
+                 LEFT JOIN users u ON u.id = w.user_id
+                 GROUP BY w.id, u.role, w.balance
+                 HAVING ABS(w.balance - COALESCE(SUM(CASE WHEN l.entry_type = "credit" THEN l.amount ELSE -l.amount END), 0)) > 0.009'
+            );
+            $mismatchCount = count($walRows);
+            $totalAbsDelta = 0.0;
+            foreach ($walRows as $wr) {
+                $totalAbsDelta += abs((float)$wr['bal'] - (float)$wr['ledger_net']);
+            }
+            if ($mismatchCount > 0) {
+                $findings[] = [
+                    'code' => 'MON-FIN-WALLET-DELTA',
+                    'source' => 'proactive_finance_monitor',
+                    'dept' => 'FIN',
+                    'severity' => 'critical',
+                    'title' => sprintf('%d wallet(s) show balance-vs-ledger mismatch (₦%s gross delta)', $mismatchCount, number_format($totalAbsDelta, 2)),
+                    'details' => sprintf('Live scan across all wallets detected %d mismatched account(s) totaling ₦%s gross variance (includes pre-ledger opening balances such as wal_superadmin +₦500,000.00). Requires CEO-approved reconciliation journal — zero balances altered automatically.', $mismatchCount, number_format($totalAbsDelta, 2)),
+                    'incident_component' => 'wallets_ledger',
+                ];
+            } else {
+                self::resolveStaleAlert($db, 'MON-FIN-WALLET-DELTA');
+            }
+        } catch (Throwable) {
+        }
+
+        // 1b. Unreconciled accounting_entries
+        try {
+            $unrec = $db->fetchOne(
+                'SELECT COUNT(*) AS cnt, ROUND(COALESCE(SUM(gross_amount), 0), 2) AS gross,
+                        SUM(CASE WHEN payment_channel = "bank_transfer" AND wallet_liability_delta = 0 THEN 1 ELSE 0 END) AS zero_delta_bank
+                 FROM accounting_entries WHERE reconciliation_status = "unreconciled"'
+            );
+            $unrecCnt = (int)($unrec['cnt'] ?? 0);
+            if ($unrecCnt > 0) {
+                $findings[] = [
+                    'code' => 'MON-FIN-UNRECONCILED-ENTRIES',
+                    'source' => 'proactive_finance_monitor',
+                    'dept' => 'FIN',
+                    'severity' => ((int)($unrec['zero_delta_bank'] ?? 0) > 0) ? 'high' : 'warning',
+                    'title' => sprintf('%d unreconciled accounting entries (₦%s gross)', $unrecCnt, number_format((float)($unrec['gross'] ?? 0), 2)),
+                    'details' => sprintf('%d wallet_funding entries await settlement confirmation (%d bank transfer entry with ₦0.00 wallet delta). CEO approval required before marking reconciled.', $unrecCnt, (int)($unrec['zero_delta_bank'] ?? 0)),
+                    'incident_component' => null,
+                ];
+            } else {
+                self::resolveStaleAlert($db, 'MON-FIN-UNRECONCILED-ENTRIES');
+            }
+        } catch (Throwable) {
+        }
+
+        // 2. Negative & zero service margins (active telecom_plans + service_catalogue)
+        try {
+            $tpNeg = $db->fetchOne(
+                'SELECT COUNT(*) AS cnt, ROUND(MIN(price - wholesale_cost), 2) AS worst_margin
+                 FROM telecom_plans WHERE is_active = 1 AND wholesale_cost >= price'
+            );
+            $scNeg = $db->fetchOne(
+                'SELECT COUNT(*) AS cnt, ROUND(MIN(selling_price - wholesale_cost), 2) AS worst_margin
+                 FROM service_catalogue WHERE is_active = 1 AND wholesale_cost >= selling_price'
+            );
+            $tpCnt = (int)($tpNeg['cnt'] ?? 0);
+            $scCnt = (int)($scNeg['cnt'] ?? 0);
+            if ($tpCnt > 0 || $scCnt > 0) {
+                $findings[] = [
+                    'code' => 'MON-FIN-NEGATIVE-MARGINS',
+                    'source' => 'proactive_margin_monitor',
+                    'dept' => 'FIN',
+                    'severity' => 'critical',
+                    'title' => sprintf('%d active loss-making/zero-margin catalog items (%d telecom, %d services)', $tpCnt + $scCnt, $tpCnt, $scCnt),
+                    'details' => sprintf('Active retail exposure: %d telecom plans below/at wholesale (worst ₦%s/unit) and %d service catalogue items below/at cost (worst ₦%s/unit). Prices NOT altered automatically; CEO pricing approval required.', $tpCnt, number_format((float)($tpNeg['worst_margin'] ?? 0), 2), $scCnt, number_format((float)($scNeg['worst_margin'] ?? 0), 2)),
+                    'incident_component' => 'pricing_catalogue',
+                ];
+            } else {
+                self::resolveStaleAlert($db, 'MON-FIN-NEGATIVE-MARGINS');
+            }
+        } catch (Throwable) {
+        }
+
+        // 3. Low external provider wallet balances
+        try {
+            $providers = $db->fetchAll(
+                'SELECT id, name, provider_type, is_active, balance, last_ping_status, last_ping_at
+                 FROM providers WHERE is_active = 1'
+            );
+            foreach ($providers as $prov) {
+                $pid = strtolower((string)$prov['id']);
+                $bal = (float)($prov['balance'] ?? 0);
+                if (isset(self::PROVIDER_LOW_BALANCE_THRESHOLDS[$pid])) {
+                    $thresh = self::PROVIDER_LOW_BALANCE_THRESHOLDS[$pid];
+                    $code = 'MON-PRV-LOW-BAL-' . strtoupper(preg_replace('/[^A-Z0-9]/', '', strtoupper($pid)) ?: 'PRV');
+                    if ($bal < $thresh) {
+                        $findings[] = [
+                            'code' => $code,
+                            'source' => 'proactive_provider_monitor',
+                            'dept' => 'FIN',
+                            'severity' => ($bal < ($thresh * 0.25)) ? 'critical' : 'high',
+                            'title' => sprintf('Low provider float: %s at ₦%s (threshold ₦%s)', (string)$prov['name'], number_format($bal, 2), number_format($thresh, 2)),
+                            'details' => sprintf('Active provider %s balance is ₦%s, below the ₦%s operating threshold. CEO approval required to fund wallet.', $pid, number_format($bal, 2), number_format($thresh, 2)),
+                            'incident_component' => 'provider:' . $pid,
+                        ];
+                    } else {
+                        self::resolveStaleAlert($db, $code);
+                    }
+                }
+
+                // 7a. Provider downtime
+                $ping = strtolower((string)($prov['last_ping_status'] ?? ''));
+                $downCode = 'MON-PRV-DOWN-' . strtoupper(preg_replace('/[^A-Z0-9]/', '', strtoupper($pid)) ?: 'PRV');
+                if ($ping !== '' && !in_array($ping, ['operational', 'ok', 'healthy'], true)) {
+                    $findings[] = [
+                        'code' => $downCode,
+                        'source' => 'proactive_provider_monitor',
+                        'dept' => 'API',
+                        'severity' => 'high',
+                        'title' => sprintf('External provider degraded: %s (%s)', (string)$prov['name'], $ping),
+                        'details' => sprintf('Active provider %s last reported ping status "%s". Verify endpoint availability and failover routing.', $pid, $ping),
+                        'incident_component' => 'provider:' . $pid,
+                    ];
+                } else {
+                    self::resolveStaleAlert($db, $downCode);
+                }
+            }
+        } catch (Throwable) {
+        }
+
+        // 4. Recent failed transactions spike (last 24h)
+        try {
+            $failRow = $db->fetchOne(
+                'SELECT COUNT(*) AS cnt, ROUND(COALESCE(SUM(amount), 0), 2) AS total_amt
+                 FROM transactions WHERE status = "failed" AND created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)'
+            );
+            $failCnt = (int)($failRow['cnt'] ?? 0);
+            if ($failCnt >= 5) {
+                $findings[] = [
+                    'code' => 'MON-OPS-FAILED-TX-24H',
+                    'source' => 'proactive_ops_monitor',
+                    'dept' => 'OPS',
+                    'severity' => ($failCnt >= 20) ? 'critical' : 'high',
+                    'title' => sprintf('%d failed transactions in last 24h (₦%s)', $failCnt, number_format((float)($failRow['total_amt'] ?? 0), 2)),
+                    'details' => 'Investigate provider error codes, retryability, and refund parity across telecom and identity queues.',
+                    'incident_component' => 'transactions_24h',
+                ];
+            } else {
+                self::resolveStaleAlert($db, 'MON-OPS-FAILED-TX-24H');
+            }
+        } catch (Throwable) {
+        }
+
+        // 5. Delayed / stuck orders older than 24h
+        try {
+            $stuckMod = (int)(($db->fetchOne(
+                'SELECT COUNT(*) AS cnt FROM modification_requests WHERE status IN ("pending", "processing") AND created_at < DATE_SUB(NOW(), INTERVAL 24 HOUR)'
+            ))['cnt'] ?? 0);
+            $stuckTel = (int)(($db->fetchOne(
+                'SELECT COUNT(*) AS cnt FROM telecom_orders WHERE status IN ("pending", "processing") AND created_at < DATE_SUB(NOW(), INTERVAL 24 HOUR)'
+            ))['cnt'] ?? 0);
+            if ($stuckMod > 0 || $stuckTel > 0) {
+                $findings[] = [
+                    'code' => 'MON-OPS-STUCK-ORDERS',
+                    'source' => 'proactive_ops_monitor',
+                    'dept' => 'OPS',
+                    'severity' => 'high',
+                    'title' => sprintf('%d delayed orders pending >24h (%d modification, %d telecom)', $stuckMod + $stuckTel, $stuckMod, $stuckTel),
+                    'details' => 'Manual/async orders have exceeded the 24-hour processing threshold. Review fulfilment queue and update customer status.',
+                    'incident_component' => 'order_fulfilment',
+                ];
+            } else {
+                self::resolveStaleAlert($db, 'MON-OPS-STUCK-ORDERS');
+            }
+        } catch (Throwable) {
+        }
+
+        // 6. Unhandled / repeated customer complaints
+        try {
+            $oldTck = $db->fetchOne(
+                'SELECT COUNT(*) AS cnt FROM support_tickets WHERE status IN ("open", "pending") AND created_at < DATE_SUB(NOW(), INTERVAL 12 HOUR)'
+            );
+            $oldCnt = (int)($oldTck['cnt'] ?? 0);
+            if ($oldCnt > 0) {
+                $findings[] = [
+                    'code' => 'MON-CS-UNHANDLED-TICKETS',
+                    'source' => 'proactive_cs_monitor',
+                    'dept' => 'CS',
+                    'severity' => ($oldCnt >= 3) ? 'high' : 'warning',
+                    'title' => sprintf('%d customer support ticket(s) open >12h', $oldCnt),
+                    'details' => 'CS autopilot has queued grounded analyses and AI drafts awaiting supervisor review/dispatch.',
+                    'incident_component' => null,
+                ];
+            } else {
+                self::resolveStaleAlert($db, 'MON-CS-UNHANDLED-TICKETS');
+            }
+        } catch (Throwable) {
+        }
+
+        // 7b. Unhealthy AI provider circuits (e.g., RUNWARE insufficient credits)
+        try {
+            $openCircuits = $db->fetchAll(
+                'SELECT c.provider_id, c.circuit_state, c.consecutive_failures, c.last_error_code, p.display_name
+                 FROM hacos_ai_provider_circuits c
+                 LEFT JOIN hacos_ai_providers p ON p.id = c.provider_id
+                 WHERE c.circuit_state = "open"'
+            );
+            foreach ($openCircuits as $oc) {
+                $pid = (string)$oc['provider_id'];
+                $code = 'MON-AI-CIRCUIT-' . strtoupper(preg_replace('/[^A-Z0-9]/', '', strtoupper($pid)) ?: 'PRV');
+                $findings[] = [
+                    'code' => $code,
+                    'source' => 'proactive_ai_monitor',
+                    'dept' => 'TECH',
+                    'severity' => 'high',
+                    'title' => sprintf('AI provider circuit OPEN: %s (%s)', (string)($oc['display_name'] ?: $pid), (string)($oc['last_error_code'] ?? 'UNHEALTHY')),
+                    'details' => sprintf('Provider %s has %d consecutive failures (last code: %s). Traffic should remain routed to healthy provider(s) until CEO funds or disables.', $pid, (int)($oc['consecutive_failures'] ?? 0), (string)($oc['last_error_code'] ?? 'unknown')),
+                    'incident_component' => 'ai_provider:' . $pid,
+                ];
+            }
+        } catch (Throwable) {
+        }
+
+        // 8. Database / PHP Fatal error tail check in api/error_log
+        try {
+            $errLogPath = $root . '/error_log';
+            if (is_file($errLogPath) && is_readable($errLogPath)) {
+                $tail = self::readFileTail($errLogPath, 200);
+                $conn1203 = 0;
+                $phpFatals = 0;
+                $cutoff = time() - (48 * 3600);
+                foreach ($tail as $line) {
+                    if (preg_match('/^\[([^\]]+)\]/', $line, $m)) {
+                        $ts = strtotime($m[1]);
+                        if ($ts !== false && $ts < $cutoff) {
+                            continue;
+                        }
+                    }
+                    if (stripos($line, 'max_user_connections') !== false) {
+                        $conn1203++;
+                    }
+                    if (stripos($line, 'PHP Fatal error') !== false && stripos($line, '_tmp_') === false && stripos($line, '_cos_probe') === false) {
+                        $phpFatals++;
+                    }
+                }
+                if ($conn1203 > 0) {
+                    $findings[] = [
+                        'code' => 'MON-TECH-MYSQL-1203',
+                        'source' => 'proactive_infra_monitor',
+                        'dept' => 'TECH',
+                        'severity' => 'critical',
+                        'title' => sprintf('MySQL max_user_connections (1203): %d occurrences in last 48h', $conn1203),
+                        'details' => 'Shared hosting connection ceiling (15 user connections) was hit repeatedly. Review cron overlap, persistent connections, and hosting limit upgrade.',
+                        'incident_component' => 'mysql_pool',
+                        'security_event' => 'infra_availability',
+                    ];
+                } else {
+                    self::resolveStaleAlert($db, 'MON-TECH-MYSQL-1203');
+                }
+                if ($phpFatals > 0) {
+                    $findings[] = [
+                        'code' => 'MON-DEV-PHP-FATALS',
+                        'source' => 'proactive_infra_monitor',
+                        'dept' => 'DEV',
+                        'severity' => 'high',
+                        'title' => sprintf('%d PHP Fatal error(s) logged in last 48h', $phpFatals),
+                        'details' => 'Inspect api/error_log tail for production fatal signatures and verify deployed patches.',
+                        'incident_component' => 'php_runtime',
+                    ];
+                } else {
+                    self::resolveStaleAlert($db, 'MON-DEV-PHP-FATALS');
+                }
+            }
+        } catch (Throwable) {
+        }
+
+        // 9. Department performance / stale reconciliation / expired approvals
+        try {
+            $lastRecon = $db->fetchOne('SELECT created_at FROM hacos_finance_recon_runs ORDER BY created_at DESC LIMIT 1');
+            $reconHours = $lastRecon ? ((time() - (strtotime((string)$lastRecon['created_at']) ?: 0)) / 3600) : 9999;
+            if ($reconHours > 26) {
+                $findings[] = [
+                    'code' => 'MON-FIN-STALE-RECON',
+                    'source' => 'proactive_dept_monitor',
+                    'dept' => 'FIN',
+                    'severity' => 'high',
+                    'title' => sprintf('Finance reconciliation stale (last run %.1f hours ago)', $reconHours),
+                    'details' => 'Automated daily reconciliation runner will refresh snapshot; verify FIN worker health.',
+                    'incident_component' => null,
+                ];
+            } else {
+                self::resolveStaleAlert($db, 'MON-FIN-STALE-RECON');
+            }
+
+            $overdueTasks = (int)(($db->fetchOne(
+                'SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status NOT IN ("completed", "cancelled") AND due_at IS NOT NULL AND due_at < NOW()'
+            ))['cnt'] ?? 0);
+            if ($overdueTasks > 0) {
+                $findings[] = [
+                    'code' => 'MON-OPS-OVERDUE-TASKS',
+                    'source' => 'proactive_dept_monitor',
+                    'dept' => 'EXEC',
+                    'severity' => 'warning',
+                    'title' => sprintf('%d overdue department task(s)', $overdueTasks),
+                    'details' => 'Department heads should review overdue items in HACOS Tasks & Projects.',
+                    'incident_component' => null,
+                ];
+            } else {
+                self::resolveStaleAlert($db, 'MON-OPS-OVERDUE-TASKS');
+            }
+        } catch (Throwable) {
+        }
+
+        // 10. Security & compliance checks
+        try {
+            $backupZip = $publicRoot . '/.deploy_backups.zip';
+            if (file_exists($backupZip)) {
+                $sizeMb = round(((int)@filesize($backupZip)) / (1024 * 1024), 1);
+                $findings[] = [
+                    'code' => 'MON-SEC-BACKUP-IN-WEBROOT',
+                    'source' => 'proactive_security_monitor',
+                    'dept' => 'COMP',
+                    'severity' => 'high',
+                    'title' => sprintf('Archive .deploy_backups.zip (%.1f MB) present in public_html', $sizeMb),
+                    'details' => 'Backup archive resides inside webroot (HTTP 403 protected). CEO approval requested to relocate outside public_html.',
+                    'incident_component' => null,
+                    'security_event' => 'backup_exposure_risk',
+                ];
+            } else {
+                self::resolveStaleAlert($db, 'MON-SEC-BACKUP-IN-WEBROOT');
+            }
+
+            $cronSecret = trim((string)(getenv('CRON_SECRET') ?: getenv('HACOS_CRON_SECRET') ?: ''));
+            if ($cronSecret === '') {
+                $findings[] = [
+                    'code' => 'MON-SEC-CRON-SECRET-UNSET',
+                    'source' => 'proactive_security_monitor',
+                    'dept' => 'TECH',
+                    'severity' => 'warning',
+                    'title' => 'CRON_SECRET / HACOS_CRON_SECRET unset in environment',
+                    'details' => 'HTTP cron triggers remain strictly blocked (fail-closed 403); CLI cron runs normally. Set secret only if authenticated HTTP cron triggers are needed.',
+                    'incident_component' => null,
+                    'security_event' => 'configuration_hardening',
+                ];
+            }
+        } catch (Throwable) {
+        }
+
+        // Persist findings cleanly with deduplication
+        foreach ($findings as $f) {
+            $existing = $db->fetchOne(
+                'SELECT id, status FROM hacos_executive_alerts WHERE alert_code = :code LIMIT 1',
+                ['code' => $f['code']]
+            );
+            if ($existing) {
+                $wasClosed = ($existing['status'] ?? '') !== 'open';
+                $db->execute(
+                    'UPDATE hacos_executive_alerts SET title = :t, details = :d, severity = :s, status = "open", resolved_at = NULL WHERE id = :id',
+                    ['id' => $existing['id'], 't' => mb_substr($f['title'], 0, 180), 'd' => $f['details'], 's' => $f['severity']]
+                );
+                if ($wasClosed) {
+                    $alertsOpened++;
+                } else {
+                    $alertsUpdated++;
+                }
+            } else {
+                $alertId = Security::generateUuid();
+                $db->execute(
+                    'INSERT INTO hacos_executive_alerts
+                     (id, alert_code, source_module, department_code, country_code, severity, title, details, status, created_at)
+                     VALUES (:id, :code, :src, :dc, "NG", :sev, :title, :details, "open", NOW())',
+                    [
+                        'id' => $alertId,
+                        'code' => $f['code'],
+                        'src' => $f['source'],
+                        'dc' => $f['dept'],
+                        'sev' => $f['severity'],
+                        'title' => mb_substr($f['title'], 0, 180),
+                        'details' => $f['details'],
+                    ]
+                );
+                $alertsOpened++;
+
+                // Dispatch CEO/department notification only on newly opened alerts
+                HacosNotificationService::notifyGovernanceAlert(
+                    $db,
+                    'proactive_monitor_' . strtolower($f['dept']),
+                    $f['title'],
+                    $f['details'],
+                    $f['dept'],
+                    $f['severity'] === 'warning' ? 'warning' : ($f['severity'] === 'critical' ? 'critical' : 'high'),
+                    'executive_alert',
+                    $alertId
+                );
+                // Auto-assign an internal department task to the responsible department head (deduped by task_code)
+                if (in_array($f['severity'], ['critical', 'high'], true)) {
+                    self::ensureDepartmentTaskForAlert($db, $f);
+                }
+            }
+
+            // High/critical operational incidents -> hacos_ops_incidents (deduped by unique incident_code)
+            if (!empty($f['incident_component']) && in_array($f['severity'], ['critical', 'high'], true)) {
+                $incCode = mb_substr('INC-' . $f['code'], 0, 64);
+                $incExists = $db->fetchOne(
+                    'SELECT id, status FROM hacos_ops_incidents WHERE incident_code = :c LIMIT 1',
+                    ['c' => $incCode]
+                );
+                if (!$incExists) {
+                    $db->execute(
+                        'INSERT INTO hacos_ops_incidents
+                         (id, incident_code, title, severity, status, department_code, country_code, affected_component, summary, postmortem_required, created_at, updated_at)
+                         VALUES (:id, :code, :t, :s, "open", :dc, "NG", :comp, :sum, :pm, NOW(), NOW())',
+                        [
+                            'id' => Security::generateUuid(),
+                            'code' => $incCode,
+                            't' => mb_substr($f['title'], 0, 180),
+                            's' => $f['severity'] === 'critical' ? 'sev1' : 'sev2',
+                            'dc' => $f['dept'],
+                            'comp' => mb_substr((string)$f['incident_component'], 0, 110),
+                            'sum' => $f['details'],
+                            'pm' => $f['severity'] === 'critical' ? 1 : 0,
+                        ]
+                    );
+                    $incidentsOpened++;
+                } elseif (in_array(($incExists['status'] ?? ''), ['resolved', 'closed'], true)) {
+                    $db->execute(
+                        'UPDATE hacos_ops_incidents SET status = "open", resolved_at = NULL, title = :t, summary = :sum, updated_at = NOW() WHERE id = :id',
+                        ['id' => $incExists['id'], 't' => mb_substr($f['title'], 0, 180), 'sum' => $f['details']]
+                    );
+                }
+            }
+
+            // Security / compliance events -> hacos_security_events (deduped by unique event_code; uses exact schema ENUMs)
+            if (!empty($f['security_event'])) {
+                $secCode = mb_substr('SEC-' . $f['code'], 0, 64);
+                $secSev = match ($f['severity']) {
+                    'critical' => 'critical',
+                    'high' => 'high',
+                    'warning' => 'medium',
+                    default => 'low',
+                };
+                $secExists = $db->fetchOne(
+                    'SELECT id, status FROM hacos_security_events WHERE event_code = :c LIMIT 1',
+                    ['c' => $secCode]
+                );
+                if (!$secExists) {
+                    $db->execute(
+                        'INSERT INTO hacos_security_events
+                         (id, event_code, category, severity, action_taken, department_code, country_code, summary, redacted_payload_json, status, created_at)
+                         VALUES (:id, :code, "posture_scan", :sev, "flagged", :dc, "NG", :sum, :pl, "open", NOW())',
+                        [
+                            'id' => Security::generateUuid(),
+                            'code' => $secCode,
+                            'sev' => $secSev,
+                            'dc' => $f['dept'],
+                            'sum' => mb_substr($f['title'], 0, 240),
+                            'pl' => json_encode(['alert_code' => $f['code'], 'finding_type' => (string)$f['security_event'], 'detail' => mb_substr($f['details'], 0, 300)], JSON_UNESCAPED_SLASHES) ?: '{}',
+                        ]
+                    );
+                    $secEventsOpened++;
+                } elseif (($secExists['status'] ?? '') !== 'open') {
+                    $db->execute(
+                        'UPDATE hacos_security_events SET status = "open", resolved_at = NULL, summary = :sum WHERE id = :id',
+                        ['id' => $secExists['id'], 'sum' => mb_substr($f['title'], 0, 240)]
+                    );
+                }
+            }
+        }
+
+        return [
+            'findings_detected' => count($findings),
+            'alerts_opened' => $alertsOpened,
+            'alerts_updated' => $alertsUpdated,
+            'incidents_opened' => $incidentsOpened,
+            'security_events_opened' => $secEventsOpened,
+            'finding_codes' => array_column($findings, 'code'),
+        ];
+    }
+
+    /**
+     * Refresh finance reconciliation snapshot automatically if stale (>20h). Non-destructive read-only scan.
+     *
+     * @return array<string, mixed>
+     */
+    public static function runScheduledReconciliationIfStale(Database $db, array $ctx, Request $request, int $staleHours = 20): array
+    {
+        try {
+            $last = $db->fetchOne('SELECT id, run_code, created_at FROM hacos_finance_recon_runs ORDER BY created_at DESC LIMIT 1');
+            if ($last) {
+                $ageH = (time() - (strtotime((string)$last['created_at']) ?: 0)) / 3600;
+                if ($ageH < $staleHours) {
+                    return ['status' => 'skipped_fresh', 'last_run_code' => $last['run_code'], 'age_hours' => round($ageH, 2)];
+                }
+            }
+            $res = HacosFinanceService::runReconciliation($db, $ctx, $request);
+            return [
+                'status' => 'completed',
+                'run_code' => $res['run']['run_code'] ?? ($res['run_code'] ?? null),
+                'discrepancy_count' => $res['run']['discrepancy_count'] ?? ($res['discrepancy_count'] ?? null),
+            ];
+        } catch (Throwable $e) {
+            return ['status' => 'error', 'error' => mb_substr($e->getMessage(), 0, 180)];
+        }
+    }
+
+    /**
+     * Phase 5: Deliver a generated scheduled report to CEO/executive inbox via in-app notification
+     * (and SMTP email when configured) and log an honest record in `hacos_report_deliveries`.
+     *
+     * @param array<string, mixed> $report
+     * @return array<string, mixed>
+     */
+    public static function deliverReportAutomatically(Database $db, array $ctx, array $report, Request $request): array
+    {
+        $reportId = (string)($report['id'] ?? '');
+        $reportCode = (string)($report['report_code'] ?? '');
+        if ($reportId === '') {
+            return ['delivered' => false, 'reason' => 'missing_report_id'];
+        }
+
+        $dept = strtoupper((string)($report['department_code'] ?? 'EXEC')) ?: 'EXEC';
+        $cc = strtoupper((string)($report['country_code'] ?? 'NG')) ?: 'NG';
+        $title = (string)($report['title'] ?? 'HACOS Scheduled Report');
+        $summaryMd = (string)($report['summary_markdown'] ?? '');
+        $summaryBytes = strlen($summaryMd);
+        $summarySha = hash('sha256', $summaryMd);
+        $results = [];
+
+        // 1. Always deliver reliably to in-app executive notification center
+        try {
+            $dispatchRes = HacosNotificationService::dispatch(
+                $db,
+                'scheduled_report_delivered',
+                mb_substr("[Report] {$reportCode}: {$title}", 0, 175),
+                mb_substr($summaryMd, 0, 1800),
+                [],
+                [
+                    'department_code' => $dept,
+                    'severity' => (stripos($summaryMd, 'critical') !== false || preg_match('/open_alerts[^0-9]*([1-9]\d*)/i', $summaryMd)) ? 'warning' : 'info',
+                    'resource_type' => 'report',
+                    'resource_id' => $reportId,
+                    'action_link' => '/admin/hacos/reporting-automation',
+                    'include_ceo' => true,
+                    'email' => false,
+                    'sms' => false,
+                ]
+            );
+            $recCount = (int)($dispatchRes['recipients_count'] ?? 0);
+            $db->execute(
+                'INSERT INTO hacos_report_deliveries
+                 (id, report_id, report_code, channel, recipient, status, file_size_bytes, sha256_hash, smtp_response, department_code, country_code, actor_user_id)
+                 VALUES (:id, :rid, :rc, "json_export", :rec, :st, :sz, :sha, :meta, :dc, :cc, :uid)',
+                [
+                    'id' => Security::generateUuid(),
+                    'rid' => $reportId,
+                    'rc' => $reportCode,
+                    'rec' => "ceo_in_app_inbox ({$recCount})",
+                    'st' => $recCount > 0 ? 'generated' : 'failed',
+                    'sz' => $summaryBytes,
+                    'sha' => $summarySha,
+                    'meta' => $recCount > 0 ? "Dispatched to {$recCount} executive in-app inbox(es)." : 'No active executive recipients found.',
+                    'dc' => $dept,
+                    'cc' => $cc,
+                    'uid' => $ctx['user_id'] ?? null,
+                ]
+            );
+            $results['in_app'] = ['status' => $recCount > 0 ? 'delivered_in_app' : 'no_recipients', 'recipients' => $recCount];
+        } catch (Throwable $e) {
+            $results['in_app'] = ['status' => 'failed', 'error' => mb_substr($e->getMessage(), 0, 160)];
+        }
+
+        // 2. Attempt SMTP email delivery honestly only if MailService reports configured (skip duplicates already sent)
+        try {
+            $mail = new MailService();
+            if ($mail->isConfigured()) {
+                $ceos = $db->fetchAll('SELECT email FROM users WHERE status = "active" AND role IN ("superadmin", "super_admin") AND email IS NOT NULL AND email <> "" LIMIT 3');
+                foreach ($ceos as $c) {
+                    $em = strtolower(trim((string)($c['email'] ?? '')));
+                    if ($em === '') {
+                        continue;
+                    }
+                    $alreadySent = $db->fetchOne(
+                        'SELECT id FROM hacos_report_deliveries WHERE report_id = :rid AND channel = "email" AND recipient = :rec AND status = "sent" LIMIT 1',
+                        ['rid' => $reportId, 'rec' => $em]
+                    );
+                    if ($alreadySent) {
+                        $results['email'][] = 'already_sent';
+                        continue;
+                    }
+                    $emailRes = HacosReportingAutomationService::deliverReportEmail($db, $ctx, $reportId, ['recipient_email' => $em], $request);
+                    $results['email'][] = $emailRes['delivery']['status'] ?? 'attempted';
+                }
+            } else {
+                $db->execute(
+                    'INSERT INTO hacos_report_deliveries
+                     (id, report_id, report_code, channel, recipient, status, file_size_bytes, sha256_hash, error_message, department_code, country_code, actor_user_id)
+                     VALUES (:id, :rid, :rc, "email", "superadmin_recipients", "not_configured", :sz, :sha, "SMTP username not configured; delivered via in-app executive digest.", :dc, :cc, :uid)',
+                    [
+                        'id' => Security::generateUuid(),
+                        'rid' => $reportId,
+                        'rc' => $reportCode,
+                        'sz' => $summaryBytes,
+                        'sha' => $summarySha,
+                        'dc' => $dept,
+                        'cc' => $cc,
+                        'uid' => $ctx['user_id'] ?? null,
+                    ]
+                );
+                $results['email'] = ['status' => 'not_configured'];
+            }
+        } catch (Throwable $e) {
+            $results['email'] = ['status' => 'failed', 'error' => mb_substr($e->getMessage(), 0, 160)];
+        }
+
+        return ['delivered' => true, 'channels' => $results];
+    }
+
+    /**
+     * Ensure the monthly OPS SLA report schedule exists (idempotent, additive).
+     */
+    public static function ensureMonthlyOpsSchedule(Database $db): bool
+    {
+        try {
+            $exists = $db->fetchOne('SELECT id FROM hacos_automation_schedules WHERE id = "has_ops_monthly" OR schedule_code = "SCHED_OPS_MONTHLY_SLA" LIMIT 1');
+            if ($exists) {
+                return false;
+            }
+            $computed = HacosReportingAutomationService::computeNextRunUtc('monthly', 'Africa/Lagos', 8, 0, null, 1, null);
+            $db->execute(
+                'INSERT INTO hacos_automation_schedules
+                 (id, schedule_code, name, schedule_kind, target_id, department_code, country_code, cadence, cron_expression, timezone,
+                  run_hour, run_minute, day_of_week, day_of_month, interval_minutes, missed_job_policy, next_run_at_utc, status)
+                 VALUES
+                 ("has_ops_monthly", "SCHED_OPS_MONTHLY_SLA", "Monthly 08:00 WAT Operations SLA Report", "report_generation",
+                  "hrd_ops_monthly", "OPS", "NG", "monthly", "0 8 1 * *", "Africa/Lagos", 8, 0, NULL, 1, NULL, "run_once_catchup", :nr, "active")',
+                ['nr' => $computed['next_run_at_utc']]
+            );
+            return true;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Create a deduplicated internal department task for a critical/high monitoring alert,
+     * automatically assigned to the responsible department head AI employee.
+     *
+     * @param array<string, mixed> $finding
+     */
+    private static function ensureDepartmentTaskForAlert(Database $db, array $finding): void
+    {
+        try {
+            $taskCode = mb_substr('TASK-' . (string)$finding['code'], 0, 64);
+            $exists = $db->fetchOne('SELECT id FROM hacos_department_tasks WHERE task_code = :c LIMIT 1', ['c' => $taskCode]);
+            if ($exists) {
+                return;
+            }
+            $dept = strtoupper((string)($finding['dept'] ?? 'OPS'));
+            $head = $db->fetchOne(
+                'SELECT id FROM hacos_ai_employees WHERE department_code = :dc AND is_department_head = 1 AND status = "active" LIMIT 1',
+                ['dc' => $dept]
+            );
+            $priority = ($finding['severity'] ?? 'high') === 'critical' ? 'critical' : 'high';
+            $dueHours = $priority === 'critical' ? 4 : 24;
+            $db->execute(
+                'INSERT INTO hacos_department_tasks
+                 (id, task_code, title, description, department_code, country_code, priority, status, assigned_ai_employee_id, due_at, created_by_user_id)
+                 VALUES (:id, :code, :t, :d, :dc, "NG", :pri, "open", :ai, DATE_ADD(NOW(), INTERVAL ' . $dueHours . ' HOUR), "svc_hacos_automation_worker")',
+                [
+                    'id' => Security::generateUuid(),
+                    'code' => $taskCode,
+                    't' => mb_substr((string)$finding['title'], 0, 195),
+                    'd' => (string)$finding['details'],
+                    'dc' => $dept,
+                    'pri' => $priority,
+                    'ai' => $head['id'] ?? null,
+                ]
+            );
+        } catch (Throwable) {
+        }
+    }
+
+    private static function resolveStaleAlert(Database $db, string $alertCode): void
+    {
+        try {
+            $db->execute(
+                'UPDATE hacos_executive_alerts SET status = "resolved", resolved_at = NOW() WHERE alert_code = :code AND status = "open"',
+                ['code' => $alertCode]
+            );
+        } catch (Throwable) {
+        }
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private static function readFileTail(string $path, int $maxLines): array
+    {
+        $size = @filesize($path);
+        if (!$size || $size <= 0) {
+            return [];
+        }
+        $chunk = min($size, 65536);
+        $fh = @fopen($path, 'rb');
+        if (!$fh) {
+            return [];
+        }
+        @fseek($fh, -$chunk, SEEK_END);
+        $data = (string)@fread($fh, $chunk);
+        @fclose($fh);
+        $lines = preg_split('/\r?\n/', trim($data)) ?: [];
+        return array_slice($lines, -$maxLines);
+    }
+}

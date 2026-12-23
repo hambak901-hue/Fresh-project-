@@ -503,6 +503,17 @@ export interface VerificationRecord {
   result_document?: ResultDocumentMeta | null;
   secondary_result_document?: ResultDocumentMeta | null;
   result_photo_document?: ResultDocumentMeta | null;
+  result_retrieval_status?: string | null;
+  result_retrieval_error?: string | null;
+  result_retrieved_at?: string | null;
+  document_status?: 'not_requested' | 'pending' | 'available' | 'retrieval_failed' | 'provider_unavailable' | 'not_supported' | 'expired_or_unrecoverable' | string | null;
+  document_status_label?: string | null;
+  document_status_message?: string | null;
+  provider_supports_slip?: boolean;
+  document_type?: string | null;
+  historical_recovery_status?: string | null;
+  original_provider?: string | null;
+  verification_status?: string | null;
 }
 
 export interface ProviderSubtypeOption {
@@ -2228,6 +2239,14 @@ export interface ModificationRequestItem {
   result_retrieval_status?: string | null;
   result_retrieval_error?: string | null;
   result_retrieved_at?: string | null;
+  document_status?: 'not_requested' | 'pending' | 'available' | 'retrieval_failed' | 'provider_unavailable' | 'not_supported' | 'expired_or_unrecoverable' | string | null;
+  document_status_label?: string | null;
+  document_status_message?: string | null;
+  provider_supports_slip?: boolean;
+  document_type?: string | null;
+  historical_recovery_status?: string | null;
+  original_provider?: string | null;
+  verification_status?: string | null;
   result_availability_state?: ResultAvailabilityState;
   result_availability_message?: string | null;
   query_review_status?: string | null;
@@ -2490,6 +2509,14 @@ export interface EnrolmentOrderItem {
   result_retrieval_status?: string | null;
   result_retrieval_error?: string | null;
   result_retrieved_at?: string | null;
+  document_status?: 'not_requested' | 'pending' | 'available' | 'retrieval_failed' | 'provider_unavailable' | 'not_supported' | 'expired_or_unrecoverable' | string | null;
+  document_status_label?: string | null;
+  document_status_message?: string | null;
+  provider_supports_slip?: boolean;
+  document_type?: string | null;
+  historical_recovery_status?: string | null;
+  original_provider?: string | null;
+  verification_status?: string | null;
   result_availability_state?: ResultAvailabilityState;
   result_availability_message?: string | null;
   query_review_status?: string | null;

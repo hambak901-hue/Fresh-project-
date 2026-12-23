@@ -219,25 +219,9 @@ try {
     }
 
     // Synthetic non-login least-privilege service identity (never borrows any Super Admin human identity)
-    $ctx = [
-        'user_id' => null,
-        'user' => null,
-        'service_actor_id' => 'svc_hacos_automation_worker',
-        'platform_role' => 'automation_worker',
-        'hacos_role' => 'automation_worker',
-        'is_ceo' => false,
-        'is_primary_superadmin' => false,
-        'is_chief_of_staff' => false,
-        'is_auditor' => false,
-        'is_read_only' => false,
-        'is_department_scoped' => false,
-        'scoped_departments' => [],
-        'country_scope' => 'NG',
-        'permissions' => ['hacos.automation.execute', 'hacos.reports.build'],
-        'denied_permissions' => ['*', 'hacos.ceo.governance', 'hacos.role.ceo', 'hacos.tasks.verify', 'hacos.approvals.decide', 'wallet', 'withdrawals', 'accounting_adjust'],
-        'actor_class' => 'system',
-        'is_ai_actor' => false,
-    ];
+    // Includes hacos.reports.export, hacos.cs.triage, hacos.knowledge.read, hacos.finance.reconcile;
+    // strictly denies wallet, approvals.decide, ceo.governance, pricing_write, credentials_write, tasks.verify.
+    $ctx = \HambakTech\Services\Hacos\HacosProactiveMonitorService::buildWorkerContext();
     $req = new Request('POST', '/api/cron/hacos_worker', [], [], []);
 
     $dueSchedules = $db->fetchAll(
@@ -362,6 +346,13 @@ try {
         $kbSyncSummary = ['status' => 'error', 'error' => mb_substr($e->getMessage(), 0, 140)];
     }
 
+    // Autonomous Phases 3, 4 & 5: ensure monthly schedule, refresh stale reconciliation, run CS autopilot & proactive monitor
+    $monitorCtx = \HambakTech\Services\Hacos\HacosProactiveMonitorService::buildWorkerContext();
+    $monthlyScheduleCreated = \HambakTech\Services\Hacos\HacosProactiveMonitorService::ensureMonthlyOpsSchedule($db);
+    $reconRefresh = \HambakTech\Services\Hacos\HacosProactiveMonitorService::runScheduledReconciliationIfStale($db, $monitorCtx, $req, 20);
+    $csAutopilot = \HambakTech\Services\Hacos\HacosProactiveMonitorService::runCustomerServiceAutopilot($db, $monitorCtx, $req, 5);
+    $proactiveMonitor = \HambakTech\Services\Hacos\HacosProactiveMonitorService::runProactiveMonitoring($db, HAMBAKTECH_ROOT);
+
     $emit([
         'success' => true,
         'status' => 'completed',
@@ -371,8 +362,12 @@ try {
         'schedules_executed' => $schedulesExecuted,
         'schedules_dead_lettered' => $schedulesDeadLettered,
         'tasks_unlocked' => $tasksUnlocked,
+        'monthly_schedule_created' => $monthlyScheduleCreated,
+        'reconciliation_refresh' => $reconRefresh,
+        'cs_autopilot' => $csAutopilot,
+        'proactive_monitor' => $proactiveMonitor,
         'knowledge_autosync' => $kbSyncSummary,
-        'processed' => $schedulesExecuted + $tasksUnlocked,
+        'processed' => $schedulesExecuted + $tasksUnlocked + (int)($csAutopilot['triaged'] ?? 0) + (int)($proactiveMonitor['alerts_opened'] ?? 0),
         'completed_at_utc' => gmdate('c'),
     ]);
 } catch (Throwable $e) {

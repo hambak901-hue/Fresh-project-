@@ -81,9 +81,12 @@ class ServiceAvailabilityService
     {
         $this->db = $db ?? Database::getInstance();
         SchemaSync::syncServiceAvailabilitySchema($this->db);
-        if (!self::$bootstrapped) {
+        if (!self::$bootstrapped && !SchemaSync::isStampFresh('svc_avail_bootstrapped', 86400)) {
             self::$bootstrapped = true;
             $this->bootstrapKnownLiveStates();
+            SchemaSync::markStampFresh('svc_avail_bootstrapped');
+        } else {
+            self::$bootstrapped = true;
         }
     }
 
@@ -1170,6 +1173,20 @@ class ServiceAvailabilityService
      */
     public function getPublicSummary(): array
     {
+        $catalogVer = $this->getCatalogVersion();
+        $cacheDir = rtrim(sys_get_temp_dir(), '/\\') . '/hambak_schema_stamps';
+        $cacheFile = $cacheDir . '/public_summary_' . md5($catalogVer) . '.json';
+        $cacheMtime = @filemtime($cacheFile);
+        if ($cacheMtime !== false && (time() - $cacheMtime) < 60) {
+            $raw = @file_get_contents($cacheFile);
+            if ($raw !== false) {
+                $decoded = json_decode($raw, true);
+                if (is_array($decoded) && ($decoded['catalog_version'] ?? null) === $catalogVer) {
+                    return $decoded;
+                }
+            }
+        }
+
         $acfg = $this->safeguard()->readAirtimeConfig();
         $airtimePriceOk = ($acfg['pricing_status'] ?? '') !== 'loss_blocked';
 
@@ -1240,8 +1257,8 @@ class ServiceAvailabilityService
 
         $availableCategories = array_keys(array_filter($catChecks));
 
-        return [
-            'catalog_version' => $this->getCatalogVersion(),
+        $summary = [
+            'catalog_version' => $catalogVer,
             'telecom_categories' => $catChecks,
             'available_telecom_categories' => $availableCategories,
             'available_airtime_networks' => $activeAirtimeNets,
@@ -1255,6 +1272,11 @@ class ServiceAvailabilityService
                 'data_pins' => $dpinCount,
             ],
         ];
+        if (!is_dir($cacheDir)) {
+            @mkdir($cacheDir, 0700, true);
+        }
+        @file_put_contents($cacheFile, json_encode($summary, JSON_UNESCAPED_UNICODE), LOCK_EX);
+        return $summary;
     }
 
     /**

@@ -1637,8 +1637,15 @@ export const EnrolmentManagement: React.FC = () => {
                       Official Enrolment Result &amp; Document Delivery
                     </h5>
                     <p className="text-[11px] text-slate-600 dark:text-slate-400">
-                      Status: <span className="font-mono font-semibold">{selectedOrder.result_retrieval_status || 'not_fetched'}</span>
+                      Document Status: <span className="font-mono font-semibold">{selectedOrder.document_status_label || selectedOrder.document_status || selectedOrder.result_retrieval_status || 'not_requested'}</span>
+                      {selectedOrder.document_type ? ` · Type: ${selectedOrder.document_type}` : ''}
+                      {selectedOrder.provider_reference ? ` · Ref: ${selectedOrder.provider_reference}` : ''}
                       {selectedOrder.provider_tracking_id ? ` · Tracking ID: ${selectedOrder.provider_tracking_id}` : ''}
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Verification Status: <span className="font-mono font-semibold">{selectedOrder.verification_status || selectedOrder.status}</span>
+                      {selectedOrder.historical_recovery_status ? ` · Recovery: ${selectedOrder.historical_recovery_status}` : ''}
+                      {selectedOrder.result_retrieved_at ? ` · Retrieved: ${new Date(selectedOrder.result_retrieved_at).toLocaleString('en-NG')}` : ''}
                     </p>
                   </div>
                   {selectedOrder.provider_reference && (

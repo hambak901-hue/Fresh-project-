@@ -48,7 +48,7 @@ class VeripineAdapter implements VerificationAdapterInterface
         }
         $this->baseUrl = $cleanVpUrl ?: 'https://veripine.com/api';
         $this->apiKey = $apiKey ?: ($dbKey ?: ($envKey ?: (string)($cfg['api_key'] ?? '')));
-        $this->timeout = $timeout ?: (int)($dbRow['timeout_seconds'] ?? ($cfg['timeout'] ?? 30));
+        $this->timeout = min(25, max(10, (int)($timeout ?: ($dbRow['timeout_seconds'] ?? ($cfg['timeout'] ?? 20)))));
     }
 
     public function getName(): string
@@ -101,6 +101,7 @@ class VeripineAdapter implements VerificationAdapterInterface
                 'Content-Type: application/json',
                 'x-api-key: ' . $this->apiKey,
             ],
+            CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT => min($this->timeout, 15),
             CURLOPT_SSL_VERIFYPEER => true,
         ]);
@@ -189,6 +190,7 @@ class VeripineAdapter implements VerificationAdapterInterface
                 'Content-Type: application/json',
                 'x-api-key: ' . $this->apiKey,
             ],
+            CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT => $this->timeout,
             CURLOPT_SSL_VERIFYPEER => true,
         ]);
@@ -402,6 +404,7 @@ class VeripineAdapter implements VerificationAdapterInterface
                 'Content-Type: application/json',
                 'x-api-key: ' . $this->apiKey,
             ],
+            CURLOPT_CONNECTTIMEOUT => 8,
             CURLOPT_TIMEOUT => $this->timeout,
             CURLOPT_SSL_VERIFYPEER => true,
         ]);

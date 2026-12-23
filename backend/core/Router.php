@@ -13,6 +13,7 @@ use Throwable;
 class Router
 {
     private array $routes = [];
+    private array $staticRoutes = [];
 
     public function get(string $pattern, callable|array $handler): self
     {
@@ -46,13 +47,32 @@ class Router
 
     public function addRoute(string $method, string $pattern, callable|array $handler): self
     {
+        $m = strtoupper($method);
+        $cleanPattern = rtrim($pattern, '/') ?: '/';
+        if (!str_contains($cleanPattern, ':')) {
+            $this->staticRoutes[$m][$cleanPattern] = $handler;
+            return $this;
+        }
         $this->routes[] = [
-            'method' => strtoupper($method),
+            'method' => $m,
             'pattern' => $pattern,
             'regex' => $this->compilePattern($pattern),
             'handler' => $handler,
         ];
         return $this;
+    }
+
+    private function invokeHandler(callable|array $handler, Request $request, array $params): void
+    {
+        if (is_array($handler) && count($handler) === 2) {
+            [$class, $method] = $handler;
+            $instance = new $class();
+            $instance->$method($request, $params);
+            return;
+        }
+        if (is_callable($handler)) {
+            $handler($request, $params);
+        }
     }
 
     public function dispatch(Request $request): void
@@ -72,6 +92,20 @@ class Router
             return;
         }
 
+        // Fast O(1) lookup for static routes (majority of the 1,150+ endpoints)
+        $staticHandler = $this->staticRoutes[$requestMethod][$requestPath] ?? ($this->staticRoutes['ANY'][$requestPath] ?? null);
+        if ($staticHandler !== null) {
+            $request->setRouteParams([]);
+            try {
+                $this->invokeHandler($staticHandler, $request, []);
+                return;
+            } catch (Throwable $e) {
+                error_log('[HambakTech Router Error]: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
+                Response::error(Security::ERR_PROVIDER_UNAVAILABLE, 500);
+                return;
+            }
+        }
+
         foreach ($this->routes as $route) {
             if ($route['method'] !== $requestMethod && $route['method'] !== 'ANY') {
                 continue;
@@ -81,16 +115,8 @@ class Router
                 $params = array_filter($matches, '\is_string', ARRAY_FILTER_USE_KEY);
                 $request->setRouteParams($params);
                 try {
-                    $handler = $route['handler'];
-                    if (is_array($handler) && count($handler) === 2) {
-                        [$class, $method] = $handler;
-                        $instance = new $class();
-                        $instance->$method($request, $params);
-                        return;
-                    } elseif (is_callable($handler)) {
-                        $handler($request, $params);
-                        return;
-                    }
+                    $this->invokeHandler($route['handler'], $request, $params);
+                    return;
                 } catch (Throwable $e) {
                     error_log('[HambakTech Router Error]: ' . $e->getMessage() . ' in ' . $e->getFile() . ':' . $e->getLine());
                     Response::error(Security::ERR_PROVIDER_UNAVAILABLE, 500);

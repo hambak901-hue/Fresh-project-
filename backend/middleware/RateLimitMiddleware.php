@@ -98,9 +98,9 @@ class RateLimitMiddleware
             return;
         }
 
-        // Bounded periodic garbage collection of expired rate-limit files (~2% of requests)
+        // Bounded periodic garbage collection of expired rate-limit files (~0.5% of requests)
         try {
-            if (random_int(1, 50) === 1) {
+            if (random_int(1, 200) === 1) {
                 self::pruneExpiredFiles($cacheDir, $now, 25);
             }
         } catch (Throwable) {
