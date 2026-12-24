@@ -1,0 +1,661 @@
+{
+  "audit_mode": "100%_read_only_zero_production_writes",
+  "file_parity_summary": {
+    "match_all_4": 3,
+    "staging_ahead_of_prod": 15,
+    "prod_missing": 1,
+    "staging_mirror_mismatch": 0,
+    "local_vs_staging_mismatch": 0
+  },
+  "file_parity": {
+    "services/Hacos/Adapters/OpenAiCompatibleAdapter.php": {
+      "status": "staging_ahead_of_prod",
+      "local": "b2223c9b18f3",
+      "staging_api": "b2223c9b18f3",
+      "staging_be": "b2223c9b18f3",
+      "prod_api": "08758eef3e53",
+      "prod_be": "08758eef3e53"
+    },
+    "services/Hacos/AiProviderGateway.php": {
+      "status": "staging_ahead_of_prod",
+      "local": "c0d57f2942cf",
+      "staging_api": "c0d57f2942cf",
+      "staging_be": "c0d57f2942cf",
+      "prod_api": "3984118401db",
+      "prod_be": "0225dcaf5f9f"
+    },
+    "services/Hacos/HacosCosResponseEngine.php": {
+      "status": "staging_ahead_of_prod",
+      "local": "ca7ae9759e53",
+      "staging_api": "ca7ae9759e53",
+      "staging_be": "ca7ae9759e53",
+      "prod_api": "7a1e311803c2",
+      "prod_be": "e3ba25009559"
+    },
+    "services/Hacos/HacosCommandCentreService.php": {
+      "status": "staging_ahead_of_prod",
+      "local": "a7f2f766a33a",
+      "staging_api": "a7f2f766a33a",
+      "staging_be": "a7f2f766a33a",
+      "prod_api": "66e2e3b6cd6d",
+      "prod_be": "66e2e3b6cd6d"
+    },
+    "services/Hacos/HacosAgentOrchestratorService.php": {
+      "status": "staging_ahead_of_prod",
+      "local": "b462b14bccd1",
+      "staging_api": "b462b14bccd1",
+      "staging_be": "b462b14bccd1",
+      "prod_api": "05e7a0bf1770",
+      "prod_be": "05e7a0bf1770"
+    },
+    "services/Hacos/HacosAgentToolExecutor.php": {
+      "status": "staging_ahead_of_prod",
+      "local": "81336e4a5e38",
+      "staging_api": "81336e4a5e38",
+      "staging_be": "81336e4a5e38",
+      "prod_api": "d838a5c1df81",
+      "prod_be": null
+    },
+    "services/Hacos/HacosDevWorkspaceService.php": {
+      "status": "prod_missing",
+      "local": "6a35c19aa500",
+      "staging_api": "6a35c19aa500",
+      "staging_be": "6a35c19aa500",
+      "prod_api": null,
+      "prod_be": null
+    },
+    "services/Hacos/HacosKnowledgeAutoSyncService.php": {
+      "status": "staging_ahead_of_prod",
+      "local": "3f56186c06f8",
+      "staging_api": "3f56186c06f8",
+      "staging_be": "3f56186c06f8",
+      "prod_api": "5a6fbff22294",
+      "prod_be": "5a6fbff22294"
+    },
+    "services/Hacos/HacosKnowledgeService.php": {
+      "status": "staging_ahead_of_prod",
+      "local": "b9654e0bb182",
+      "staging_api": "b9654e0bb182",
+      "staging_be": "b9654e0bb182",
+      "prod_api": "b28dba1c7791",
+      "prod_be": "b28dba1c7791"
+    },
+    "services/Hacos/HacosReportingAutomationService.php": {
+      "status": "staging_ahead_of_prod",
+      "local": "d167ede32f12",
+      "staging_api": "d167ede32f12",
+      "staging_be": "d167ede32f12",
+      "prod_api": "86118501483f",
+      "prod_be": "9c07620a7709"
+    },
+    "services/Hacos/HacosProactiveMonitorService.php": {
+      "status": "staging_ahead_of_prod",
+      "local": "71382a218819",
+      "staging_api": "71382a218819",
+      "staging_be": "71382a218819",
+      "prod_api": "007a3339baf0",
+      "prod_be": null
+    },
+    "services/Hacos/HacosAiEmployeeService.php": {
+      "status": "staging_ahead_of_prod",
+      "local": "1ce8711f8143",
+      "staging_api": "1ce8711f8143",
+      "staging_be": "1ce8711f8143",
+      "prod_api": "339791520b26",
+      "prod_be": "1ce8711f8143"
+    },
+    "services/Hacos/HacosToolRegistryService.php": {
+      "status": "match",
+      "local": "b2174a9634da",
+      "staging_api": "b2174a9634da",
+      "staging_be": "b2174a9634da",
+      "prod_api": "b2174a9634da",
+      "prod_be": "b2174a9634da"
+    },
+    "services/Hacos/HacosCosExecutionEngine.php": {
+      "status": "staging_ahead_of_prod",
+      "local": "4492756d5823",
+      "staging_api": "4492756d5823",
+      "staging_be": "4492756d5823",
+      "prod_api": "4492756d5823",
+      "prod_be": null
+    },
+    "services/Hacos/HacosGovernanceOpsService.php": {
+      "status": "match",
+      "local": "55d75136ddc6",
+      "staging_api": "55d75136ddc6",
+      "staging_be": "55d75136ddc6",
+      "prod_api": "55d75136ddc6",
+      "prod_be": "55d75136ddc6"
+    },
+    "services/Hacos/HacosWorkforceProvisioningService.php": {
+      "status": "staging_ahead_of_prod",
+      "local": "37880f3dfcd2",
+      "staging_api": "37880f3dfcd2",
+      "staging_be": "37880f3dfcd2",
+      "prod_api": "d32ab062aecc",
+      "prod_be": "d32ab062aecc"
+    },
+    "services/Hacos/HacosPermissionService.php": {
+      "status": "staging_ahead_of_prod",
+      "local": "b6317e966af6",
+      "staging_api": "b6317e966af6",
+      "staging_be": "b6317e966af6",
+      "prod_api": "05cc47e9fc58",
+      "prod_be": "05cc47e9fc58"
+    },
+    "services/CustomerSupportAssistantService.php": {
+      "status": "match",
+      "local": "7418b30075c4",
+      "staging_api": "7418b30075c4",
+      "staging_be": "7418b30075c4",
+      "prod_api": "7418b30075c4",
+      "prod_be": "7418b30075c4"
+    },
+    "cron/hacos_worker.php": {
+      "status": "staging_ahead_of_prod",
+      "local": "97281b911776",
+      "staging_api": "97281b911776",
+      "staging_be": "97281b911776",
+      "prod_api": "f49b170dfb8f",
+      "prod_be": "3eaf68e17b09"
+    }
+  },
+  "prod_has_deploy_backups_in_webroot": false,
+  "prod_leftover_probes": [],
+  "staging_leftover_probes": [],
+  "db_audit": {
+    "status": "OK",
+    "server_time_utc": "2026-12-23 21:46:08",
+    "blueprint_codes_loaded": 0,
+    "staging": {
+      "db_accessible": true,
+      "departments_total": 13,
+      "ai_employees_has_is_department_head": true,
+      "ai_employees_has_operational_readiness": true,
+      "ai_employees_total": 105,
+      "ai_employees_by_status": [
+        {
+          "status": "active",
+          "cnt": 104
+        },
+        {
+          "status": "draft",
+          "cnt": 1
+        }
+      ],
+      "blueprint_roles_provisioned": 0,
+      "blueprint_roles_expected": 0,
+      "non_blueprint_rows": 105,
+      "dept_heads_count": 13,
+      "operational_readiness_counts": [
+        {
+          "operational_readiness": "profile_configured",
+          "cnt": 30
+        },
+        {
+          "operational_readiness": "tool_and_knowledge_ready_model_blocked",
+          "cnt": 75
+        }
+      ],
+      "login_blocked_count": 105,
+      "permissions_assigned": 154,
+      "tools_assigned": 209,
+      "kb_docs_total": 65,
+      "kb_docs_published": 63,
+      "kb_docs_flagged": 2,
+      "kb_hocos_16": {
+        "doc_code": "HOCOS-16",
+        "lifecycle_status": "published",
+        "processing_status": "indexed",
+        "prompt_injection_flagged": 0
+      },
+      "kb_chunks_total": 1137,
+      "learning_lessons_total": 5,
+      "learning_lessons_by_status": [
+        {
+          "status": "pending_approval",
+          "cnt": 3
+        },
+        {
+          "status": "withdrawn",
+          "cnt": 2
+        }
+      ],
+      "ai_providers": [
+        {
+          "provider_code": "RUNWARE",
+          "status": "active",
+          "health_status": "unhealthy",
+          "base_url": "https://api.runware.ai/v1"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQLVHDK",
+          "status": "active",
+          "health_status": "healthy",
+          "base_url": "https://sandbox.invalid/v1"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQLXYH7",
+          "status": "active",
+          "health_status": "unknown",
+          "base_url": "https://sandbox.invalid/v1"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQLYPAN",
+          "status": "active",
+          "health_status": "unknown",
+          "base_url": "https://sandbox.invalid/v1"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQLZSKL",
+          "status": "active",
+          "health_status": "unknown",
+          "base_url": "https://sandbox.invalid/v1"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQM1MZX",
+          "status": "active",
+          "health_status": "unknown",
+          "base_url": "https://sandbox.invalid/v1"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQM2MDD",
+          "status": "active",
+          "health_status": "unknown",
+          "base_url": "https://sandbox.invalid/v1"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQM3PWP",
+          "status": "active",
+          "health_status": "unknown",
+          "base_url": "https://sandbox.invalid/v1"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQM51Q7",
+          "status": "active",
+          "health_status": "unknown",
+          "base_url": "https://sandbox.invalid/v1"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQM6RKA",
+          "status": "active",
+          "health_status": "healthy",
+          "base_url": "https://sandbox.invalid/v1"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQM8NN2",
+          "status": "active",
+          "health_status": "healthy",
+          "base_url": "https://sandbox.invalid/v1"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQMBJJA",
+          "status": "active",
+          "health_status": "healthy",
+          "base_url": "https://sandbox.invalid/v1"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQMF2NK",
+          "status": "active",
+          "health_status": "healthy",
+          "base_url": "https://sandbox.invalid/v1"
+        }
+      ],
+      "cron_heartbeat": {
+        "setting_key": "hacos_cron_worker_heartbeat",
+        "setting_value": "{\"last_tick_at_utc\":\"2026-12-23T21:45:07+00:00\",\"last_tick_epoch\":1798062307,\"sapi\":\"cli\",\"cron_worker_enabled\":true,\"worker_script\":\"hacos_worker.php\"}",
+        "updated_at": "2026-12-23 21:45:07"
+      },
+      "feature_settings_keys": [
+        "hacos_feature_flags"
+      ],
+      "feature_flags": {
+        "hacos_master_enabled": true,
+        "phase": "Phases C\u2013N \u2014 Complete HACOS Executive Operating System & Operations Suite",
+        "subsections": {
+          "overview": true,
+          "organization": true,
+          "identity": true,
+          "ai_employees": true,
+          "ai_providers": true,
+          "ai_tools": true,
+          "approvals": true,
+          "budgets_usage": true,
+          "commercial_admin": true,
+          "developer_workforce": true,
+          "knowledge": true,
+          "command_centre": true,
+          "tasks_projects": true,
+          "department_workflows": true,
+          "business_integrations": true,
+          "customer_service": true,
+          "finance_recon": true,
+          "reports_automation": true,
+          "security_compliance": true,
+          "performance_resilience": true,
+          "operations_ops": true,
+          "scale_multitenancy": true,
+          "settings": true,
+          "audit_preview": true
+        },
+        "future_phases": {
+          "ai_employee_runtime": true,
+          "ai_provider_gateway": true,
+          "model_registry": true,
+          "approval_workflows": true,
+          "knowledge_rag": true,
+          "ceo_command_centre": true,
+          "task_orchestration": true,
+          "cron_worker": true
+        },
+        "governance_locks": {
+          "ceo_override_protection": true,
+          "chief_of_staff_ceo_bypass_blocked": true,
+          "ai_actor_login_forbidden": true,
+          "ai_shell_execution_forbidden": true,
+          "ai_direct_wallet_write_forbidden": true,
+          "strict_server_rbac_enforcement": true
+        },
+        "updated_at": "2026-12-23T20:53:11+00:00",
+        "updated_by": "phase6_staging_completion"
+      },
+      "dept_tasks_by_status": [
+        {
+          "status": "open",
+          "cnt": 12
+        },
+        {
+          "status": "in_progress",
+          "cnt": 1
+        }
+      ],
+      "project_tasks_by_status": [
+        {
+          "status": "queued",
+          "cnt": 2
+        },
+        {
+          "status": "blocked",
+          "cnt": 2
+        },
+        {
+          "status": "assigned",
+          "cnt": 6
+        },
+        {
+          "status": "in_progress",
+          "cnt": 2
+        },
+        {
+          "status": "verified",
+          "cnt": 3
+        },
+        {
+          "status": "rejected",
+          "cnt": 2
+        },
+        {
+          "status": "completed_pending_verify",
+          "cnt": 2
+        }
+      ],
+      "resolved_flags": {
+        "hacos_master_enabled": true,
+        "task_orchestration": true,
+        "cron_worker": true,
+        "knowledge_rag": true,
+        "ai_provider_gateway": true
+      }
+    },
+    "staging_env_keys": {
+      "readable": false
+    },
+    "production": {
+      "db_accessible": false,
+      "reason": "prod_env_not_readable_from_staging"
+    },
+    "production_env_keys": {
+      "readable": false
+    }
+  },
+  "staging_db_parity": {
+    "read_only_enforced": true,
+    "php_version": "8.3.38",
+    "db_version": "8.0.42",
+    "departments_total": 13,
+    "has_is_department_head": true,
+    "has_operational_readiness": true,
+    "ai_employees_total": 105,
+    "ai_employees_by_status": [
+      {
+        "status": "draft",
+        "cnt": 1
+      },
+      {
+        "status": "active",
+        "cnt": 104
+      }
+    ],
+    "blueprint_roles_provisioned": 75,
+    "blueprint_roles_expected": 75,
+    "non_blueprint_rows": 30,
+    "dept_heads_count": 13,
+    "login_blocked_count": 105,
+    "operational_readiness": [
+      {
+        "operational_readiness": "profile_configured",
+        "cnt": 30
+      },
+      {
+        "operational_readiness": "tool_and_knowledge_ready_model_blocked",
+        "cnt": 75
+      }
+    ],
+    "permissions_active": 154,
+    "tools_active": 209,
+    "kb_docs_total": 65,
+    "kb_docs_published": 63,
+    "kb_docs_flagged": 2,
+    "kb_hocos_16": {
+      "doc_code": "HOCOS-16",
+      "lifecycle_status": "published",
+      "processing_status": "indexed",
+      "prompt_injection_flagged": 0
+    },
+    "kb_chunks_total": 1137,
+    "learning_lessons_table": true,
+    "learning_lessons_total": 5,
+    "ai_providers": [
+      {
+        "provider_code": "RUNWARE",
+        "status": "active",
+        "health_status": "unhealthy"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQLVHDK",
+        "status": "active",
+        "health_status": "healthy"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQLXYH7",
+        "status": "active",
+        "health_status": "unknown"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQLYPAN",
+        "status": "active",
+        "health_status": "unknown"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQLZSKL",
+        "status": "active",
+        "health_status": "unknown"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQM1MZX",
+        "status": "active",
+        "health_status": "unknown"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQM2MDD",
+        "status": "active",
+        "health_status": "unknown"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQM3PWP",
+        "status": "active",
+        "health_status": "unknown"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQM51Q7",
+        "status": "active",
+        "health_status": "unknown"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQM6RKA",
+        "status": "active",
+        "health_status": "healthy"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQM8NN2",
+        "status": "active",
+        "health_status": "healthy"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQMBJJA",
+        "status": "active",
+        "health_status": "healthy"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQMF2NK",
+        "status": "active",
+        "health_status": "healthy"
+      }
+    ],
+    "cron_heartbeat": {
+      "setting_value": "{\"last_tick_at_utc\":\"2026-12-23T21:45:07+00:00\",\"last_tick_epoch\":1798062307,\"sapi\":\"cli\",\"cron_worker_enabled\":true,\"worker_script\":\"hacos_worker.php\"}",
+      "updated_at": "2026-12-23 21:45:07"
+    },
+    "flags": {
+      "hacos_master_enabled": true,
+      "task_orchestration": true,
+      "cron_worker": true,
+      "knowledge_rag": true,
+      "ai_provider_gateway": true,
+      "governance_locks": {
+        "ceo_override_protection": true,
+        "chief_of_staff_ceo_bypass_blocked": true,
+        "ai_actor_login_forbidden": true,
+        "ai_shell_execution_forbidden": true,
+        "ai_direct_wallet_write_forbidden": true,
+        "strict_server_rbac_enforcement": true
+      }
+    },
+    "env_key_presence": {
+      "OPENAI_API_KEY": "UNSET",
+      "GEMINI_API_KEY": "UNSET",
+      "ANTHROPIC_API_KEY": "UNSET",
+      "OPENROUTER_API_KEY": "UNSET",
+      "DEEPSEEK_API_KEY": "UNSET",
+      "GROQ_API_KEY": "UNSET",
+      "RUNWARE_API_KEY": "SET",
+      "HACOS_CRON_TOKEN": "UNSET"
+    },
+    "leftover_probes": []
+  },
+  "production_db_parity": {
+    "read_only_enforced": true,
+    "php_version": "8.3.38",
+    "db_version": "8.0.42",
+    "departments_total": 13,
+    "has_is_department_head": true,
+    "has_operational_readiness": true,
+    "ai_employees_total": 75,
+    "ai_employees_by_status": [
+      {
+        "status": "active",
+        "cnt": 75
+      }
+    ],
+    "blueprint_roles_provisioned": 75,
+    "blueprint_roles_expected": 75,
+    "non_blueprint_rows": 0,
+    "dept_heads_count": 13,
+    "login_blocked_count": 75,
+    "operational_readiness": [
+      {
+        "operational_readiness": "operational_ready",
+        "cnt": 75
+      }
+    ],
+    "permissions_active": 154,
+    "tools_active": 163,
+    "kb_docs_total": 70,
+    "kb_docs_published": 67,
+    "kb_docs_flagged": 2,
+    "kb_hocos_16": {
+      "doc_code": "HOCOS-16",
+      "lifecycle_status": "published",
+      "processing_status": "indexed",
+      "prompt_injection_flagged": 1
+    },
+    "kb_chunks_total": 2248,
+    "learning_lessons_table": true,
+    "learning_lessons_total": 1,
+    "ai_providers": [
+      {
+        "provider_code": "OPENAI_PROD",
+        "status": "active",
+        "health_status": "unhealthy"
+      },
+      {
+        "provider_code": "RUNWARE",
+        "status": "active",
+        "health_status": "unhealthy"
+      }
+    ],
+    "cron_heartbeat": {
+      "setting_value": "{\"last_tick_at_utc\":\"2026-12-23T21:45:06+00:00\",\"last_tick_epoch\":1798062306,\"sapi\":\"cli\",\"cron_worker_enabled\":true,\"worker_script\":\"hacos_worker.php\"}",
+      "updated_at": "2026-12-23 21:45:06"
+    },
+    "flags": {
+      "hacos_master_enabled": true,
+      "task_orchestration": true,
+      "cron_worker": true,
+      "knowledge_rag": true,
+      "ai_provider_gateway": true,
+      "governance_locks": {
+        "ceo_override_protection": true,
+        "chief_of_staff_ceo_bypass_blocked": true,
+        "ai_actor_login_forbidden": true,
+        "ai_shell_execution_forbidden": true,
+        "ai_direct_wallet_write_forbidden": true,
+        "strict_server_rbac_enforcement": true
+      }
+    },
+    "env_key_presence": {
+      "OPENAI_API_KEY": "UNSET",
+      "GEMINI_API_KEY": "UNSET",
+      "ANTHROPIC_API_KEY": "UNSET",
+      "OPENROUTER_API_KEY": "UNSET",
+      "DEEPSEEK_API_KEY": "UNSET",
+      "GROQ_API_KEY": "UNSET",
+      "RUNWARE_API_KEY": "SET",
+      "HACOS_CRON_TOKEN": "UNSET"
+    },
+    "leftover_probes": []
+  },
+  "hacos_cpanel_crons": [
+    {
+      "minute": "*/15",
+      "hour": "*",
+      "command": "/usr/local/bin/ea-php83 /home/qfqzpeqx/public_html/api/cron/hacos_worker.php >/dev/null 2>&1"
+    },
+    {
+      "minute": "*/15",
+      "hour": "*",
+      "command": "/usr/local/bin/ea-php83 /home/qfqzpeqx/staging.hambaktech.com.ng/api/cron/hacos_worker.php >/dev/null 2>&1"
+    }
+  ]
+}

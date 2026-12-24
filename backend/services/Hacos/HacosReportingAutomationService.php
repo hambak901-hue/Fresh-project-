@@ -38,22 +38,33 @@ class HacosReportingAutomationService
         'completed_unverified',
         'in_progress',
         'awaiting_approval',
+        'blocked',
         'blocked_ai_unavailable',
         'failed',
         'not_tested',
     ];
 
     /**
-     * Classify a task, workflow run, or verification item into one of the 7 canonical executive statuses.
-     * Guarantees no item is reported as completed_verified merely because an AI call returned text.
+     * Classify a task, workflow run, or verification item into an explicit canonical executive status.
+     * Guarantees:
+     * - No item is reported as completed_verified merely because an AI call returned text.
+     * - Blocked/paused tasks are NEVER grouped under in_progress; their original state and reason are preserved.
      *
      * @param array<string, mixed> $record
      */
     public static function classifyCanonicalExecutiveStatus(array $record): string
     {
         $rawStatus = strtolower(trim((string)($record['status'] ?? $record['execution_status'] ?? '')));
-        $errCode = strtoupper(trim((string)($record['error_code'] ?? $record['failure_code'] ?? $record['blocked_reason'] ?? '')));
-        $notes = strtolower(trim((string)($record['failure_reason'] ?? $record['error_message'] ?? $record['result_summary'] ?? '')));
+        $errCode = strtoupper(trim((string)($record['error_code'] ?? $record['failure_code'] ?? $record['blocked_reason_code'] ?? '')));
+        $notes = strtolower(trim((string)(
+            $record['failure_reason']
+            ?? $record['error_message']
+            ?? $record['escalation_reason']
+            ?? $record['blocked_reason']
+            ?? $record['resolution_notes']
+            ?? $record['result_summary']
+            ?? ''
+        )));
 
         $aiUnavailableCodes = [
             'AI_INSUFFICIENT_CREDITS',
@@ -62,14 +73,21 @@ class HacosReportingAutomationService
             'PAUSED_AI_CREDITS',
             'INSUFFICIENT_CREDITS',
         ];
+        $aiStatus = strtolower(trim((string)($record['ai_status'] ?? '')));
         if (
-            $rawStatus === 'blocked_ai_unavailable'
+            in_array($rawStatus, ['blocked_ai_unavailable', 'waiting_for_ai_provider'], true)
+            || in_array($aiStatus, ['blocked_ai_unavailable', 'waiting_for_ai_provider'], true)
             || in_array($errCode, $aiUnavailableCodes, true)
             || str_contains($notes, 'ai_insufficient_credits')
+            || str_contains($notes, 'insufficient_quota')
             || str_contains($notes, 'no credits remaining')
             || str_contains($notes, 'ai_circuit_open')
         ) {
             return 'blocked_ai_unavailable';
+        }
+
+        if (in_array($rawStatus, ['blocked', 'paused', 'halted', 'on_hold'], true)) {
+            return 'blocked';
         }
 
         if (in_array($rawStatus, ['failed', 'error', 'dead_lettered', 'timed_out', 'rejected', 'execution_failed'], true)) {
@@ -87,7 +105,7 @@ class HacosReportingAutomationService
             return 'not_tested';
         }
 
-        if (in_array($rawStatus, ['in_progress', 'running', 'executing', 'working', 'blocked', 'paused'], true)) {
+        if (in_array($rawStatus, ['in_progress', 'running', 'executing', 'working', 'assigned'], true)) {
             return 'in_progress';
         }
 
@@ -102,7 +120,17 @@ class HacosReportingAutomationService
             return 'completed_verified';
         }
 
-        if (in_array($rawStatus, ['completed', 'done', 'resolved', 'passed', 'ai_returned_text', 'completed_unverified'], true)) {
+        if (in_array($rawStatus, [
+            'completed',
+            'done',
+            'resolved',
+            'passed',
+            'ai_returned_text',
+            'completed_unverified',
+            'completed_pending_verify',
+            'pending_verification',
+            'awaiting_verification',
+        ], true)) {
             return $hasIndependentVerification ? 'completed_verified' : 'completed_unverified';
         }
 
@@ -110,7 +138,8 @@ class HacosReportingAutomationService
     }
 
     /**
-     * Build a truthful 7-status summary backed by evidence source, UTC timestamp, and exact task IDs.
+     * Build a truthful canonical status summary backed by evidence source, UTC timestamp, exact task IDs,
+     * and preserved original statuses + reasons for blocked items.
      *
      * @param array<int, array<string, mixed>> $items
      * @return array<string, mixed>
@@ -120,13 +149,40 @@ class HacosReportingAutomationService
         $ts = $generatedAtUtc ?? gmdate('c');
         $counts = array_fill_keys(self::CANONICAL_REPORT_STATUSES, 0);
         $taskIdsByStatus = array_fill_keys(self::CANONICAL_REPORT_STATUSES, []);
+        $originalStatusCounts = [];
+        $blockedDetails = [];
 
         foreach ($items as $item) {
+            $origStatus = strtolower(trim((string)($item['status'] ?? $item['execution_status'] ?? 'unknown'))) ?: 'unknown';
+            $originalStatusCounts[$origStatus] = ($originalStatusCounts[$origStatus] ?? 0) + 1;
+
             $status = self::classifyCanonicalExecutiveStatus($item);
             $counts[$status]++;
             $tid = trim((string)($item['task_code'] ?? $item['id'] ?? ''));
             if ($tid !== '' && count($taskIdsByStatus[$status]) < 50) {
                 $taskIdsByStatus[$status][] = $tid;
+            }
+            if ($status === 'blocked' || $status === 'blocked_ai_unavailable') {
+                $reason = trim((string)(
+                    $item['error_code']
+                    ?? $item['escalation_reason']
+                    ?? $item['blocked_reason']
+                    ?? $item['rejection_reason']
+                    ?? $item['resolution_notes']
+                    ?? ''
+                ));
+                if ($reason === '') {
+                    $reason = $status === 'blocked_ai_unavailable' ? 'AI provider unavailable / insufficient credits' : 'Blocked (reason not recorded in DB)';
+                }
+                if (count($blockedDetails) < 50) {
+                    $blockedDetails[] = [
+                        'task_code' => $tid ?: null,
+                        'department_code' => $item['department_code'] ?? null,
+                        'original_status' => $origStatus,
+                        'canonical_status' => $status,
+                        'reason' => mb_substr($reason, 0, 240),
+                    ];
+                }
             }
         }
 
@@ -144,11 +200,14 @@ class HacosReportingAutomationService
 
         return [
             'counts' => $counts,
+            'original_status_counts' => $originalStatusCounts,
+            'blocked_tasks_detail' => $blockedDetails,
             'task_ids_by_status' => $taskIdsByStatus,
             'total_items' => count($items),
             'evidence_source' => $evidenceSource,
             'generated_at_utc' => $ts,
             'ai_unavailable_detected' => $counts['blocked_ai_unavailable'] > 0,
+            'blocked_total' => $counts['blocked'] + $counts['blocked_ai_unavailable'],
             'unverified_completions_count' => $counts['completed_unverified'],
             'markdown_table' => implode("\n", $lines),
         ];
@@ -180,16 +239,17 @@ class HacosReportingAutomationService
         try {
             $rows = ($deptCode !== null && $deptCode !== '' && strtoupper($deptCode) !== 'ALL' && strtoupper($deptCode) !== 'EXEC')
                 ? $db->fetchAll(
-                    'SELECT id, task_code, status, department_code, result_summary, completed_at, updated_at
+                    'SELECT id, task_code, status, department_code, escalation_reason, resolution_notes, completed_at, updated_at
                      FROM hacos_department_tasks WHERE department_code = :dc ORDER BY updated_at DESC LIMIT 500',
                     ['dc' => strtoupper($deptCode)]
                 )
                 : $db->fetchAll(
-                    'SELECT id, task_code, status, department_code, result_summary, completed_at, updated_at
+                    'SELECT id, task_code, status, department_code, escalation_reason, resolution_notes, completed_at, updated_at
                      FROM hacos_department_tasks ORDER BY updated_at DESC LIMIT 500'
                 );
             foreach ($rows as $r) {
-                if ($aiOutageActive && in_array(strtolower((string)($r['status'] ?? '')), ['blocked', 'in_progress'], true) && str_contains(strtolower((string)($r['result_summary'] ?? '')), 'credit')) {
+                $reasonText = strtolower((string)($r['escalation_reason'] ?? '') . ' ' . (string)($r['resolution_notes'] ?? ''));
+                if ($aiOutageActive && strtolower((string)($r['status'] ?? '')) === 'blocked' && (str_contains($reasonText, 'credit') || str_contains($reasonText, 'quota') || str_contains($reasonText, 'circuit_open'))) {
                     $r['error_code'] = 'AI_INSUFFICIENT_CREDITS';
                 }
                 $items[] = $r;
@@ -201,12 +261,12 @@ class HacosReportingAutomationService
         try {
             $pRows = ($deptCode !== null && $deptCode !== '' && strtoupper($deptCode) !== 'ALL' && strtoupper($deptCode) !== 'EXEC')
                 ? $db->fetchAll(
-                    'SELECT id, task_code, status, department_code, verified_at, verified_by_user_id, updated_at
+                    'SELECT id, task_code, status, department_code, rejection_reason, deliverable_summary, verification_notes, verified_at, verified_by_user_id, updated_at
                      FROM hacos_project_tasks WHERE department_code = :dc ORDER BY updated_at DESC LIMIT 500',
                     ['dc' => strtoupper($deptCode)]
                 )
                 : $db->fetchAll(
-                    'SELECT id, task_code, status, department_code, verified_at, verified_by_user_id, updated_at
+                    'SELECT id, task_code, status, department_code, rejection_reason, deliverable_summary, verification_notes, verified_at, verified_by_user_id, updated_at
                      FROM hacos_project_tasks ORDER BY updated_at DESC LIMIT 500'
                 );
             foreach ($pRows as $pr) {
@@ -1330,6 +1390,19 @@ class HacosReportingAutomationService
 
         $delivery = null;
         if (($sched['schedule_kind'] ?? 'report_generation') === 'report_generation') {
+            // Prevent duplicate report rows if a previous attempt created the report before completing the run record
+            $existingReport = $db->fetchOne(
+                'SELECT * FROM hacos_reports WHERE schedule_id = :sid AND period_key = :pk ORDER BY created_at DESC LIMIT 1',
+                ['sid' => $sched['id'], 'pk' => $windowKey]
+            );
+            if ($existingReport) {
+                return [
+                    'duplicate_blocked' => true,
+                    'window_key' => $windowKey,
+                    'existing_report' => ['id' => $existingReport['id'], 'report_code' => $existingReport['report_code'] ?? null],
+                    'message' => "Duplicate report blocked: report already exists for schedule '{$sched['id']}' and period '{$windowKey}'.",
+                ];
+            }
             $report = self::generateReport($db, $ctx, [
                 'definition_id' => $sched['target_id'],
                 'department_code' => $sched['department_code'],
@@ -1338,7 +1411,7 @@ class HacosReportingAutomationService
                 'timezone' => $sched['timezone'],
                 'report_type' => $sched['cadence'] === 'weekly' ? 'executive_weekly' : ($sched['cadence'] === 'monthly' ? 'executive_monthly' : 'executive_daily'),
             ], $request, (string)$sched['id']);
-            if (!empty($report['id'])) {
+            if (!empty($report['id']) && class_exists('HambakTech\\Services\\Hacos\\HacosProactiveMonitorService')) {
                 try {
                     $delivery = HacosProactiveMonitorService::deliverReportAutomatically($db, $ctx, $report, $request);
                 } catch (Throwable) {

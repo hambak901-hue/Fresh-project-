@@ -1,0 +1,312 @@
+{
+  "package_id": "HOCOS_PROD_PROMOTION_PACKAGE_20261223",
+  "generated_at_utc": "2026-12-23T22:18:00.135940Z",
+  "manifest_ref": "PHASE2_TO_6_CONSOLIDATED_MANIFEST_V4_FINAL_REMEDIATION_VERIFIED",
+  "deployment_status": "PREPARED_NOT_DEPLOYED_AWAITING_GO_GATE",
+  "production_writes_performed": 0,
+  "recommendation": "NO-GO for immediate live deployment (conditional GO after funded text-model key passes live T15 acceptance test + CEO approves package & secret rotation)",
+  "parity_summary": {
+    "required_shared_code_update": 8,
+    "prod_internal_drift": 8,
+    "exact_match": 3,
+    "missing_on_prod": 1
+  },
+  "files_to_promote_count": 17,
+  "files_already_matching_count": 3,
+  "files_to_promote": [
+    {
+      "relative_path": "config/database.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/config/database.php",
+        "/home/qfqzpeqx/public_html/backend/config/database.php"
+      ],
+      "sha256": "f4c7e1d1a6534fa488a11a044185864702d5d3214f10c229bfdba229d69cc0c3",
+      "current_prod_api_sha256": "f6ec1e8c4f37f5addec20e18c1a525de09dc178d04e108768b28b458587bd8f8",
+      "current_prod_backend_sha256": "f6ec1e8c4f37f5addec20e18c1a525de09dc178d04e108768b28b458587bd8f8",
+      "classification": "required_shared_code_update",
+      "blast_radius": "medium",
+      "reason": "Adds 3-attempt jittered retry on transient MySQL 1040/1203 connection exhaustion"
+    },
+    {
+      "relative_path": "cron/hacos_worker.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/cron/hacos_worker.php",
+        "/home/qfqzpeqx/public_html/backend/cron/hacos_worker.php"
+      ],
+      "sha256": "252e2bf3a66607adcd5ddcf80082a6c7311f8d3eeb77293c033a6d93fb461368",
+      "current_prod_api_sha256": "f49b170dfb8f822c5e89bacdf6876bb885579cb897da1341fb4a1ef44eb8400a",
+      "current_prod_backend_sha256": "3eaf68e17b0911ee2114363187b6cbfe170e5cc8922c36e8eb80267b9776f102",
+      "classification": "prod_internal_drift",
+      "blast_radius": "medium",
+      "reason": "Adds persistent 20-entry hacos_cron_worker_history ring buffer; fixes prod_internal_drift"
+    },
+    {
+      "relative_path": "services/Hacos/AiProviderGateway.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/AiProviderGateway.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/AiProviderGateway.php"
+      ],
+      "sha256": "b7777d66dc6c4a8aa24698593247dc1872c3dc02f66e5f1a31a41283b9f20165",
+      "current_prod_api_sha256": "3984118401dbaf216b0d2bc7d399769f02a4a2e4c5093564ae53596b64a59b72",
+      "current_prod_backend_sha256": "0225dcaf5f9f27faefcb2ae583d1ce66a4614625fa1a224c54328e39383f95b6",
+      "classification": "prod_internal_drift",
+      "blast_radius": "medium",
+      "reason": "Surfaces AI_INVALID_PROJECT_CONFIG distinctly; raises billing/project circuit cooldown 180s -> 1800s; fixes prod_internal_drift"
+    },
+    {
+      "relative_path": "services/Hacos/Adapters/OpenAiCompatibleAdapter.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/Adapters/OpenAiCompatibleAdapter.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/Adapters/OpenAiCompatibleAdapter.php"
+      ],
+      "sha256": "663d3371f6d937d34ffb5c0c45aa9f86f127db22587a29c31a4fd7e480aeadc5",
+      "current_prod_api_sha256": "08758eef3e534bfccf34454c3ba152299ea014531e66e888994925041371e665",
+      "current_prod_backend_sha256": "08758eef3e534bfccf34454c3ba152299ea014531e66e888994925041371e665",
+      "classification": "required_shared_code_update",
+      "blast_radius": "medium",
+      "reason": "Classifies invalid_project/project_not_found/organization_not_found/invalid_project_id as non-retryable AI_INVALID_PROJECT_CONFIG"
+    },
+    {
+      "relative_path": "services/Hacos/HacosAgentOrchestratorService.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/HacosAgentOrchestratorService.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/HacosAgentOrchestratorService.php"
+      ],
+      "sha256": "5459e13b582760ac4c3a633889f6d2183b6c33a94dd15fbabcb5fa1e94012e67",
+      "current_prod_api_sha256": "05e7a0bf177005e14779ddc8fbe36b03100c60025ff8f5d3f9d573e20ad0e432",
+      "current_prod_backend_sha256": "05e7a0bf177005e14779ddc8fbe36b03100c60025ff8f5d3f9d573e20ad0e432",
+      "classification": "required_shared_code_update",
+      "blast_radius": "high",
+      "reason": "Fixes bundle crash, fixes recordWorkerRunState() setting_group->category bug, gates cron worker on unhealthy/half_open billing outages, replaces hardcoded OPENAI_PROD lookup"
+    },
+    {
+      "relative_path": "services/Hacos/HacosAgentToolExecutor.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/HacosAgentToolExecutor.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/HacosAgentToolExecutor.php"
+      ],
+      "sha256": "81336e4a5e3878fa341554f17ec49bbbbad962194ec8d120faa7ab5e98a67453",
+      "current_prod_api_sha256": "d838a5c1df81e3c12a37ac90a2135c863379a85ea27d9486cefe4cb2c87e091d",
+      "current_prod_backend_sha256": null,
+      "classification": "prod_internal_drift",
+      "blast_radius": "medium",
+      "reason": "Syncs prod api/ and missing prod backend/ mirror (fixes prod_internal_drift)"
+    },
+    {
+      "relative_path": "services/Hacos/HacosAiEmployeeService.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/HacosAiEmployeeService.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/HacosAiEmployeeService.php"
+      ],
+      "sha256": "1ce8711f8143db9d76fd0c9e926cb88741f693249c5a4034e73d25e3fce642f5",
+      "current_prod_api_sha256": "339791520b26cd03d9a07d577fd66fa6ea30ea134ba1141bb54b68c3e31cb4ad",
+      "current_prod_backend_sha256": "1ce8711f8143db9d76fd0c9e926cb88741f693249c5a4034e73d25e3fce642f5",
+      "classification": "prod_internal_drift",
+      "blast_radius": "medium",
+      "reason": "Syncs prod api/ and backend/ mirror (fixes prod_internal_drift)"
+    },
+    {
+      "relative_path": "services/Hacos/HacosBudgetUsageService.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/HacosBudgetUsageService.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/HacosBudgetUsageService.php"
+      ],
+      "sha256": "a5dfa79e1cab2ace42a99ac9b4e53c87815c1b6b89e05e535a6c72805b62c718",
+      "current_prod_api_sha256": "95b6e8dbf9f70fac0533313189d5f8a14113acff58bcc479b6cdb51ce2b255a0",
+      "current_prod_backend_sha256": "95b6e8dbf9f70fac0533313189d5f8a14113acff58bcc479b6cdb51ce2b255a0",
+      "classification": "required_shared_code_update",
+      "blast_radius": "low",
+      "reason": "Truncates run_id/provider_id/model_id/ai_employee_id to VARCHAR(36) \u2014 fixes prod SQLSTATE 22001 errors"
+    },
+    {
+      "relative_path": "services/Hacos/HacosCommandCentreService.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/HacosCommandCentreService.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/HacosCommandCentreService.php"
+      ],
+      "sha256": "a7f2f766a33a6cfa733fdaf39ae9f8aba3f94969b5594564ae1c3c56454c542d",
+      "current_prod_api_sha256": "66e2e3b6cd6d28ad95021dedaf8012d489efcd4cd7e04bd2d0117dfef26f2398",
+      "current_prod_backend_sha256": "66e2e3b6cd6d28ad95021dedaf8012d489efcd4cd7e04bd2d0117dfef26f2398",
+      "classification": "required_shared_code_update",
+      "blast_radius": "medium",
+      "reason": "Aligns Command Centre with circuit-aware honest readiness and staging fixes"
+    },
+    {
+      "relative_path": "services/Hacos/HacosCosExecutionEngine.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/HacosCosExecutionEngine.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/HacosCosExecutionEngine.php"
+      ],
+      "sha256": "4492756d58237f394a184a00ec083166077fdc0414154a6df9fcd3662d62c96c",
+      "current_prod_api_sha256": "4492756d58237f394a184a00ec083166077fdc0414154a6df9fcd3662d62c96c",
+      "current_prod_backend_sha256": null,
+      "classification": "prod_internal_drift",
+      "blast_radius": "medium",
+      "reason": "Syncs prod api/ and missing prod backend/ mirror (fixes prod_internal_drift)"
+    },
+    {
+      "relative_path": "services/Hacos/HacosCosResponseEngine.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/HacosCosResponseEngine.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/HacosCosResponseEngine.php"
+      ],
+      "sha256": "ca7ae9759e53b90361cdcd68e8bb08a25c3d3b5973c46e3147aef0c460736559",
+      "current_prod_api_sha256": "7a1e311803c27159f18f5bd07efb506e47827b1bf89410d85acbb0bcb4ed89a2",
+      "current_prod_backend_sha256": "e3ba250095598f3c76cefad11c6259eedbf0fb0569f42a2787c58cf1d9c65201",
+      "classification": "prod_internal_drift",
+      "blast_radius": "medium",
+      "reason": "Syncs prod api/ and backend/ mirror (fixes prod_internal_drift)"
+    },
+    {
+      "relative_path": "services/Hacos/HacosDevWorkspaceService.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/HacosDevWorkspaceService.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/HacosDevWorkspaceService.php"
+      ],
+      "sha256": "6a35c19aa500214839650f1f890b03b03abd0635953706777702c74c6333cfa6",
+      "current_prod_api_sha256": null,
+      "current_prod_backend_sha256": null,
+      "classification": "missing_on_prod",
+      "blast_radius": "low",
+      "reason": "Missing on prod; adds isolated non-production AI DEV workspace with traversal/symlink/secret guards & QA self-approval block"
+    },
+    {
+      "relative_path": "services/Hacos/HacosKnowledgeService.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/HacosKnowledgeService.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/HacosKnowledgeService.php"
+      ],
+      "sha256": "b9654e0bb182d79b27c305f267d0e3fd39e32c452e2dbeb2a2669f14aaca475d",
+      "current_prod_api_sha256": "b28dba1c7791acbec002d5ba96a9d31a928666ce92f06886ccc1f43a267cf35b",
+      "current_prod_backend_sha256": "b28dba1c7791acbec002d5ba96a9d31a928666ce92f06886ccc1f43a267cf35b",
+      "classification": "required_shared_code_update",
+      "blast_radius": "medium",
+      "reason": "15/15 PII & secret redaction + combined title/body flag + adjacent-prohibition prompt-injection safety"
+    },
+    {
+      "relative_path": "services/Hacos/HacosPermissionService.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/HacosPermissionService.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/HacosPermissionService.php"
+      ],
+      "sha256": "b6317e966af6f24e147facf8342a50d88597749df3dad0f672d131922cc1eb8c",
+      "current_prod_api_sha256": "05cc47e9fc583cd4fa97a8faaf6fd3da484694536961f3a342194e3c3cc8f37d",
+      "current_prod_backend_sha256": "05cc47e9fc583cd4fa97a8faaf6fd3da484694536961f3a342194e3c3cc8f37d",
+      "classification": "required_shared_code_update",
+      "blast_radius": "medium",
+      "reason": "Null-safe RBAC guard preventing fatal errors on missing context"
+    },
+    {
+      "relative_path": "services/Hacos/HacosProactiveMonitorService.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/HacosProactiveMonitorService.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/HacosProactiveMonitorService.php"
+      ],
+      "sha256": "71382a218819e3a62459ba450f1b4f30a6b65dcd1b8ab4c77d70c399910340da",
+      "current_prod_api_sha256": "007a3339baf0da1258c5ac8e13677b094f03ead3deabee3aab72d4489bdda355",
+      "current_prod_backend_sha256": null,
+      "classification": "prod_internal_drift",
+      "blast_radius": "medium",
+      "reason": "Syncs prod api/ and missing prod backend/ mirror (fixes prod_internal_drift)"
+    },
+    {
+      "relative_path": "services/Hacos/HacosReportingAutomationService.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/HacosReportingAutomationService.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/HacosReportingAutomationService.php"
+      ],
+      "sha256": "d167ede32f12ed78932c95068a08b39545791b8155180e2a13eb1efa1d770a04",
+      "current_prod_api_sha256": "86118501483f5124961355fa12c1f1e2d853959d096425a6569c6fe7e5b8105b",
+      "current_prod_backend_sha256": "9c07620a77098c947b289cf26e9fc2a4c9fcfac7d32db7ab07e027e7709df8f6",
+      "classification": "prod_internal_drift",
+      "blast_radius": "medium",
+      "reason": "Canonical 7-status mapping (waiting_for_ai_provider -> blocked_ai_unavailable) & SMTP classification guard; fixes prod_internal_drift"
+    },
+    {
+      "relative_path": "services/Hacos/HacosWorkforceProvisioningService.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/HacosWorkforceProvisioningService.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/HacosWorkforceProvisioningService.php"
+      ],
+      "sha256": "a01942ac036cffef31d6d8720fc89b1eec0a6e4ad27be6b7ddc5538afc30a3d0",
+      "current_prod_api_sha256": "d32ab062aecc34405826986f4d96797a4b5d038e6314e2c3237c1f2d33473e60",
+      "current_prod_backend_sha256": "d32ab062aecc34405826986f4d96797a4b5d038e6314e2c3237c1f2d33473e60",
+      "classification": "required_shared_code_update",
+      "blast_radius": "low",
+      "reason": "Circuit-aware checkLiveTextModelAvailability() excludes open circuits"
+    }
+  ],
+  "files_already_matching": [
+    {
+      "relative_path": "services/CustomerSupportAssistantService.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/CustomerSupportAssistantService.php",
+        "/home/qfqzpeqx/public_html/backend/services/CustomerSupportAssistantService.php"
+      ],
+      "sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "current_prod_api_sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "current_prod_backend_sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "classification": "exact_match",
+      "blast_radius": "low",
+      "reason": "Already matches production across all 5 copies"
+    },
+    {
+      "relative_path": "services/Hacos/HacosGovernanceOpsService.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/HacosGovernanceOpsService.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/HacosGovernanceOpsService.php"
+      ],
+      "sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "current_prod_api_sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "current_prod_backend_sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "classification": "exact_match",
+      "blast_radius": "low",
+      "reason": "Already matches production across all 5 copies"
+    },
+    {
+      "relative_path": "services/Hacos/HacosToolRegistryService.php",
+      "target_paths": [
+        "/home/qfqzpeqx/public_html/api/services/Hacos/HacosToolRegistryService.php",
+        "/home/qfqzpeqx/public_html/backend/services/Hacos/HacosToolRegistryService.php"
+      ],
+      "sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "current_prod_api_sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "current_prod_backend_sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "classification": "exact_match",
+      "blast_radius": "low",
+      "reason": "Already matches production across all 5 copies"
+    }
+  ],
+  "explicit_exclusions": [
+    "30 synthetic MXQ* test AI employees on staging",
+    "46 staging synthetic tool assignments (production already matches exact 163/163 blueprint tool links)",
+    "6 synthetic KB-OPS-MXQ* documents on staging",
+    "2 flagged staging test lessons (KB-LRN-20261217-6B4F, KB-LRN-20261217-CDC3)",
+    ".env.staging and any staging-only readiness flags",
+    "Production-only preserved KB docs (HOCOS-18, HOCOS-MASTER, HOCOS-VERTEST, KB-FOUND-001..009, KB-LRN-20261217-6349)",
+    "HOCOS-16 publication status change on production (keep flagged/untouched until independent CEO review)"
+  ],
+  "database_migration_status": {
+    "destructive_ddl_required": false,
+    "schema_notes": "hacos_learning_lessons, is_department_head, and operational_readiness already exist on production; no destructive DDL needed.",
+    "data_fixes_optional_after_approval": [
+      "Reset OPENAI_PROD / RUNWARE circuit last_error_code classification only after funded key is configured and health check runs.",
+      "Keep production customer, wallet, order, pricing, and pending approval records untouched."
+    ]
+  },
+  "environment_and_security_checklist": [
+    "Rotate cPanel/SFTP, mail, admin, and RUNWARE credentials exposed in credencials.PDF before or immediately after go-live.",
+    "Configure funded OpenAI (or approved text-model) API key strictly server-side in environment (never in webroot or chat).",
+    "Review permissions of public_html/api/config/config.php and database.php (currently 0644; evaluate 0640 if web SAPI group allows).",
+    "Confirm no temporary _tmp_* probes remain in either staging or production webroot.",
+    "Verify .env.staging stays at 0640 and never gets copied to public_html."
+  ],
+  "deploy_and_rollback_runbook": {
+    "step_1_backup": "Create timestamped off-webroot archive of public_html/api, public_html/backend, and mysqldump of qfqzpeqx_hambak inside /home/qfqzpeqx/backups_prod_hocos/pre_promotion_<YYYYMMDD_HHMMSS>/ (chmod 0700).",
+    "step_2_pause_cron": "Temporarily hold production hacos_worker.php cron if deploying during a */15 tick window.",
+    "step_3_deploy_dual_mirror": "Deploy all 17 files_to_promote to BOTH public_html/api/<path> AND public_html/backend/<path> in exact parity; verify every deployed SHA-256 matches this package.",
+    "step_4_smoke_check": "Run read-only PHP 8.3 syntax parse, verify Command Centre readiness, verify hacos_agent_worker_last_run & hacos_cron_worker_history populate on next tick, verify zero SQLSTATE 22001/bundle errors.",
+    "step_5_live_t15_gate": "After funded text-model key is installed server-side, run T15 live multi-department delegation acceptance test (#7, #8, #9) before declaring autonomous AI active.",
+    "step_6_rollback": "If any check fails, restore both public_html/api/ and public_html/backend/ from /home/qfqzpeqx/backups_prod_hocos/pre_promotion_<YYYYMMDD_HHMMSS>/, verify checksums, and resume cron."
+  }
+}

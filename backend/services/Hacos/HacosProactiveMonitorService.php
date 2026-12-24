@@ -905,10 +905,18 @@ class HacosProactiveMonitorService
                 return;
             }
             $dept = strtoupper((string)($finding['dept'] ?? 'OPS'));
-            $head = $db->fetchOne(
-                'SELECT id FROM hacos_ai_employees WHERE department_code = :dc AND is_department_head = 1 AND status = "active" LIMIT 1',
-                ['dc' => $dept]
-            );
+            $head = null;
+            try {
+                $head = $db->fetchOne(
+                    'SELECT id FROM hacos_ai_employees WHERE department_code = :dc AND is_department_head = 1 AND status = "active" LIMIT 1',
+                    ['dc' => $dept]
+                );
+            } catch (Throwable) {
+                $head = $db->fetchOne(
+                    'SELECT id FROM hacos_ai_employees WHERE department_code = :dc AND status = "active" ORDER BY employee_code ASC LIMIT 1',
+                    ['dc' => $dept]
+                );
+            }
             $priority = ($finding['severity'] ?? 'high') === 'critical' ? 'critical' : 'high';
             $dueHours = $priority === 'critical' ? 4 : 24;
             $db->execute(

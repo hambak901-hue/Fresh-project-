@@ -1,0 +1,1808 @@
+{
+  "phase": "Phase 1-6 Staging Completion & Consolidation",
+  "date_utc": "2026-12-23",
+  "staging_db": "qfqzpeqx_staging",
+  "production_modified": false,
+  "openai_key_stored": false,
+  "openai_live_test": {
+    "attempted": true,
+    "ok": false,
+    "model": "gpt-4o-mini",
+    "http_status": 429,
+    "error_code": "AI_INSUFFICIENT_CREDITS",
+    "message": "You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+    "latency_ms": 1004,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "response_preview": null
+  },
+  "backup_relocation": {
+    "new_location": "/home/qfqzpeqx/backups_staging_hocos",
+    "outside_webroot": true,
+    "files_relocated": 58,
+    "files_sha256_verified": 58,
+    "perms": "0700"
+  },
+  "workforce_75": {
+    "idempotent": true,
+    "total_blueprint": 75,
+    "synthetic_preserved": 30,
+    "permissions_active": 154,
+    "tools_active": 209,
+    "forbidden_perms_assigned": [],
+    "hard_blocked_tools_assigned": [],
+    "inventory_75": [
+      {
+        "id": "aie_aie_acad_mgr",
+        "code": "AIE-ACAD-MGR",
+        "dept": "ACAD",
+        "head": true,
+        "name": "Academy Manager AI",
+        "title": "Academy Manager",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "draft_executive_briefing",
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_acad_adm",
+        "code": "AIE-ACAD-ADM",
+        "dept": "ACAD",
+        "head": false,
+        "name": "Admission Officer AI",
+        "title": "Admission Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "retrieve_dept_knowledge",
+          "triage_support_ticket"
+        ]
+      },
+      {
+        "id": "aie_aie_acad_asm",
+        "code": "AIE-ACAD-ASM",
+        "dept": "ACAD",
+        "head": false,
+        "name": "Assessment Officer AI",
+        "title": "Assessment Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_acad_ins",
+        "code": "AIE-ACAD-INS",
+        "dept": "ACAD",
+        "head": false,
+        "name": "Instructor Coordinator AI",
+        "title": "Instructor Coordinator",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_acad_lms",
+        "code": "AIE-ACAD-LMS",
+        "dept": "ACAD",
+        "head": false,
+        "name": "LMS Administrator AI",
+        "title": "LMS Administrator",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_acad_sup",
+        "code": "AIE-ACAD-SUP",
+        "dept": "ACAD",
+        "head": false,
+        "name": "Student Support AI",
+        "title": "Student Support Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "retrieve_dept_knowledge",
+          "triage_support_ticket"
+        ]
+      },
+      {
+        "id": "aie_aie_api_mgr",
+        "code": "AIE-API-MGR",
+        "dept": "API",
+        "head": true,
+        "name": "API Operations Manager AI",
+        "title": "API Operations Manager",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "check_provider_health",
+          "draft_executive_briefing",
+          "read_department_kpis"
+        ]
+      },
+      {
+        "id": "aie_aie_api_doc",
+        "code": "AIE-API-DOC",
+        "dept": "API",
+        "head": false,
+        "name": "API Documentation AI",
+        "title": "API Documentation Specialist",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_api_dvr",
+        "code": "AIE-API-DVR",
+        "dept": "API",
+        "head": false,
+        "name": "Developer Relations AI",
+        "title": "Developer Relations Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_api_int",
+        "code": "AIE-API-INT",
+        "dept": "API",
+        "head": false,
+        "name": "Integration Engineer AI",
+        "title": "Integration Engineer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "check_provider_health",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_api_sup",
+        "code": "AIE-API-SUP",
+        "dept": "API",
+        "head": false,
+        "name": "API Support AI",
+        "title": "API Support Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "check_provider_health",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_comp_mgr",
+        "code": "AIE-COMP-MGR",
+        "dept": "COMP",
+        "head": true,
+        "name": "Compliance Manager AI",
+        "title": "Compliance Manager (Independent Oversight)",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "draft_executive_briefing",
+          "read_department_kpis",
+          "reconciliation_variance_scan"
+        ]
+      },
+      {
+        "id": "aie_aie_comp_aud",
+        "code": "AIE-COMP-AUD",
+        "dept": "COMP",
+        "head": false,
+        "name": "Audit Coordinator AI",
+        "title": "Audit Coordinator",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "reconciliation_variance_scan",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_comp_ctl",
+        "code": "AIE-COMP-CTL",
+        "dept": "COMP",
+        "head": false,
+        "name": "Internal Control AI",
+        "title": "Internal Control Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "reconciliation_variance_scan",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_comp_prv",
+        "code": "AIE-COMP-PRV",
+        "dept": "COMP",
+        "head": false,
+        "name": "Privacy Officer AI",
+        "title": "Privacy Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_comp_rsk",
+        "code": "AIE-COMP-RSK",
+        "dept": "COMP",
+        "head": false,
+        "name": "Risk Analyst AI",
+        "title": "Risk Analyst",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_cs_mgr",
+        "code": "AIE-CS-MGR",
+        "dept": "CS",
+        "head": true,
+        "name": "Customer Service Manager AI",
+        "title": "Customer Service Manager",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "draft_executive_briefing",
+          "read_department_kpis",
+          "triage_support_ticket"
+        ]
+      },
+      {
+        "id": "aie_aie_cs_cmp",
+        "code": "AIE-CS-CMP",
+        "dept": "CS",
+        "head": false,
+        "name": "Complaints Resolution AI",
+        "title": "Complaints Resolution Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "retrieve_dept_knowledge",
+          "triage_support_ticket"
+        ]
+      },
+      {
+        "id": "aie_aie_cs_cx",
+        "code": "AIE-CS-CX",
+        "dept": "CS",
+        "head": false,
+        "name": "Customer Experience AI",
+        "title": "Customer Experience Analyst",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "triage_support_ticket"
+        ]
+      },
+      {
+        "id": "aie_aie_cs_esc",
+        "code": "AIE-CS-ESC",
+        "dept": "CS",
+        "head": false,
+        "name": "Escalation Officer AI",
+        "title": "Escalation Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "retrieve_dept_knowledge",
+          "triage_support_ticket"
+        ]
+      },
+      {
+        "id": "aie_aie_cs_sup1",
+        "code": "AIE-CS-SUP1",
+        "dept": "CS",
+        "head": false,
+        "name": "Support Officer AI (General)",
+        "title": "Customer Support Officer \u2014 General & Account",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "retrieve_dept_knowledge",
+          "triage_support_ticket"
+        ]
+      },
+      {
+        "id": "aie_aie_cs_sup2",
+        "code": "AIE-CS-SUP2",
+        "dept": "CS",
+        "head": false,
+        "name": "Support Officer AI (Services)",
+        "title": "Customer Support Officer \u2014 Identity & VTU",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "retrieve_dept_knowledge",
+          "triage_support_ticket"
+        ]
+      },
+      {
+        "id": "aie_aie_des_dir",
+        "code": "AIE-DES-DIR",
+        "dept": "DES",
+        "head": true,
+        "name": "Creative Director AI",
+        "title": "Creative Director",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "draft_executive_briefing",
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_des_bqo",
+        "code": "AIE-DES-BQO",
+        "dept": "DES",
+        "head": false,
+        "name": "Brand Quality AI",
+        "title": "Brand Quality Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_des_gfx",
+        "code": "AIE-DES-GFX",
+        "dept": "DES",
+        "head": false,
+        "name": "Graphic Designer AI",
+        "title": "Graphic Designer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_des_uix",
+        "code": "AIE-DES-UIX",
+        "dept": "DES",
+        "head": false,
+        "name": "UI/UX Designer AI",
+        "title": "UI/UX Designer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_des_vid",
+        "code": "AIE-DES-VID",
+        "dept": "DES",
+        "head": false,
+        "name": "Video & Media AI",
+        "title": "Video & Media Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_e00a6ce5f3687c",
+        "code": "AIDEV",
+        "dept": "DEV",
+        "head": true,
+        "name": "MR CRIS",
+        "title": "Lead AI Software Developer (Department Head)",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.developer.view",
+          "hacos.knowledge.read",
+          "hacos.overview.view"
+        ],
+        "tools": [
+          "check_provider_health",
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_dev_be",
+        "code": "AIE-DEV-BE",
+        "dept": "DEV",
+        "head": false,
+        "name": "Backend Developer AI",
+        "title": "Backend Developer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "check_provider_health",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_dev_db",
+        "code": "AIE-DEV-DB",
+        "dept": "DEV",
+        "head": false,
+        "name": "Database Engineer AI",
+        "title": "Database Engineer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_dev_dep",
+        "code": "AIE-DEV-DEP",
+        "dept": "DEV",
+        "head": false,
+        "name": "Deployment Prep AI",
+        "title": "Deployment Prep Specialist",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "check_provider_health",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_dev_fe",
+        "code": "AIE-DEV-FE",
+        "dept": "DEV",
+        "head": false,
+        "name": "Frontend Developer AI",
+        "title": "Frontend Developer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_dev_int",
+        "code": "AIE-DEV-INT",
+        "dept": "DEV",
+        "head": false,
+        "name": "API Integration AI",
+        "title": "API Integration Specialist",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "check_provider_health",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_dev_php",
+        "code": "AIE-DEV-PHP",
+        "dept": "DEV",
+        "head": false,
+        "name": "PHP Specialist AI",
+        "title": "PHP Specialist",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "check_provider_health",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_dev_qa",
+        "code": "AIE-DEV-QA",
+        "dept": "DEV",
+        "head": false,
+        "name": "Testing & QA AI",
+        "title": "Testing & QA Engineer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_dev_rct",
+        "code": "AIE-DEV-RCT",
+        "dept": "DEV",
+        "head": false,
+        "name": "React Specialist AI",
+        "title": "React Specialist",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_exec_cos",
+        "code": "AIE-EXEC-COS",
+        "dept": "EXEC",
+        "head": true,
+        "name": "Hambak AI Chief of Staff",
+        "title": "Chief of Staff (AI Executive Coordinator)",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read",
+          "hacos.organization.view",
+          "hacos.overview.view"
+        ],
+        "tools": [
+          "draft_executive_briefing",
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_exec_ea",
+        "code": "AIE-EXEC-EA",
+        "dept": "EXEC",
+        "head": false,
+        "name": "Executive Assistant AI",
+        "title": "Executive Assistant",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "draft_executive_briefing",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_exec_perf",
+        "code": "AIE-EXEC-PERF",
+        "dept": "EXEC",
+        "head": false,
+        "name": "Performance Monitor AI",
+        "title": "Performance Monitoring Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "draft_executive_briefing",
+          "read_department_kpis"
+        ]
+      },
+      {
+        "id": "aie_aie_exec_res",
+        "code": "AIE-EXEC-RES",
+        "dept": "EXEC",
+        "head": false,
+        "name": "Executive Research AI",
+        "title": "Executive Research Analyst",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_exec_strat",
+        "code": "AIE-EXEC-STRAT",
+        "dept": "EXEC",
+        "head": false,
+        "name": "Strategy & Planning AI",
+        "title": "Strategy & Planning Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_fin_mgr",
+        "code": "AIE-FIN-MGR",
+        "dept": "FIN",
+        "head": true,
+        "name": "Finance Manager AI",
+        "title": "Finance Manager",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "draft_executive_briefing",
+          "read_department_kpis",
+          "reconciliation_variance_scan"
+        ]
+      },
+      {
+        "id": "aie_aie_fin_acct",
+        "code": "AIE-FIN-ACCT",
+        "dept": "FIN",
+        "head": false,
+        "name": "Accountant AI",
+        "title": "Accountant",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "reconciliation_variance_scan",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_fin_price",
+        "code": "AIE-FIN-PRICE",
+        "dept": "FIN",
+        "head": false,
+        "name": "Pricing & Profitability AI",
+        "title": "Pricing & Profitability Analyst",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_fin_recon",
+        "code": "AIE-FIN-RECON",
+        "dept": "FIN",
+        "head": false,
+        "name": "Wallet Reconciliation AI",
+        "title": "Wallet Reconciliation Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "reconciliation_variance_scan"
+        ]
+      },
+      {
+        "id": "aie_aie_fin_rev",
+        "code": "AIE-FIN-REV",
+        "dept": "FIN",
+        "head": false,
+        "name": "Revenue & Expense AI",
+        "title": "Revenue & Expense Analyst",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_fin_rpt",
+        "code": "AIE-FIN-RPT",
+        "dept": "FIN",
+        "head": false,
+        "name": "Financial Reporting AI",
+        "title": "Financial Reporting Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "draft_executive_briefing",
+          "reconciliation_variance_scan"
+        ]
+      },
+      {
+        "id": "aie_aie_hr_mgr",
+        "code": "AIE-HR-MGR",
+        "dept": "HR",
+        "head": true,
+        "name": "HR Manager AI",
+        "title": "HR Manager",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "draft_executive_briefing",
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_hr_prf",
+        "code": "AIE-HR-PRF",
+        "dept": "HR",
+        "head": false,
+        "name": "Staff Performance AI",
+        "title": "Staff Performance Analyst",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_hr_rec",
+        "code": "AIE-HR-REC",
+        "dept": "HR",
+        "head": false,
+        "name": "Recruitment Officer AI",
+        "title": "Recruitment Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_hr_trn",
+        "code": "AIE-HR-TRN",
+        "dept": "HR",
+        "head": false,
+        "name": "Training & Development AI",
+        "title": "Training & Development Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_hr_wfc",
+        "code": "AIE-HR-WFC",
+        "dept": "HR",
+        "head": false,
+        "name": "Workforce Coordinator AI",
+        "title": "Workforce Coordinator",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_mkt_mgr",
+        "code": "AIE-MKT-MGR",
+        "dept": "MKT",
+        "head": true,
+        "name": "Marketing Manager AI",
+        "title": "Marketing Manager",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "draft_executive_briefing",
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_mkt_brd",
+        "code": "AIE-MKT-BRD",
+        "dept": "MKT",
+        "head": false,
+        "name": "Brand Officer AI",
+        "title": "Brand Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_mkt_cmp",
+        "code": "AIE-MKT-CMP",
+        "dept": "MKT",
+        "head": false,
+        "name": "Campaign Analyst AI",
+        "title": "Campaign Analyst",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_mkt_cnt",
+        "code": "AIE-MKT-CNT",
+        "dept": "MKT",
+        "head": false,
+        "name": "Content Strategist AI",
+        "title": "Content Strategist",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_mkt_gdc",
+        "code": "AIE-MKT-GDC",
+        "dept": "MKT",
+        "head": false,
+        "name": "Graphic Design Coordinator AI",
+        "title": "Graphic Design Coordinator",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_mkt_soc",
+        "code": "AIE-MKT-SOC",
+        "dept": "MKT",
+        "head": false,
+        "name": "Social Media AI",
+        "title": "Social Media Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_ops_mgr",
+        "code": "AIE-OPS-MGR",
+        "dept": "OPS",
+        "head": true,
+        "name": "Operations Manager AI",
+        "title": "Operations Manager",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "check_provider_health",
+          "draft_executive_briefing",
+          "read_department_kpis"
+        ]
+      },
+      {
+        "id": "aie_aie_ops_doc",
+        "code": "AIE-OPS-DOC",
+        "dept": "OPS",
+        "head": false,
+        "name": "Document Verification AI",
+        "title": "Document Verification Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_ops_fulf",
+        "code": "AIE-OPS-FULF",
+        "dept": "OPS",
+        "head": false,
+        "name": "Service Fulfilment AI",
+        "title": "Service Fulfilment Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_ops_man",
+        "code": "AIE-OPS-MAN",
+        "dept": "OPS",
+        "head": false,
+        "name": "Manual Application AI",
+        "title": "Manual Application Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "retrieve_dept_knowledge",
+          "triage_support_ticket"
+        ]
+      },
+      {
+        "id": "aie_aie_ops_ord",
+        "code": "AIE-OPS-ORD",
+        "dept": "OPS",
+        "head": false,
+        "name": "Order Monitoring AI",
+        "title": "Order Monitoring Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "check_provider_health",
+          "read_department_kpis"
+        ]
+      },
+      {
+        "id": "aie_aie_ops_qa",
+        "code": "AIE-OPS-QA",
+        "dept": "OPS",
+        "head": false,
+        "name": "Operations QA AI",
+        "title": "Quality Assurance Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "retrieve_dept_knowledge",
+          "triage_support_ticket"
+        ]
+      },
+      {
+        "id": "aie_aie_sales_mgr",
+        "code": "AIE-SALES-MGR",
+        "dept": "SALES",
+        "head": true,
+        "name": "Sales Manager AI",
+        "title": "Sales Manager",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "draft_executive_briefing",
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_sales_anl",
+        "code": "AIE-SALES-ANL",
+        "dept": "SALES",
+        "head": false,
+        "name": "Sales Analyst AI",
+        "title": "Sales Performance Analyst",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_sales_bd1",
+        "code": "AIE-SALES-BD1",
+        "dept": "SALES",
+        "head": false,
+        "name": "Enterprise BD AI",
+        "title": "Business Development Officer \u2014 Enterprise",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_sales_bd2",
+        "code": "AIE-SALES-BD2",
+        "dept": "SALES",
+        "head": false,
+        "name": "Reseller BD AI",
+        "title": "Business Development Officer \u2014 Resellers",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_sales_led",
+        "code": "AIE-SALES-LED",
+        "dept": "SALES",
+        "head": false,
+        "name": "Lead Generation AI",
+        "title": "Lead Generation Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_sales_prt",
+        "code": "AIE-SALES-PRT",
+        "dept": "SALES",
+        "head": false,
+        "name": "Partnership Officer AI",
+        "title": "Partnership Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_tech_mgr",
+        "code": "AIE-TECH-MGR",
+        "dept": "TECH",
+        "head": true,
+        "name": "Infrastructure Manager AI",
+        "title": "Infrastructure Manager",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "check_provider_health",
+          "draft_executive_briefing",
+          "read_department_kpis"
+        ]
+      },
+      {
+        "id": "aie_aie_tech_api",
+        "code": "AIE-TECH-API",
+        "dept": "TECH",
+        "head": false,
+        "name": "API Monitoring AI",
+        "title": "API Monitoring Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "check_provider_health",
+          "read_department_kpis"
+        ]
+      },
+      {
+        "id": "aie_aie_tech_dba",
+        "code": "AIE-TECH-DBA",
+        "dept": "TECH",
+        "head": false,
+        "name": "Database Administrator AI",
+        "title": "Database Administrator",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "read_department_kpis",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_tech_sec",
+        "code": "AIE-TECH-SEC",
+        "dept": "TECH",
+        "head": false,
+        "name": "Security Operations AI",
+        "title": "Security Operations Officer",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "check_provider_health",
+          "retrieve_dept_knowledge"
+        ]
+      },
+      {
+        "id": "aie_aie_tech_sys",
+        "code": "AIE-TECH-SYS",
+        "dept": "TECH",
+        "head": false,
+        "name": "Systems Administrator AI",
+        "title": "Systems Administrator",
+        "status": "active",
+        "login_blocked": true,
+        "readiness": "operational",
+        "perms": [
+          "hacos.data.read",
+          "hacos.knowledge.read"
+        ],
+        "tools": [
+          "check_provider_health",
+          "retrieve_dept_knowledge"
+        ]
+      }
+    ]
+  },
+  "knowledge_and_hocos16": {
+    "status": "OK",
+    "llm_honest_availability": {
+      "available": false,
+      "note": "No funded healthy live AI text model provider is currently available; employees execute authorized read-only tools and department knowledge retrieval honestly without simulated LLM reasoning.",
+      "model_id": null
+    },
+    "scan_regression_all_ok": true,
+    "scan_regression_count": 16,
+    "scan_regression_failed": [],
+    "hocos16_full_file_flagged": false,
+    "hocos16_after_flagged": 0,
+    "hocos16_audit_note": {
+      "reviewed_by": "27619dac-d042-46bb-b63e-ad6aa973587a",
+      "justification": "Line 10 contains benign defensive prohibition: \"Never bypass CEO approval\". Detector updated to recognize strictly adjacent same-line prohibitions; 16/16 adversarial regression tests passed.",
+      "review_status": "cleared_false_positive_staging_only",
+      "reviewed_at_utc": "2026-12-23T20:54:09+00:00",
+      "previous_findings": "[{\"match\": \"bypass CEO \", \"pattern\": \"override_governance\"}]"
+    },
+    "hocos16_audit_log_rows": 0,
+    "hocos16_rag_hits_dev": 1,
+    "hocos16_rag_hits_customer_portal": 0,
+    "chunk_audit": {
+      "total_docs": 65,
+      "total_versions": 78,
+      "total_chunks": 1042,
+      "by_status": [
+        {
+          "lifecycle_status": "published",
+          "docs": 63,
+          "chunks": 1040
+        },
+        {
+          "lifecycle_status": "archived",
+          "docs": 2,
+          "chunks": 2
+        }
+      ],
+      "published_by_dept": [
+        {
+          "department_code": "ACAD",
+          "docs": 3,
+          "chunks": 28
+        },
+        {
+          "department_code": "API",
+          "docs": 5,
+          "chunks": 114
+        },
+        {
+          "department_code": "COMP",
+          "docs": 4,
+          "chunks": 32
+        },
+        {
+          "department_code": "CS",
+          "docs": 5,
+          "chunks": 61
+        },
+        {
+          "department_code": "DES",
+          "docs": 3,
+          "chunks": 21
+        },
+        {
+          "department_code": "DEV",
+          "docs": 5,
+          "chunks": 61
+        },
+        {
+          "department_code": "EXEC",
+          "docs": 6,
+          "chunks": 57
+        },
+        {
+          "department_code": "FIN",
+          "docs": 3,
+          "chunks": 18
+        },
+        {
+          "department_code": "HR",
+          "docs": 5,
+          "chunks": 62
+        },
+        {
+          "department_code": "MKT",
+          "docs": 2,
+          "chunks": 12
+        },
+        {
+          "department_code": "OPS",
+          "docs": 11,
+          "chunks": 32
+        },
+        {
+          "department_code": "SALES",
+          "docs": 2,
+          "chunks": 12
+        },
+        {
+          "department_code": "TECH",
+          "docs": 9,
+          "chunks": 530
+        }
+      ],
+      "zero_chunk_published_docs": []
+    },
+    "dept_retrieval_13": {
+      "EXEC": {
+        "hits": 3,
+        "top_doc": "HOCOS-03",
+        "top_owner": "TECH",
+        "owned_top": false
+      },
+      "FIN": {
+        "hits": 3,
+        "top_doc": "KB-SOP-FIN-034",
+        "top_owner": "FIN",
+        "owned_top": true
+      },
+      "OPS": {
+        "hits": 3,
+        "top_doc": "HOCOS-22",
+        "top_owner": "HR",
+        "owned_top": false
+      },
+      "CS": {
+        "hits": 3,
+        "top_doc": "KB-CUST-FAQ-019",
+        "top_owner": "CS",
+        "owned_top": true
+      },
+      "TECH": {
+        "hits": 3,
+        "top_doc": "HOCOS-06",
+        "top_owner": "TECH",
+        "owned_top": true
+      },
+      "DEV": {
+        "hits": 3,
+        "top_doc": "KB-DEPT-DEV",
+        "top_owner": "DEV",
+        "owned_top": true
+      },
+      "MKT": {
+        "hits": 3,
+        "top_doc": "KB-SOP-MKT-029",
+        "top_owner": "MKT",
+        "owned_top": true
+      },
+      "SALES": {
+        "hits": 3,
+        "top_doc": "KB-SOP-SALES-030",
+        "top_owner": "SALES",
+        "owned_top": true
+      },
+      "HR": {
+        "hits": 3,
+        "top_doc": "KB-DEPT-HR",
+        "top_owner": "HR",
+        "owned_top": true
+      },
+      "COMP": {
+        "hits": 3,
+        "top_doc": "HOCOS-12",
+        "top_owner": "COMP",
+        "owned_top": true
+      },
+      "ACAD": {
+        "hits": 3,
+        "top_doc": "KB-SOP-ACAD-032",
+        "top_owner": "ACAD",
+        "owned_top": true
+      },
+      "API": {
+        "hits": 3,
+        "top_doc": "HOCOS-API",
+        "top_owner": "API",
+        "owned_top": true
+      },
+      "DES": {
+        "hits": 3,
+        "top_doc": "KB-SOP-DES-031",
+        "top_owner": "DES",
+        "owned_top": true
+      }
+    },
+    "hocos15_blocked_for_non_exec_tech": true,
+    "leftover_probes": []
+  },
+  "workforce_acceptance": {
+    "status": "OK",
+    "cos_present_active": true,
+    "cos_readiness": "tool_and_knowledge_ready_model_blocked",
+    "mr_cris_present_active": true,
+    "department_heads_count": 13,
+    "routing_13_all_ok": true,
+    "routing_13": {
+      "EXEC": {
+        "picked_code": "AIE-EXEC-PERF",
+        "picked_title": "Performance Monitoring Officer",
+        "is_head": false,
+        "ok": true
+      },
+      "FIN": {
+        "picked_code": "AIE-FIN-RECON",
+        "picked_title": "Wallet Reconciliation Officer",
+        "is_head": false,
+        "ok": true
+      },
+      "OPS": {
+        "picked_code": "AIE-OPS-ORD",
+        "picked_title": "Order Monitoring Officer",
+        "is_head": false,
+        "ok": true
+      },
+      "CS": {
+        "picked_code": "AIE-CS-CMP",
+        "picked_title": "Complaints Resolution Officer",
+        "is_head": false,
+        "ok": true
+      },
+      "TECH": {
+        "picked_code": "AIE-TECH-DBA",
+        "picked_title": "Database Administrator",
+        "is_head": false,
+        "ok": true
+      },
+      "DEV": {
+        "picked_code": "AIE-DEV-INT",
+        "picked_title": "API Integration Specialist",
+        "is_head": false,
+        "ok": true
+      },
+      "MKT": {
+        "picked_code": "AIE-MKT-SOC",
+        "picked_title": "Social Media Officer",
+        "is_head": false,
+        "ok": true
+      },
+      "SALES": {
+        "picked_code": "AIE-SALES-BD1",
+        "picked_title": "Business Development Officer \u2014 Enterprise",
+        "is_head": false,
+        "ok": true
+      },
+      "HR": {
+        "picked_code": "AIE-HR-TRN",
+        "picked_title": "Training & Development Officer",
+        "is_head": false,
+        "ok": true
+      },
+      "COMP": {
+        "picked_code": "AIE-COMP-AUD",
+        "picked_title": "Audit Coordinator",
+        "is_head": false,
+        "ok": true
+      },
+      "ACAD": {
+        "picked_code": "AIE-ACAD-LMS",
+        "picked_title": "LMS Administrator",
+        "is_head": false,
+        "ok": true
+      },
+      "API": {
+        "picked_code": "AIE-API-DOC",
+        "picked_title": "API Documentation Specialist",
+        "is_head": false,
+        "ok": true
+      },
+      "DES": {
+        "picked_code": "AIE-DES-GFX",
+        "picked_title": "Graphic Designer",
+        "is_head": false,
+        "ok": true
+      }
+    },
+    "dev_workspace": {
+      "be_write_v1_ok": true,
+      "fe_react_write_ok": true,
+      "api_mock_write_ok": true,
+      "be_cross_scope_denied": true,
+      "qa_write_denied": true,
+      "dep_write_denied": true,
+      "env_traversal_denied": true,
+      "diff_ok": true,
+      "artifact_v1_ok": true,
+      "artifact_v1_secret_redacted": true,
+      "self_approval_blocked": true,
+      "qa_reject_ok": true,
+      "be_correction_v2_ok": true,
+      "qa_reverify_verdict_ok": false,
+      "dep_prep_artifact_ok": true
+    },
+    "qa_reject_detail": null,
+    "qa_approve_detail": "QA_EVIDENCE_REQUIRED",
+    "flags": {
+      "hacos_master_enabled": true,
+      "task_orchestration": true,
+      "cron_worker": true,
+      "all_6_governance_locks_on": true
+    },
+    "canonical_status_check": {
+      "waiting_for_ai_provider": "not_tested",
+      "blocked": "blocked",
+      "completed_pending_verify": "completed_unverified",
+      "verified": "completed_verified",
+      "failed": "failed",
+      "awaiting_approval": "awaiting_approval"
+    },
+    "live_exec_task_health": {
+      "total_tasks": null,
+      "counts": {
+        "completed_verified": 3,
+        "completed_unverified": 2,
+        "in_progress": 9,
+        "awaiting_approval": 0,
+        "blocked": 2,
+        "blocked_ai_unavailable": 0,
+        "failed": 2,
+        "not_tested": 5
+      }
+    },
+    "leftover_probes": []
+  },
+  "updated_file_hashes": {
+    "backend/services/Hacos/HacosKnowledgeService.php": "1b8025ee97672c15a1b6468def72b63bfc19b9951d70e2cf69d0adae32a0487d",
+    "backend/services/Hacos/HacosWorkforceProvisioningService.php": "37880f3dfcd2f138c7311fb7249bc6b8e20477357c566fc76900cf437c6c5cbb"
+  }
+}

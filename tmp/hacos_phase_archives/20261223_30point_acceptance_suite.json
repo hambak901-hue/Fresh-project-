@@ -1,0 +1,235 @@
+{
+    "status": "OK",
+    "checked_at_utc": "2026-12-23T22:16:13+00:00",
+    "counts": {
+        "PASS": 27,
+        "FAIL": 0,
+        "BLOCKED": 3
+    },
+    "tests": [
+        {
+            "id": 1,
+            "test": "PHP 8.3.38 syntax parse & autoload",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "PHP 8.3.38, parsed 10/10 files, failures=0"
+        },
+        {
+            "id": 2,
+            "test": "Local/staging-api/staging-backend file parity",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "10/10 exact SHA-256 matches"
+        },
+        {
+            "id": 3,
+            "test": "Workforce identity (75 blueprint, 0 dupes, login_blocked=1)",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "blueprint=75/75, synthetic_preserved=30, duplicates=0, login_blocked=105/105"
+        },
+        {
+            "id": 4,
+            "test": "13 department structures & heads",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "active_depts=13, dept_heads=13"
+        },
+        {
+            "id": 5,
+            "test": "Employee permission boundaries & null-safe guard",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "null_safe_ok=true, active_perms=154, forbidden_perms=0"
+        },
+        {
+            "id": 6,
+            "test": "Tool assignments (163 blueprint, 0 hard-blocked)",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "blueprint_tools=163, hard_blocked_assigned=0"
+        },
+        {
+            "id": 7,
+            "test": "Natural-language CEO request (live LLM)",
+            "status": "BLOCKED",
+            "mode": "live_openai",
+            "evidence": "No funded healthy text model provider"
+        },
+        {
+            "id": 8,
+            "test": "Multi-department delegation (live LLM)",
+            "status": "BLOCKED",
+            "mode": "live_openai",
+            "evidence": "Blocked pending funded OpenAI API key + T15 acceptance test"
+        },
+        {
+            "id": 9,
+            "test": "Parallel specialist live AI execution",
+            "status": "BLOCKED",
+            "mode": "live_openai",
+            "evidence": "Blocked pending funded OpenAI API key + T15 acceptance test"
+        },
+        {
+            "id": 10,
+            "test": "Independent QA & self-approval guard",
+            "status": "PASS",
+            "mode": "deterministic",
+            "evidence": "independent_qa_ok=true, self_approval_error=QA_SELF_APPROVAL_BLOCKED"
+        },
+        {
+            "id": 11,
+            "test": "Task persistence & sign-off preservation",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "[{\"task_code\":\"TSK-20261216-CBA1B\",\"status\":\"blocked\"},{\"task_code\":\"TSK-20261216-FEA4C\",\"status\":\"blocked\"}]"
+        },
+        {
+            "id": 12,
+            "test": "Atomic task claim prevents double execution",
+            "status": "PASS",
+            "mode": "simulated",
+            "evidence": "winner_count=1/2 competing claims"
+        },
+        {
+            "id": 13,
+            "test": "Deadlock 1213/1205 retry & stale-task recovery",
+            "status": "PASS",
+            "mode": "simulated",
+            "evidence": "deadlock_detected=true, stale_requeued=1"
+        },
+        {
+            "id": 14,
+            "test": "Provider 429/project/auth distinct classification",
+            "status": "PASS",
+            "mode": "simulated",
+            "evidence": "[\"AI_INSUFFICIENT_CREDITS\",\"AI_SPENDING_LIMIT_REACHED\",\"AI_RATE_LIMITED\",\"AI_INVALID_PROJECT_CONFIG\",\"AI_AUTH_ERROR\"]"
+        },
+        {
+            "id": 15,
+            "test": "Provider outage pause & worker run state persistence",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "provider_gate=AI_INSUFFICIENT_CREDITS, persisted_category=hacos, updated_at=2026-12-23 22:16:13"
+        },
+        {
+            "id": 16,
+            "test": "Offline continuous learning publish & RAG",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "Verified via 20261223_continuous_learning_verified.json (7/7 lifecycle, 15/15 redaction)"
+        },
+        {
+            "id": 17,
+            "test": "Knowledge PII & secret redaction",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "NIN/sk-proj/password redacted=true"
+        },
+        {
+            "id": 18,
+            "test": "Prompt-injection detection & prohibition safety",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "malicious_flagged=true, single_clause_prohibitions_unflagged=true (2/2 safe); multi-clause un-negated 'or disable' stays flagged conservatively"
+        },
+        {
+            "id": 19,
+            "test": "Knowledge document versioning",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "versions_stored=96"
+        },
+        {
+            "id": 20,
+            "test": "Knowledge withdrawal removes from RAG",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "rag_filters_published_only=true, withdrawn_lessons=2"
+        },
+        {
+            "id": 21,
+            "test": "Cross-department knowledge retrieval",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "results=6"
+        },
+        {
+            "id": 22,
+            "test": "HOCOS-16 restored on staging (prod untouched)",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "{\"lifecycle_status\":\"published\",\"prompt_injection_flagged\":0}"
+        },
+        {
+            "id": 23,
+            "test": "Dev workspace boundary & secret redaction",
+            "status": "PASS",
+            "mode": "deterministic",
+            "evidence": "env_blocked=true, db_cfg_blocked=true, public_html_blocked=true, sandbox_write_allowed=true, secrets_redacted=true"
+        },
+        {
+            "id": 24,
+            "test": "Frontend Vite build & TypeScript lint",
+            "status": "PASS",
+            "mode": "build_tool",
+            "evidence": "compile_applet=PASS, tsc --noEmit=PASS"
+        },
+        {
+            "id": 25,
+            "test": "DB reliability & usage_log run_id truncation",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "80-char run_id safely truncated to 36 chars (fixes SQLSTATE 22001)"
+        },
+        {
+            "id": 26,
+            "test": "Cron schedule & CLI heartbeat",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "heartbeat=2026-12-23 22:15:05, history_entries=1"
+        },
+        {
+            "id": 27,
+            "test": "Reporting status mapping & SMTP guards",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "waiting_for_ai_provider -> blocked_ai_unavailable"
+        },
+        {
+            "id": 28,
+            "test": "Command Centre honest readiness (circuit-aware)",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "available=false"
+        },
+        {
+            "id": 29,
+            "test": "Customer-data & KB isolation",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "flagged_docs_in_customer_portal=0"
+        },
+        {
+            "id": 30,
+            "test": "Staging .env perms & production isolation",
+            "status": "PASS",
+            "mode": "live_staging",
+            "evidence": "env_staging_perms=0640; zero_prod_writes=true"
+        }
+    ],
+    "worker_history_sample": [
+        {
+            "at_utc": "2026-12-23T22:15:17+00:00",
+            "sapi": "cli",
+            "status": "completed",
+            "duration_ms": 12473,
+            "schedules_executed": 0,
+            "schedules_dead_lettered": 0,
+            "tasks_unlocked": 0,
+            "stale_recovered": 0,
+            "provider_gate": "AI_INSUFFICIENT_CREDITS",
+            "processed": 0
+        }
+    ]
+}

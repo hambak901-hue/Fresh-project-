@@ -48,8 +48,12 @@ class HacosWorkforceProvisioningService
                 'SELECT m.id, m.display_name, m.provider_model_id, p.provider_code
                  FROM hacos_ai_models m
                  INNER JOIN hacos_ai_providers p ON p.id = m.provider_id
+                 LEFT JOIN hacos_ai_provider_circuits c ON c.provider_id = p.id
                  WHERE m.category = "text" AND m.status = "active" AND p.status = "active"
-                   AND p.vendor_type != "mock" AND p.health_status = "healthy"
+                   AND LOWER(p.vendor_type) NOT IN ("mock", "mock_sandbox", "sandbox")
+                   AND UPPER(p.provider_code) NOT LIKE "STAGING_SANDBOX_%"
+                   AND p.health_status = "healthy"
+                   AND COALESCE(c.circuit_state, "closed") <> "open"
                  LIMIT 1'
             );
             if ($row) {

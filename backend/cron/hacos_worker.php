@@ -84,8 +84,9 @@ if (!$isCli) {
             $rejectCronHttp(403, 'CRON_AUTH_FAILED', 'Forbidden. Valid X-Cron-Signature / X-Cron-Token and replay headers required.');
         }
 
-        // Atomic file-locked replay protection store (600s TTL)
-        $noncePath = rtrim(sys_get_temp_dir(), '/\\') . '/hambaktech_hacos_worker_nonces.json';
+        // Atomic file-locked replay protection store (600s TTL, isolated per installation root)
+        $envSlug = substr(md5(HAMBAKTECH_ROOT), 0, 10);
+        $noncePath = rtrim(sys_get_temp_dir(), '/\\') . "/hambaktech_hacos_worker_nonces_{$envSlug}.json";
         $nonceHandle = @fopen($noncePath, 'c+');
         if ($nonceHandle === false || !@flock($nonceHandle, LOCK_EX)) {
             if ($nonceHandle !== false) {
@@ -144,7 +145,8 @@ $emit = static function (array $payload, int $httpCode = 200) use ($isCli): void
     echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . PHP_EOL;
 };
 
-$lockPath = rtrim(sys_get_temp_dir(), '/\\') . '/hambaktech_hacos_worker.lock';
+$envSlug = substr(md5(HAMBAKTECH_ROOT), 0, 10);
+$lockPath = rtrim(sys_get_temp_dir(), '/\\') . "/hambaktech_hacos_worker_{$envSlug}.lock";
 $lockHandle = @fopen($lockPath, 'c+');
 if ($lockHandle === false || !@flock($lockHandle, LOCK_EX | LOCK_NB)) {
     if ($lockHandle !== false) {
@@ -159,6 +161,7 @@ if ($lockHandle === false || !@flock($lockHandle, LOCK_EX | LOCK_NB)) {
     exit(0);
 }
 
+$workerStartedAt = microtime(true);
 try {
     $db = Database::getInstance();
     HacosFoundationService::ensureInitialized($db);
@@ -306,6 +309,7 @@ try {
             'SELECT t.id, t.task_code, t.department_code, t.assignee_user_id, t.created_by_user_id
              FROM hacos_project_tasks t
              WHERE t.status = "blocked"
+               AND EXISTS (SELECT 1 FROM hacos_task_dependencies d0 WHERE d0.task_id = t.id)
              ORDER BY t.created_at ASC
              LIMIT ' . $limit
         );
@@ -363,11 +367,13 @@ try {
 
 
 
-    $emit([
+    $durationMs = (int)round((microtime(true) - $workerStartedAt) * 1000);
+    $runSummary = [
         'success' => true,
         'status' => 'completed',
         'lock_active' => false,
         'worker_identity' => 'svc_hacos_automation_worker',
+        'duration_ms' => $durationMs,
         'schedules_checked' => count($dueSchedules),
         'schedules_executed' => $schedulesExecuted,
         'schedules_dead_lettered' => $schedulesDeadLettered,
@@ -380,7 +386,36 @@ try {
         'queued_agent_tasks' => $queuedAgentSummary,
         'processed' => $schedulesExecuted + $tasksUnlocked + (int)($csAutopilot['triaged'] ?? 0) + (int)($proactiveMonitor['alerts_opened'] ?? 0),
         'completed_at_utc' => gmdate('c'),
-    ]);
+    ];
+    try {
+        $histRow = $db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "hacos_cron_worker_history" LIMIT 1');
+        $hist = is_array($histRow) ? (json_decode((string)($histRow['setting_value'] ?? '[]'), true) ?: []) : [];
+        if (!is_array($hist)) {
+            $hist = [];
+        }
+        $hist[] = [
+            'at_utc' => $runSummary['completed_at_utc'],
+            'sapi' => php_sapi_name(),
+            'status' => 'completed',
+            'duration_ms' => $durationMs,
+            'schedules_executed' => $schedulesExecuted,
+            'schedules_dead_lettered' => $schedulesDeadLettered,
+            'tasks_unlocked' => $tasksUnlocked,
+            'stale_recovered' => is_array($queuedAgentSummary) ? (int)($queuedAgentSummary['stale_recovered'] ?? 0) : 0,
+            'provider_gate' => is_array($queuedAgentSummary) ? (string)($queuedAgentSummary['provider_gate'] ?? 'unknown') : 'unknown',
+            'processed' => $runSummary['processed'],
+        ];
+        $hist = array_slice($hist, -20);
+        $histJson = json_encode($hist, JSON_UNESCAPED_SLASHES) ?: '[]';
+        $db->execute(
+            'INSERT INTO system_settings (id, setting_key, setting_value, category, description, updated_at)
+             VALUES (:id, "hacos_cron_worker_history", :v, "hacos", "Recent HACOS worker execution history (last 20 runs)", NOW())
+             ON DUPLICATE KEY UPDATE setting_value = :v2, category = "hacos", updated_at = NOW()',
+            ['id' => Security::generateUuid(), 'v' => $histJson, 'v2' => $histJson]
+        );
+    } catch (Throwable) {
+    }
+    $emit($runSummary);
 } catch (Throwable $e) {
     Security::logPrivateError('HacosWorkerError', $e);
     $emit([

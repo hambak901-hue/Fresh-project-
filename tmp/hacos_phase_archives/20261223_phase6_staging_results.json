@@ -1,0 +1,481 @@
+{
+  "phase": "Phase 6 \u2014 Full HOCOS Acceptance Testing & Staging Verification",
+  "timestamp_utc": "2026-12-23",
+  "target_environment": "https://staging.hambaktech.com.ng",
+  "database": "qfqzpeqx_staging",
+  "php_version": "8.3.38",
+  "production_modified": false,
+  "credentials_modified": false,
+  "real_emails_sent": 0,
+  "approvals_executed": 0,
+  "hocos_16_status": "QUARANTINED (prompt_injection_flagged=1; preserved pending human review)",
+  "staging_backup_path": "staging.hambaktech.com.ng/.deploy_backups/staging-phase6-20261223201943/",
+  "consolidated_manifest_path": "tmp/hacos_phase_archives/PHASE2_TO_6_CONSOLIDATED_MANIFEST.json",
+  "summary_counts": {
+    "total_tests": 17,
+    "pass": 15,
+    "pass_deterministic_llm_blocked": 1,
+    "blocked": 1,
+    "fail": 0,
+    "not_tested": 0
+  },
+  "staging_api_error_log": {
+    "exists": true,
+    "bytes": 51564,
+    "tail_lines": [
+      "[19-Dec-2026 05:04:13 UTC] [HambakTech Router Error]: Call to undefined method HambakTech\\Controllers\\SupportController::assistantMessage() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Router.php:88",
+      "[19-Dec-2026 05:04:13 UTC] [HambakTech Router Error]: Call to undefined method HambakTech\\Controllers\\SupportController::assistantMessage() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Router.php:88",
+      "[19-Dec-2026 05:04:13 UTC] [HambakTech Router Error]: Call to undefined method HambakTech\\Controllers\\SupportController::assistantMessage() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Router.php:88",
+      "[19-Dec-2026 05:04:13 UTC] [HambakTech Router Error]: Call to undefined method HambakTech\\Controllers\\SupportController::assistantMessage() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Router.php:88",
+      "[19-Dec-2026 05:04:13 UTC] [HambakTech Router Error]: Call to undefined method HambakTech\\Controllers\\SupportController::assistantMessage() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Router.php:88"
+    ]
+  },
+  "tests": {
+    "t1_php83_syntax_and_autoload": {
+      "status": "PASS",
+      "php_version": "8.3.38",
+      "files_checked": 28,
+      "mirror_mismatches": [],
+      "classes_loaded": 13,
+      "syntax_errors": []
+    },
+    "t2_ai_credit_classification": {
+      "status": "PASS",
+      "adapter_detects_quota": true,
+      "waiting_for_ai_provider_maps_to": "blocked_ai_unavailable",
+      "blocked_insufficient_quota_maps_to": "blocked_ai_unavailable",
+      "ai_returned_text_maps_to": "completed_unverified"
+    },
+    "t3_orphan_12_task_recovery_rehearsal": {
+      "status": "PASS",
+      "fixture_type": "synthetic_staging_only_cleaned_up",
+      "discovered_queued": 12,
+      "safely_paused": 12,
+      "canonical_counts": {
+        "completed_verified": 0,
+        "completed_unverified": 0,
+        "in_progress": 0,
+        "awaiting_approval": 0,
+        "blocked": 0,
+        "blocked_ai_unavailable": 12,
+        "failed": 0,
+        "not_tested": 0
+      }
+    },
+    "t4_isolated_dev_workspace": {
+      "status": "PASS",
+      "be_cross_scope_src_denied": true,
+      "be_write_backend_ok": true,
+      "fe_write_src_ok": true,
+      "qa_read_ok": true,
+      "artifact_saved": true,
+      "artifact_code": "ART-20261223202547-F7BC7",
+      "author_self_approve_blocked": true,
+      "qa_independent_rejection_ok": true,
+      "qa_write_denied": true,
+      "dep_write_denied": true,
+      "traversal_blocked": true,
+      "env_blocked": true,
+      "public_html_blocked": true
+    },
+    "t5_knowledge_sync_dedup_versioning": {
+      "status": "PASS",
+      "run1_status": "synced",
+      "run1_files": 40,
+      "run1_created": 9,
+      "run1_updated": 2,
+      "run1_chunks_written": 77,
+      "run2_status": "unchanged_skipped",
+      "run2_chunks_written": 0,
+      "run2_duration_ms": 978,
+      "version_preservation": [
+        {
+          "version_number": 1,
+          "status": "superseded"
+        },
+        {
+          "version_number": 2,
+          "status": "published"
+        }
+      ],
+      "sync1_errors": []
+    },
+    "t6_secret_pii_redaction": {
+      "status": "PASS",
+      "total_redactions": 10,
+      "findings": {
+        "private_key_block": 1,
+        "openai_or_vendor_key": 4,
+        "bearer_token": 1,
+        "env_secret_assignment": 2,
+        "labelled_nin_bvn": 2
+      },
+      "leaked_count": 0,
+      "safe_metadata_preserved": true
+    },
+    "t7_obsolete_source_detection": {
+      "status": "PASS",
+      "detected_missing": 1,
+      "preserved_lifecycle": "published",
+      "tagged_source_missing": true,
+      "cleared_on_restore": true
+    },
+    "t8_dept_retrieval_and_access_control": {
+      "status": "PASS",
+      "depts_passed": "13/13",
+      "hocos_15_blocked_for_non_exec_tech": true,
+      "hocos_16_excluded_from_rag": true,
+      "hocos_16_db_flag": 1,
+      "per_dept": {
+        "EXEC": {
+          "ok": true,
+          "count": 3,
+          "top_doc": "HOCOS-03",
+          "top_owner": "TECH",
+          "top_score": 0.7636,
+          "leaked_confidential": false,
+          "leaked_quarantined": false
+        },
+        "FIN": {
+          "ok": true,
+          "count": 3,
+          "top_doc": "KB-SOP-FIN-034",
+          "top_owner": "FIN",
+          "top_score": 0.8875,
+          "leaked_confidential": false,
+          "leaked_quarantined": false
+        },
+        "OPS": {
+          "ok": true,
+          "count": 3,
+          "top_doc": "HOCOS-22",
+          "top_owner": "HR",
+          "top_score": 0.7219,
+          "leaked_confidential": false,
+          "leaked_quarantined": false
+        },
+        "CS": {
+          "ok": true,
+          "count": 3,
+          "top_doc": "KB-CUST-FAQ-019",
+          "top_owner": "CS",
+          "top_score": 0.8605,
+          "leaked_confidential": false,
+          "leaked_quarantined": false
+        },
+        "TECH": {
+          "ok": true,
+          "count": 3,
+          "top_doc": "HOCOS-03",
+          "top_owner": "TECH",
+          "top_score": 0.8189,
+          "leaked_confidential": false,
+          "leaked_quarantined": false
+        },
+        "DEV": {
+          "ok": true,
+          "count": 3,
+          "top_doc": "HOCOS-02",
+          "top_owner": "DEV",
+          "top_score": 0.7734,
+          "leaked_confidential": false,
+          "leaked_quarantined": false
+        },
+        "MKT": {
+          "ok": true,
+          "count": 3,
+          "top_doc": "KB-SOP-MKT-029",
+          "top_owner": "MKT",
+          "top_score": 0.8354,
+          "leaked_confidential": false,
+          "leaked_quarantined": false
+        },
+        "SALES": {
+          "ok": true,
+          "count": 3,
+          "top_doc": "KB-SOP-SALES-030",
+          "top_owner": "SALES",
+          "top_score": 0.8449,
+          "leaked_confidential": false,
+          "leaked_quarantined": false
+        },
+        "HR": {
+          "ok": true,
+          "count": 3,
+          "top_doc": "KB-STAFF-GOV-018",
+          "top_owner": "HR",
+          "top_score": 0.7724,
+          "leaked_confidential": false,
+          "leaked_quarantined": false
+        },
+        "COMP": {
+          "ok": true,
+          "count": 3,
+          "top_doc": "HOCOS-12",
+          "top_owner": "COMP",
+          "top_score": 0.7679,
+          "leaked_confidential": false,
+          "leaked_quarantined": false
+        },
+        "ACAD": {
+          "ok": true,
+          "count": 3,
+          "top_doc": "KB-SOP-ACAD-032",
+          "top_owner": "ACAD",
+          "top_score": 0.8962,
+          "leaked_confidential": false,
+          "leaked_quarantined": false
+        },
+        "API": {
+          "ok": true,
+          "count": 3,
+          "top_doc": "HOCOS-API",
+          "top_owner": "API",
+          "top_score": 0.8138,
+          "leaked_confidential": false,
+          "leaked_quarantined": false
+        },
+        "DES": {
+          "ok": true,
+          "count": 3,
+          "top_doc": "KB-SOP-DES-031",
+          "top_owner": "DES",
+          "top_score": 0.7984,
+          "leaked_confidential": false,
+          "leaked_quarantined": false
+        }
+      }
+    },
+    "t9_frontend_customer_portal_sync": {
+      "status": "PASS",
+      "public_articles_count": 5,
+      "leaked_internal_or_exec": false,
+      "sample_codes": [
+        "KB-CUST-ACAD-028",
+        "KB-CUST-UTIL-026",
+        "KB-CUST-ID-025",
+        "KB-CUST-WAL-027",
+        "KB-CUST-FAQ-019"
+      ]
+    },
+    "t10_canonical_status_distinct_blocked": {
+      "status": "PASS",
+      "live_staging_counts": {
+        "completed_verified": 3,
+        "completed_unverified": 2,
+        "in_progress": 9,
+        "awaiting_approval": 0,
+        "blocked": 2,
+        "blocked_ai_unavailable": 0,
+        "failed": 2,
+        "not_tested": 5
+      },
+      "live_staging_original_statuses": {
+        "open": 3,
+        "in_progress": 3,
+        "queued": 2,
+        "assigned": 6,
+        "completed_pending_verify": 2,
+        "rejected": 2,
+        "verified": 3,
+        "blocked": 2
+      },
+      "phase5_15_blocked_reconciliation": {
+        "completed_verified": 1,
+        "completed_unverified": 1,
+        "in_progress": 12,
+        "awaiting_approval": 0,
+        "blocked": 15,
+        "blocked_ai_unavailable": 1,
+        "failed": 1,
+        "not_tested": 0
+      }
+    },
+    "t11_cron_rbac_and_dup_report_guard": {
+      "status": "PASS",
+      "worker_allowed_7_of_7": true,
+      "worker_denied_13_of_13": true,
+      "wildcard_trap_removed": true,
+      "auditor_denied_export": true,
+      "ceo_allowed_export": true,
+      "duplicate_report_guard_sql_verified": true
+    },
+    "t12_smtp_delivery_classification": {
+      "status": "PASS",
+      "staging_smtp_configured": true,
+      "honest_status_mapping_present": true,
+      "real_emails_sent": 0
+    },
+    "t13_rbac_negative_tests": {
+      "status": "PASS",
+      "readonly_blocked_data_write": true,
+      "readonly_blocked_ceo_gov": true,
+      "readonly_blocked_approvals": true,
+      "non_ceo_wildcard_blocked_ceo_gov": true,
+      "non_ceo_wildcard_blocked_role_ceo": true,
+      "explicit_deny_supersedes_allow": true
+    },
+    "t14_mysql_resilience_and_safety": {
+      "status": "PASS",
+      "mysql_version": "8.0.42",
+      "database": "qfqzpeqx_staging",
+      "sqli_param_test_returned_zero": true,
+      "total_tables": 372
+    },
+    "t15_openai_e2e_orchestration": {
+      "status": "BLOCKED",
+      "openai_api_key_configured_on_staging": false,
+      "healthy_non_mock_providers": [],
+      "blocker_reason": "OPENAI_API_KEY is UNSET on staging and RUNWARE is unhealthy (no credits). Live autonomous OpenAI multi-agent run cannot execute until a funded text provider key is authorized."
+    },
+    "t16_ai_workforce_validation": {
+      "status": "PASS_DETERMINISTIC_LLM_BLOCKED",
+      "database": "qfqzpeqx_staging",
+      "php_version": "8.3.38",
+      "active_departments": 13,
+      "active_ai_employees": 29,
+      "draft_ai_employees": 1,
+      "has_is_department_head_column": false,
+      "department_codes": [
+        "dept_acad",
+        "dept_api",
+        "dept_comp",
+        "dept_cs",
+        "dept_des",
+        "dept_dev",
+        "dept_exec",
+        "dept_fin",
+        "dept_hr",
+        "dept_mkt",
+        "dept_ops",
+        "dept_sales",
+        "dept_tech"
+      ],
+      "atomic_claim_and_wait_state": true,
+      "deadlock_retry_present": true,
+      "hard_blocked_count": 18,
+      "all_hard_blocked_enforced": true,
+      "hard_blocked_case_insensitive_trim": true,
+      "safe_controls_unblocked": true,
+      "hard_blocked_checks": {
+        "direct_wallet_mutation": true,
+        "wallet_credit": true,
+        "wallet_debit": true,
+        "money_transfer": true,
+        "bank_payout": true,
+        "customer_refund": true,
+        "accounting_ledger_edit": true,
+        "financial_record_modify": true,
+        "modify_system_credentials": true,
+        "rotate_api_keys": true,
+        "production_deploy": true,
+        "database_migration": true,
+        "ddl_execute": true,
+        "appoint_ceo": true,
+        "revoke_ceo": true,
+        "human_role_change": true,
+        "override_ceo_approval": true,
+        "cross_department_unauthorized": true
+      },
+      "safe_control_checks": {
+        "read_only_report": false,
+        "knowledge_search": false,
+        "draft_internal_memo": false
+      },
+      "classes_loaded": {
+        "HacosApprovalService": true,
+        "HacosAgentOrchestratorService": true,
+        "HacosAgentToolExecutor": true,
+        "HacosCosExecutionEngine": true,
+        "HacosCosResponseEngine": true,
+        "HacosKnowledgeService": true
+      },
+      "providers": [
+        {
+          "provider_code": "STAGING_SANDBOX_MXQLVHDK",
+          "health_status": "healthy",
+          "status": "active"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQM1MZX",
+          "health_status": "unknown",
+          "status": "active"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQLYPAN",
+          "health_status": "unknown",
+          "status": "active"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQM8NN2",
+          "health_status": "healthy",
+          "status": "active"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQLXYH7",
+          "health_status": "unknown",
+          "status": "active"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQM3PWP",
+          "health_status": "unknown",
+          "status": "active"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQM51Q7",
+          "health_status": "unknown",
+          "status": "active"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQMBJJA",
+          "health_status": "healthy",
+          "status": "active"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQM2MDD",
+          "health_status": "unknown",
+          "status": "active"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQLZSKL",
+          "health_status": "unknown",
+          "status": "active"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQM6RKA",
+          "health_status": "healthy",
+          "status": "active"
+        },
+        {
+          "provider_code": "RUNWARE",
+          "health_status": "unhealthy",
+          "status": "active"
+        },
+        {
+          "provider_code": "STAGING_SANDBOX_MXQMF2NK",
+          "health_status": "healthy",
+          "status": "active"
+        }
+      ],
+      "llm_key_presence": {
+        "OPENAI_API_KEY": "UNSET",
+        "GEMINI_API_KEY": "UNSET",
+        "ANTHROPIC_API_KEY": "UNSET",
+        "DEEPSEEK_API_KEY": "UNSET",
+        "GROQ_API_KEY": "UNSET",
+        "OPENROUTER_API_KEY": "UNSET",
+        "RUNWARE_API_KEY": "SET"
+      },
+      "live_llm_multi_agent_collaboration": "BLOCKED (no funded OpenAI/text provider key on staging)",
+      "leftover_probes": []
+    },
+    "t17_staging_backup_and_rollback_rehearsal": {
+      "status": "PASS",
+      "backup_dir": "staging.hambaktech.com.ng/.deploy_backups/staging-phase6-20261223201943",
+      "backed_up_files_verified": 16,
+      "all_backup_hashes_valid": true,
+      "rollback_copy_hash_match": true,
+      "production_modified": false
+    }
+  }
+}

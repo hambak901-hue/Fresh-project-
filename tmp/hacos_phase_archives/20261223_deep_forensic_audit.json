@@ -1,0 +1,1153 @@
+{
+  "staging_fs_perms": {
+    "<HOME>/staging.hambaktech.com.ng/.env": {
+      "exists": false
+    },
+    "<HOME>/staging.hambaktech.com.ng/.env.production": {
+      "exists": false
+    },
+    "<HOME>/staging.hambaktech.com.ng/.env.staging": {
+      "exists": true,
+      "type": "file",
+      "perms": "0644",
+      "size": 29,
+      "writable": true
+    },
+    "<HOME>/staging.hambaktech.com.ng/api/.env": {
+      "exists": false
+    },
+    "<HOME>/staging.hambaktech.com.ng/api/.env.production": {
+      "exists": false
+    },
+    "<HOME>/staging.hambaktech.com.ng/api/config/config.php": {
+      "exists": true,
+      "type": "file",
+      "perms": "0644",
+      "size": 5498,
+      "writable": true
+    },
+    "<HOME>/staging.hambaktech.com.ng/api/config/database.php": {
+      "exists": true,
+      "type": "file",
+      "perms": "0644",
+      "size": 1716,
+      "writable": true
+    },
+    "<HOME>/private_storage": {
+      "exists": false
+    },
+    "<HOME>/hambak_private_storage": {
+      "exists": true,
+      "type": "dir",
+      "perms": "0750",
+      "size": null,
+      "writable": true
+    },
+    "<HOME>/storage": {
+      "exists": true,
+      "type": "dir",
+      "perms": "0750",
+      "size": null,
+      "writable": true
+    },
+    "<HOME>/staging.hambaktech.com.ng/storage": {
+      "exists": false
+    },
+    "<HOME>/staging.hambaktech.com.ng/api/storage": {
+      "exists": false
+    }
+  },
+  "prod_fs_perms": {
+    "<HOME>/public_html/.env": {
+      "exists": false
+    },
+    "<HOME>/public_html/.env.production": {
+      "exists": false
+    },
+    "<HOME>/public_html/.env.staging": {
+      "exists": false
+    },
+    "<HOME>/public_html/api/.env": {
+      "exists": false
+    },
+    "<HOME>/public_html/api/.env.production": {
+      "exists": false
+    },
+    "<HOME>/public_html/api/config/config.php": {
+      "exists": true,
+      "type": "file",
+      "perms": "0644",
+      "size": 5498,
+      "writable": true
+    },
+    "<HOME>/public_html/api/config/database.php": {
+      "exists": true,
+      "type": "file",
+      "perms": "0644",
+      "size": 1716,
+      "writable": true
+    },
+    "<HOME>/private_storage": {
+      "exists": false
+    },
+    "<HOME>/hambak_private_storage": {
+      "exists": true,
+      "type": "dir",
+      "perms": "0750",
+      "size": null,
+      "writable": true
+    },
+    "<HOME>/storage": {
+      "exists": true,
+      "type": "dir",
+      "perms": "0750",
+      "size": null,
+      "writable": true
+    },
+    "<HOME>/public_html/storage": {
+      "exists": true,
+      "type": "dir",
+      "perms": "0755",
+      "size": null,
+      "writable": true
+    },
+    "<HOME>/public_html/api/storage": {
+      "exists": true,
+      "type": "dir",
+      "perms": "0755",
+      "size": null,
+      "writable": true
+    }
+  },
+  "staging_sys_cols": [
+    "id",
+    "setting_key",
+    "setting_value",
+    "category",
+    "description",
+    "updated_at"
+  ],
+  "staging_error_log": {
+    "lines_scanned": 200,
+    "file_bytes": 53110,
+    "signatures": {
+      "err_1203": 0,
+      "err_1040": 11,
+      "setting_group": 0,
+      "bundle": 0,
+      "hacos.reports.export": 0,
+      "TheGreenDome": 1,
+      "Deprecated": 0,
+      "Undefined": 17,
+      "Fatal": 27
+    }
+  },
+  "prod_error_log": {
+    "lines_scanned": 200,
+    "file_bytes": 168183,
+    "signatures": {
+      "err_1203": 20,
+      "err_1040": 2,
+      "setting_group": 0,
+      "bundle": 18,
+      "hacos.reports.export": 0,
+      "TheGreenDome": 1,
+      "Deprecated": 0,
+      "Undefined": 22,
+      "Fatal": 20
+    }
+  },
+  "staging_dlq_open": 0,
+  "prod_dlq_open": 0,
+  "staging_last_agent_worker_run": null,
+  "prod_last_agent_worker_run": null,
+  "staging_schedules": {
+    "__err": "SQLSTATE[42S22]: Column not found: 1054 Unknown column 'last_run_status' in 'field list'"
+  },
+  "prod_schedules": {
+    "__err": "SQLSTATE[42S22]: Column not found: 1054 Unknown column 'last_run_status' in 'field list'"
+  },
+  "staging_audit_issues": [],
+  "prod_audit_issues": [
+    {
+      "status": "open",
+      "c": 11
+    },
+    {
+      "status": "awaiting_approval",
+      "c": 7
+    },
+    {
+      "status": "verified",
+      "c": 5
+    },
+    {
+      "status": "investigating",
+      "c": 1
+    },
+    {
+      "status": "blocked",
+      "c": 1
+    }
+  ],
+  "staging_kb_summary": {
+    "total": 65,
+    "published": 63,
+    "zero_chunk_published": 0,
+    "flagged": [
+      "KB-LRN-20261217-6B4F",
+      "KB-LRN-20261217-CDC3"
+    ]
+  },
+  "prod_kb_summary": {
+    "total": 70,
+    "published": 67,
+    "zero_chunk_published": 0,
+    "flagged": [
+      "HOCOS-16",
+      "HOCOS-MASTER"
+    ]
+  },
+  "kb_only_staging": [
+    "KB-LRN-20261217-6B4F",
+    "KB-LRN-20261217-CDC3",
+    "KB-OPS-MXQM3PWP",
+    "KB-OPS-MXQM51Q7",
+    "KB-OPS-MXQM6RKA",
+    "KB-OPS-MXQM8NN2",
+    "KB-OPS-MXQMBJJA",
+    "KB-OPS-MXQMF2NK"
+  ],
+  "kb_only_prod": [
+    "HOCOS-18",
+    "HOCOS-MASTER",
+    "HOCOS-VERTEST",
+    "KB-FOUND-001",
+    "KB-FOUND-002",
+    "KB-FOUND-003",
+    "KB-FOUND-004",
+    "KB-FOUND-005",
+    "KB-FOUND-006",
+    "KB-FOUND-007",
+    "KB-FOUND-008",
+    "KB-FOUND-009",
+    "KB-LRN-20261217-6349"
+  ],
+  "kb_diffs_count": 36,
+  "kb_diffs": [
+    {
+      "doc_code": "HOCOS-01",
+      "st": {
+        "doc_code": "HOCOS-01",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 6
+      },
+      "pr": {
+        "doc_code": "HOCOS-01",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 6
+      }
+    },
+    {
+      "doc_code": "HOCOS-02",
+      "st": {
+        "doc_code": "HOCOS-02",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 30
+      },
+      "pr": {
+        "doc_code": "HOCOS-02",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 30
+      }
+    },
+    {
+      "doc_code": "HOCOS-03",
+      "st": {
+        "doc_code": "HOCOS-03",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 26
+      },
+      "pr": {
+        "doc_code": "HOCOS-03",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 26
+      }
+    },
+    {
+      "doc_code": "HOCOS-04",
+      "st": {
+        "doc_code": "HOCOS-04",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      },
+      "pr": {
+        "doc_code": "HOCOS-04",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      }
+    },
+    {
+      "doc_code": "HOCOS-05",
+      "st": {
+        "doc_code": "HOCOS-05",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 474
+      },
+      "pr": {
+        "doc_code": "HOCOS-05",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 474
+      }
+    },
+    {
+      "doc_code": "HOCOS-06",
+      "st": {
+        "doc_code": "HOCOS-06",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 10
+      },
+      "pr": {
+        "doc_code": "HOCOS-06",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 10
+      }
+    },
+    {
+      "doc_code": "HOCOS-07",
+      "st": {
+        "doc_code": "HOCOS-07",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 3
+      },
+      "pr": {
+        "doc_code": "HOCOS-07",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 3
+      }
+    },
+    {
+      "doc_code": "HOCOS-08",
+      "st": {
+        "doc_code": "HOCOS-08",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 38
+      },
+      "pr": {
+        "doc_code": "HOCOS-08",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 38
+      }
+    },
+    {
+      "doc_code": "HOCOS-09",
+      "st": {
+        "doc_code": "HOCOS-09",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      },
+      "pr": {
+        "doc_code": "HOCOS-09",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      }
+    },
+    {
+      "doc_code": "HOCOS-10",
+      "st": {
+        "doc_code": "HOCOS-10",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 3
+      },
+      "pr": {
+        "doc_code": "HOCOS-10",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 3
+      }
+    },
+    {
+      "doc_code": "HOCOS-11",
+      "st": {
+        "doc_code": "HOCOS-11",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 11
+      },
+      "pr": {
+        "doc_code": "HOCOS-11",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 11
+      }
+    },
+    {
+      "doc_code": "HOCOS-12",
+      "st": {
+        "doc_code": "HOCOS-12",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      },
+      "pr": {
+        "doc_code": "HOCOS-12",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      }
+    },
+    {
+      "doc_code": "HOCOS-13",
+      "st": {
+        "doc_code": "HOCOS-13",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 4
+      },
+      "pr": {
+        "doc_code": "HOCOS-13",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 4
+      }
+    },
+    {
+      "doc_code": "HOCOS-14",
+      "st": {
+        "doc_code": "HOCOS-14",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 7
+      },
+      "pr": {
+        "doc_code": "HOCOS-14",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 7
+      }
+    },
+    {
+      "doc_code": "HOCOS-15",
+      "st": {
+        "doc_code": "HOCOS-15",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 14
+      },
+      "pr": {
+        "doc_code": "HOCOS-15",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 14
+      }
+    },
+    {
+      "doc_code": "HOCOS-16",
+      "st": {
+        "doc_code": "HOCOS-16",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 3
+      },
+      "pr": {
+        "doc_code": "HOCOS-16",
+        "current_version": 3,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 1,
+        "cur_chunks": 3
+      }
+    },
+    {
+      "doc_code": "HOCOS-17",
+      "st": {
+        "doc_code": "HOCOS-17",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 8
+      },
+      "pr": {
+        "doc_code": "HOCOS-17",
+        "current_version": 3,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 8
+      }
+    },
+    {
+      "doc_code": "HOCOS-22",
+      "st": {
+        "doc_code": "HOCOS-22",
+        "current_version": 3,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 12
+      },
+      "pr": {
+        "doc_code": "HOCOS-22",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 12
+      }
+    },
+    {
+      "doc_code": "HOCOS-API",
+      "st": {
+        "doc_code": "HOCOS-API",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 57
+      },
+      "pr": {
+        "doc_code": "HOCOS-API",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 57
+      }
+    },
+    {
+      "doc_code": "HOCOS-ARCH",
+      "st": {
+        "doc_code": "HOCOS-ARCH",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 3
+      },
+      "pr": {
+        "doc_code": "HOCOS-ARCH",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 3
+      }
+    },
+    {
+      "doc_code": "HOCOS-ENV",
+      "st": {
+        "doc_code": "HOCOS-ENV",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 1
+      },
+      "pr": {
+        "doc_code": "HOCOS-ENV",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 1
+      }
+    },
+    {
+      "doc_code": "HOCOS-ERD",
+      "st": {
+        "doc_code": "HOCOS-ERD",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 6
+      },
+      "pr": {
+        "doc_code": "HOCOS-ERD",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 6
+      }
+    },
+    {
+      "doc_code": "HOCOS-LIVE-CODE-INDEX",
+      "st": {
+        "doc_code": "HOCOS-LIVE-CODE-INDEX",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 17
+      },
+      "pr": {
+        "doc_code": "HOCOS-LIVE-CODE-INDEX",
+        "current_version": 9,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 17
+      }
+    },
+    {
+      "doc_code": "HOCOS-LIVE-DB-SCHEMA",
+      "st": {
+        "doc_code": "HOCOS-LIVE-DB-SCHEMA",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      },
+      "pr": {
+        "doc_code": "HOCOS-LIVE-DB-SCHEMA",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      }
+    },
+    {
+      "doc_code": "HOCOS-LIVE-RUNTIME",
+      "st": {
+        "doc_code": "HOCOS-LIVE-RUNTIME",
+        "current_version": 3,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 7
+      },
+      "pr": {
+        "doc_code": "HOCOS-LIVE-RUNTIME",
+        "current_version": 17,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 6
+      }
+    },
+    {
+      "doc_code": "HOCOS-PROV",
+      "st": {
+        "doc_code": "HOCOS-PROV",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 2
+      },
+      "pr": {
+        "doc_code": "HOCOS-PROV",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 2
+      }
+    },
+    {
+      "doc_code": "HOCOS-README",
+      "st": {
+        "doc_code": "HOCOS-README",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 4
+      },
+      "pr": {
+        "doc_code": "HOCOS-README",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 4
+      }
+    },
+    {
+      "doc_code": "KB-CUST-FAQ-019",
+      "st": {
+        "doc_code": "KB-CUST-FAQ-019",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 6
+      },
+      "pr": {
+        "doc_code": "KB-CUST-FAQ-019",
+        "current_version": 3,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 6
+      }
+    },
+    {
+      "doc_code": "KB-DEPT-ACAD",
+      "st": {
+        "doc_code": "KB-DEPT-ACAD",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      },
+      "pr": {
+        "doc_code": "KB-DEPT-ACAD",
+        "current_version": 3,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      }
+    },
+    {
+      "doc_code": "KB-DEPT-API",
+      "st": {
+        "doc_code": "KB-DEPT-API",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      },
+      "pr": {
+        "doc_code": "KB-DEPT-API",
+        "current_version": 3,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      }
+    },
+    {
+      "doc_code": "KB-DEPT-DEV",
+      "st": {
+        "doc_code": "KB-DEPT-DEV",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      },
+      "pr": {
+        "doc_code": "KB-DEPT-DEV",
+        "current_version": 3,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      }
+    },
+    {
+      "doc_code": "KB-DEPT-HR",
+      "st": {
+        "doc_code": "KB-DEPT-HR",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      },
+      "pr": {
+        "doc_code": "KB-DEPT-HR",
+        "current_version": 3,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      }
+    },
+    {
+      "doc_code": "KB-DEPT-MKT",
+      "st": {
+        "doc_code": "KB-DEPT-MKT",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      },
+      "pr": {
+        "doc_code": "KB-DEPT-MKT",
+        "current_version": 3,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      }
+    },
+    {
+      "doc_code": "KB-DEPT-OPS",
+      "st": {
+        "doc_code": "KB-DEPT-OPS",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 6
+      },
+      "pr": {
+        "doc_code": "KB-DEPT-OPS",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      }
+    },
+    {
+      "doc_code": "KB-DEPT-SALES",
+      "st": {
+        "doc_code": "KB-DEPT-SALES",
+        "current_version": 2,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      },
+      "pr": {
+        "doc_code": "KB-DEPT-SALES",
+        "current_version": 3,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 5
+      }
+    },
+    {
+      "doc_code": "KB-STAFF-GOV-018",
+      "st": {
+        "doc_code": "KB-STAFF-GOV-018",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 3
+      },
+      "pr": {
+        "doc_code": "KB-STAFF-GOV-018",
+        "current_version": 1,
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0,
+        "cur_chunks": 4
+      }
+    }
+  ],
+  "tool_diffs": {
+    "check_provider_health": {
+      "staging": 26,
+      "prod": 14
+    },
+    "draft_executive_briefing": {
+      "staging": 27,
+      "prod": 15
+    },
+    "read_department_kpis": {
+      "staging": 66,
+      "prod": 54
+    },
+    "triage_support_ticket": {
+      "staging": 20,
+      "prod": 10
+    }
+  },
+  "staging_ai_circuits": [
+    {
+      "provider_code": "RUNWARE",
+      "health_status": "unhealthy",
+      "circuit_state": "open",
+      "consecutive_failures": 16,
+      "last_error_code": "AI_INSUFFICIENT_CREDITS",
+      "open_until": "2026-12-19 06:10:46"
+    },
+    {
+      "provider_code": "STAGING_SANDBOX_MXQLVHDK",
+      "health_status": "healthy",
+      "circuit_state": "closed",
+      "consecutive_failures": 0,
+      "last_error_code": null,
+      "open_until": null
+    },
+    {
+      "provider_code": "STAGING_SANDBOX_MXQLXYH7",
+      "health_status": "unknown",
+      "circuit_state": null,
+      "consecutive_failures": null,
+      "last_error_code": null,
+      "open_until": null
+    },
+    {
+      "provider_code": "STAGING_SANDBOX_MXQLYPAN",
+      "health_status": "unknown",
+      "circuit_state": null,
+      "consecutive_failures": null,
+      "last_error_code": null,
+      "open_until": null
+    },
+    {
+      "provider_code": "STAGING_SANDBOX_MXQLZSKL",
+      "health_status": "unknown",
+      "circuit_state": null,
+      "consecutive_failures": null,
+      "last_error_code": null,
+      "open_until": null
+    },
+    {
+      "provider_code": "STAGING_SANDBOX_MXQM1MZX",
+      "health_status": "unknown",
+      "circuit_state": null,
+      "consecutive_failures": null,
+      "last_error_code": null,
+      "open_until": null
+    },
+    {
+      "provider_code": "STAGING_SANDBOX_MXQM2MDD",
+      "health_status": "unknown",
+      "circuit_state": null,
+      "consecutive_failures": null,
+      "last_error_code": null,
+      "open_until": null
+    },
+    {
+      "provider_code": "STAGING_SANDBOX_MXQM3PWP",
+      "health_status": "unknown",
+      "circuit_state": null,
+      "consecutive_failures": null,
+      "last_error_code": null,
+      "open_until": null
+    },
+    {
+      "provider_code": "STAGING_SANDBOX_MXQM51Q7",
+      "health_status": "unknown",
+      "circuit_state": null,
+      "consecutive_failures": null,
+      "last_error_code": null,
+      "open_until": null
+    },
+    {
+      "provider_code": "STAGING_SANDBOX_MXQM6RKA",
+      "health_status": "healthy",
+      "circuit_state": "closed",
+      "consecutive_failures": 0,
+      "last_error_code": null,
+      "open_until": null
+    },
+    {
+      "provider_code": "STAGING_SANDBOX_MXQM8NN2",
+      "health_status": "healthy",
+      "circuit_state": "closed",
+      "consecutive_failures": 0,
+      "last_error_code": null,
+      "open_until": null
+    },
+    {
+      "provider_code": "STAGING_SANDBOX_MXQMBJJA",
+      "health_status": "healthy",
+      "circuit_state": "closed",
+      "consecutive_failures": 0,
+      "last_error_code": null,
+      "open_until": null
+    },
+    {
+      "provider_code": "STAGING_SANDBOX_MXQMF2NK",
+      "health_status": "healthy",
+      "circuit_state": "closed",
+      "consecutive_failures": 0,
+      "last_error_code": null,
+      "open_until": null
+    }
+  ],
+  "prod_ai_circuits": [
+    {
+      "provider_code": "OPENAI_PROD",
+      "health_status": "unhealthy",
+      "circuit_state": "open",
+      "consecutive_failures": 13,
+      "last_error_code": "AI_RATE_LIMITED",
+      "open_until": "2026-12-23 19:01:17"
+    },
+    {
+      "provider_code": "RUNWARE",
+      "health_status": "unhealthy",
+      "circuit_state": "open",
+      "consecutive_failures": 39,
+      "last_error_code": "AI_INSUFFICIENT_CREDITS",
+      "open_until": "2026-12-23 04:14:45"
+    }
+  ],
+  "staging_emps_per_dept": [
+    {
+      "department_code": "ACAD",
+      "total": 6,
+      "active_cnt": "6",
+      "heads": "1"
+    },
+    {
+      "department_code": "API",
+      "total": 5,
+      "active_cnt": "5",
+      "heads": "1"
+    },
+    {
+      "department_code": "COMP",
+      "total": 5,
+      "active_cnt": "5",
+      "heads": "1"
+    },
+    {
+      "department_code": "CS",
+      "total": 6,
+      "active_cnt": "6",
+      "heads": "1"
+    },
+    {
+      "department_code": "DES",
+      "total": 5,
+      "active_cnt": "5",
+      "heads": "1"
+    },
+    {
+      "department_code": "DEV",
+      "total": 9,
+      "active_cnt": "9",
+      "heads": "1"
+    },
+    {
+      "department_code": "EXEC",
+      "total": 5,
+      "active_cnt": "5",
+      "heads": "1"
+    },
+    {
+      "department_code": "FIN",
+      "total": 6,
+      "active_cnt": "6",
+      "heads": "1"
+    },
+    {
+      "department_code": "HR",
+      "total": 5,
+      "active_cnt": "5",
+      "heads": "1"
+    },
+    {
+      "department_code": "MKT",
+      "total": 6,
+      "active_cnt": "6",
+      "heads": "1"
+    },
+    {
+      "department_code": "OPS",
+      "total": 27,
+      "active_cnt": "26",
+      "heads": "1"
+    },
+    {
+      "department_code": "SALES",
+      "total": 6,
+      "active_cnt": "6",
+      "heads": "1"
+    },
+    {
+      "department_code": "TECH",
+      "total": 14,
+      "active_cnt": "14",
+      "heads": "1"
+    }
+  ],
+  "prod_emps_per_dept": [
+    {
+      "department_code": "ACAD",
+      "total": 6,
+      "active_cnt": "6",
+      "heads": "1"
+    },
+    {
+      "department_code": "API",
+      "total": 5,
+      "active_cnt": "5",
+      "heads": "1"
+    },
+    {
+      "department_code": "COMP",
+      "total": 5,
+      "active_cnt": "5",
+      "heads": "1"
+    },
+    {
+      "department_code": "CS",
+      "total": 6,
+      "active_cnt": "6",
+      "heads": "1"
+    },
+    {
+      "department_code": "DES",
+      "total": 5,
+      "active_cnt": "5",
+      "heads": "1"
+    },
+    {
+      "department_code": "DEV",
+      "total": 9,
+      "active_cnt": "9",
+      "heads": "1"
+    },
+    {
+      "department_code": "EXEC",
+      "total": 5,
+      "active_cnt": "5",
+      "heads": "1"
+    },
+    {
+      "department_code": "FIN",
+      "total": 6,
+      "active_cnt": "6",
+      "heads": "1"
+    },
+    {
+      "department_code": "HR",
+      "total": 5,
+      "active_cnt": "5",
+      "heads": "1"
+    },
+    {
+      "department_code": "MKT",
+      "total": 6,
+      "active_cnt": "6",
+      "heads": "1"
+    },
+    {
+      "department_code": "OPS",
+      "total": 6,
+      "active_cnt": "6",
+      "heads": "1"
+    },
+    {
+      "department_code": "SALES",
+      "total": 6,
+      "active_cnt": "6",
+      "heads": "1"
+    },
+    {
+      "department_code": "TECH",
+      "total": 5,
+      "active_cnt": "5",
+      "heads": "1"
+    }
+  ]
+}

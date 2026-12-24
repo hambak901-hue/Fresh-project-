@@ -43,16 +43,32 @@ class DatabaseConfig
             PDO::ATTR_TIMEOUT => 5,
         ];
 
-        try {
-            self::$connection = new PDO($dsn, $db['username'], $db['password'], $options);
+        $maxAttempts = 3;
+        $lastEx = null;
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
             try {
-                self::$connection->exec("SET time_zone = '+00:00'");
-            } catch (PDOException) {
+                self::$connection = new PDO($dsn, $db['username'], $db['password'], $options);
+                try {
+                    self::$connection->exec("SET time_zone = '+00:00'");
+                } catch (PDOException) {
+                }
+                return self::$connection;
+            } catch (PDOException $e) {
+                $lastEx = $e;
+                $msg = strtolower($e->getMessage());
+                $isConnExhaustion = str_contains($msg, '[1040]')
+                    || str_contains($msg, '[1203]')
+                    || str_contains($msg, 'too many connections')
+                    || str_contains($msg, 'max_user_connections');
+                if ($isConnExhaustion && $attempt < $maxAttempts) {
+                    $delayUs = (150 * (2 ** ($attempt - 1)) + random_int(25, 125)) * 1000;
+                    usleep(min(800000, $delayUs));
+                    continue;
+                }
+                break;
             }
-            return self::$connection;
-        } catch (PDOException $e) {
-            error_log('[HambakTech DB Connection Failed]: ' . $e->getMessage());
-            throw new RuntimeException('Service temporarily unavailable. Please contact support if the issue persists.', 500, $e);
         }
+        error_log('[HambakTech DB Connection Failed]: ' . ($lastEx ? $lastEx->getMessage() : 'unknown error'));
+        throw new RuntimeException('Service temporarily unavailable. Please contact support if the issue persists.', 500, $lastEx);
     }
 }

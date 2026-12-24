@@ -169,7 +169,10 @@ class OpenAiCompatibleAdapter extends BaseHttpAiAdapter
             } elseif ($rawErrCode === 'model_not_found' || ($http['http_status'] === 404 && str_contains($msgLower, 'model'))) {
                 $code = 'AI_MODEL_NOT_FOUND';
                 $retryable = false;
-            } elseif (in_array($rawErrCode, ['invalid_api_key', 'invalid_project', 'invalid_organization'], true) || $http['http_status'] === 401 || $http['http_status'] === 403) {
+            } elseif (in_array($rawErrCode, ['invalid_project', 'project_not_found', 'organization_not_found', 'invalid_project_id'], true) || str_contains($msgLower, 'project not found') || str_contains($msgLower, 'invalid project')) {
+                $code = 'AI_INVALID_PROJECT_CONFIG';
+                $retryable = false;
+            } elseif (in_array($rawErrCode, ['invalid_api_key', 'invalid_organization'], true) || $http['http_status'] === 401 || $http['http_status'] === 403) {
                 $code = 'AI_AUTH_ERROR';
                 $retryable = false;
             } elseif ($http['http_status'] === 429 || $rawErrCode === 'rate_limit_exceeded') {

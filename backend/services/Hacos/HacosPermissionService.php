@@ -743,7 +743,7 @@ class HacosPermissionService
                 $deptCode,
                 [
                     'required_permission' => $permission,
-                    'hacos_role' => $ctx['hacos_role'],
+                    'hacos_role' => $ctx['hacos_role'] ?? null,
                     'path' => $request->getPath(),
                 ],
                 'denied',

@@ -1044,11 +1044,19 @@ class AiProviderGateway
                             'retry_after_sec' => $waitSec,
                         ];
                     }
+                    if ($storedCode === 'AI_INVALID_PROJECT_CONFIG') {
+                        return [
+                            'allowed' => false,
+                            'error_code' => 'AI_INVALID_PROJECT_CONFIG',
+                            'message' => "Provider {$providerCode} project or organization configuration is invalid. " . $storedMsg,
+                            'retry_after_sec' => $waitSec,
+                        ];
+                    }
                     if ($storedCode === 'AI_AUTH_ERROR') {
                         return [
                             'allowed' => false,
                             'error_code' => 'AI_AUTH_ERROR',
-                            'message' => "Provider {$providerCode} authentication or project configuration failed. " . $storedMsg,
+                            'message' => "Provider {$providerCode} authentication failed. " . $storedMsg,
                             'retry_after_sec' => $waitSec,
                         ];
                     }
@@ -1122,9 +1130,9 @@ class AiProviderGateway
             $fails = (int)($existing['consecutive_failures'] ?? 0) + 1;
             $thresh = max(2, (int)($existing['failure_threshold'] ?? self::DEFAULT_FAILURE_THRESHOLD));
             $state = $fails >= $thresh ? 'open' : 'closed';
-            $isBillingCode = in_array($errorCode, ['AI_INSUFFICIENT_CREDITS', 'AI_SPENDING_LIMIT_REACHED'], true);
-            $cooldownSec = $isBillingCode ? 180 : self::CIRCUIT_COOLDOWN_SEC;
-            // Open circuit immediately on non-retryable billing exhaustion to stop wasteful retry storms, then half-open probe after cooldown.
+            $isBillingCode = in_array($errorCode, ['AI_INSUFFICIENT_CREDITS', 'AI_SPENDING_LIMIT_REACHED', 'AI_INVALID_PROJECT_CONFIG'], true);
+            $cooldownSec = $isBillingCode ? 1800 : self::CIRCUIT_COOLDOWN_SEC;
+            // Open circuit immediately on non-retryable billing/project failures to stop wasteful retry storms, then half-open probe after cooldown.
             if ($isBillingCode) {
                 $state = 'open';
             }

@@ -1,0 +1,975 @@
+{
+  "status": "OK",
+  "database": "qfqzpeqx_staging",
+  "php_version": "8.3.38",
+  "staging_docroot": "/home/qfqzpeqx/staging.hambaktech.com.ng",
+  "backup_dir_inside_docroot": true,
+  "backup_dir_perms": "0750",
+  "backup_subdirs": [
+    "20261219_ent_upgrade",
+    "phase6_20261223",
+    "staging-ent-20261219-uapi",
+    "staging-hocos-full-20261219",
+    "staging-phase6-20261223201943"
+  ],
+  "file_audit": [
+    {
+      "rel": "services/Hacos/Adapters/OpenAiCompatibleAdapter.php",
+      "manifest_sha256": "b2223c9b18f31273fb927cc584af1456894f2c9ddbb518b2d3136eed11bc6cb8",
+      "api_exists": true,
+      "api_sha256": "b2223c9b18f31273fb927cc584af1456894f2c9ddbb518b2d3136eed11bc6cb8",
+      "api_matches_manifest": true,
+      "api_size": 24822,
+      "be_exists": true,
+      "be_sha256": "b2223c9b18f31273fb927cc584af1456894f2c9ddbb518b2d3136eed11bc6cb8",
+      "be_matches_manifest": true,
+      "be_size": 24822,
+      "mirror_equal": true
+    },
+    {
+      "rel": "services/Hacos/AiProviderGateway.php",
+      "manifest_sha256": "c0d57f2942cf3a4bedf5c15cdb58f485842b4a512b5b3fc56768d80df36c4b1c",
+      "api_exists": true,
+      "api_sha256": "c0d57f2942cf3a4bedf5c15cdb58f485842b4a512b5b3fc56768d80df36c4b1c",
+      "api_matches_manifest": true,
+      "api_size": 65936,
+      "be_exists": true,
+      "be_sha256": "c0d57f2942cf3a4bedf5c15cdb58f485842b4a512b5b3fc56768d80df36c4b1c",
+      "be_matches_manifest": true,
+      "be_size": 65936,
+      "mirror_equal": true
+    },
+    {
+      "rel": "services/Hacos/HacosCosResponseEngine.php",
+      "manifest_sha256": "ca7ae9759e53b90361cdcd68e8bb08a25c3d3b5973c46e3147aef0c460736559",
+      "api_exists": true,
+      "api_sha256": "ca7ae9759e53b90361cdcd68e8bb08a25c3d3b5973c46e3147aef0c460736559",
+      "api_matches_manifest": true,
+      "api_size": 184394,
+      "be_exists": true,
+      "be_sha256": "ca7ae9759e53b90361cdcd68e8bb08a25c3d3b5973c46e3147aef0c460736559",
+      "be_matches_manifest": true,
+      "be_size": 184394,
+      "mirror_equal": true
+    },
+    {
+      "rel": "services/Hacos/HacosCommandCentreService.php",
+      "manifest_sha256": "a7f2f766a33a6cfa733fdaf39ae9f8aba3f94969b5594564ae1c3c56454c542d",
+      "api_exists": true,
+      "api_sha256": "a7f2f766a33a6cfa733fdaf39ae9f8aba3f94969b5594564ae1c3c56454c542d",
+      "api_matches_manifest": true,
+      "api_size": 228746,
+      "be_exists": true,
+      "be_sha256": "a7f2f766a33a6cfa733fdaf39ae9f8aba3f94969b5594564ae1c3c56454c542d",
+      "be_matches_manifest": true,
+      "be_size": 228746,
+      "mirror_equal": true
+    },
+    {
+      "rel": "services/Hacos/HacosAgentOrchestratorService.php",
+      "manifest_sha256": "b462b14bccd1def27feb29a936bed3b5f1769f6d234e235309ab3dd044ed0f5c",
+      "api_exists": true,
+      "api_sha256": "b462b14bccd1def27feb29a936bed3b5f1769f6d234e235309ab3dd044ed0f5c",
+      "api_matches_manifest": true,
+      "api_size": 89162,
+      "be_exists": true,
+      "be_sha256": "b462b14bccd1def27feb29a936bed3b5f1769f6d234e235309ab3dd044ed0f5c",
+      "be_matches_manifest": true,
+      "be_size": 89162,
+      "mirror_equal": true
+    },
+    {
+      "rel": "services/Hacos/HacosAgentToolExecutor.php",
+      "manifest_sha256": "81336e4a5e3878fa341554f17ec49bbbbad962194ec8d120faa7ab5e98a67453",
+      "api_exists": true,
+      "api_sha256": "81336e4a5e3878fa341554f17ec49bbbbad962194ec8d120faa7ab5e98a67453",
+      "api_matches_manifest": true,
+      "api_size": 80712,
+      "be_exists": true,
+      "be_sha256": "81336e4a5e3878fa341554f17ec49bbbbad962194ec8d120faa7ab5e98a67453",
+      "be_matches_manifest": true,
+      "be_size": 80712,
+      "mirror_equal": true
+    },
+    {
+      "rel": "services/Hacos/HacosDevWorkspaceService.php",
+      "manifest_sha256": "6a35c19aa500214839650f1f890b03b03abd0635953706777702c74c6333cfa6",
+      "api_exists": true,
+      "api_sha256": "6a35c19aa500214839650f1f890b03b03abd0635953706777702c74c6333cfa6",
+      "api_matches_manifest": true,
+      "api_size": 28778,
+      "be_exists": true,
+      "be_sha256": "6a35c19aa500214839650f1f890b03b03abd0635953706777702c74c6333cfa6",
+      "be_matches_manifest": true,
+      "be_size": 28778,
+      "mirror_equal": true
+    },
+    {
+      "rel": "services/Hacos/HacosKnowledgeAutoSyncService.php",
+      "manifest_sha256": "3f56186c06f81c75101e85bf42d2502a4231a5a80ba0cd51d65d5f7eb612fd83",
+      "api_exists": true,
+      "api_sha256": "3f56186c06f81c75101e85bf42d2502a4231a5a80ba0cd51d65d5f7eb612fd83",
+      "api_matches_manifest": true,
+      "api_size": 56221,
+      "be_exists": true,
+      "be_sha256": "3f56186c06f81c75101e85bf42d2502a4231a5a80ba0cd51d65d5f7eb612fd83",
+      "be_matches_manifest": true,
+      "be_size": 56221,
+      "mirror_equal": true
+    },
+    {
+      "rel": "services/Hacos/HacosKnowledgeService.php",
+      "manifest_sha256": "aa8f893fa716d9bc9bba70927d8bfcadc45a3acf88e8c3cfd40e01712a36a2ea",
+      "api_exists": true,
+      "api_sha256": "aa8f893fa716d9bc9bba70927d8bfcadc45a3acf88e8c3cfd40e01712a36a2ea",
+      "api_matches_manifest": true,
+      "api_size": 100867,
+      "be_exists": true,
+      "be_sha256": "aa8f893fa716d9bc9bba70927d8bfcadc45a3acf88e8c3cfd40e01712a36a2ea",
+      "be_matches_manifest": true,
+      "be_size": 100867,
+      "mirror_equal": true
+    },
+    {
+      "rel": "services/Hacos/HacosReportingAutomationService.php",
+      "manifest_sha256": "7b8053c236bf3f63b28ed0cb749b23cae98e8a1fd357cf19b9fbbf8aa4a30469",
+      "api_exists": true,
+      "api_sha256": "7b8053c236bf3f63b28ed0cb749b23cae98e8a1fd357cf19b9fbbf8aa4a30469",
+      "api_matches_manifest": true,
+      "api_size": 97993,
+      "be_exists": true,
+      "be_sha256": "7b8053c236bf3f63b28ed0cb749b23cae98e8a1fd357cf19b9fbbf8aa4a30469",
+      "be_matches_manifest": true,
+      "be_size": 97993,
+      "mirror_equal": true
+    },
+    {
+      "rel": "services/Hacos/HacosProactiveMonitorService.php",
+      "manifest_sha256": "71382a218819e3a62459ba450f1b4f30a6b65dcd1b8ab4c77d70c399910340da",
+      "api_exists": true,
+      "api_sha256": "71382a218819e3a62459ba450f1b4f30a6b65dcd1b8ab4c77d70c399910340da",
+      "api_matches_manifest": true,
+      "api_size": 49698,
+      "be_exists": true,
+      "be_sha256": "71382a218819e3a62459ba450f1b4f30a6b65dcd1b8ab4c77d70c399910340da",
+      "be_matches_manifest": true,
+      "be_size": 49698,
+      "mirror_equal": true
+    },
+    {
+      "rel": "services/Hacos/HacosAiEmployeeService.php",
+      "manifest_sha256": "1ce8711f8143db9d76fd0c9e926cb88741f693249c5a4034e73d25e3fce642f5",
+      "api_exists": true,
+      "api_sha256": "1ce8711f8143db9d76fd0c9e926cb88741f693249c5a4034e73d25e3fce642f5",
+      "api_matches_manifest": true,
+      "api_size": 50756,
+      "be_exists": true,
+      "be_sha256": "1ce8711f8143db9d76fd0c9e926cb88741f693249c5a4034e73d25e3fce642f5",
+      "be_matches_manifest": true,
+      "be_size": 50756,
+      "mirror_equal": true
+    },
+    {
+      "rel": "services/Hacos/HacosToolRegistryService.php",
+      "manifest_sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "api_exists": true,
+      "api_sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "api_matches_manifest": true,
+      "api_size": 39169,
+      "be_exists": true,
+      "be_sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "be_matches_manifest": true,
+      "be_size": 39169,
+      "mirror_equal": true
+    },
+    {
+      "rel": "services/Hacos/HacosCosExecutionEngine.php",
+      "manifest_sha256": "4492756d58237f394a184a00ec083166077fdc0414154a6df9fcd3662d62c96c",
+      "api_exists": true,
+      "api_sha256": "4492756d58237f394a184a00ec083166077fdc0414154a6df9fcd3662d62c96c",
+      "api_matches_manifest": true,
+      "api_size": 72438,
+      "be_exists": true,
+      "be_sha256": "4492756d58237f394a184a00ec083166077fdc0414154a6df9fcd3662d62c96c",
+      "be_matches_manifest": true,
+      "be_size": 72438,
+      "mirror_equal": true
+    },
+    {
+      "rel": "services/Hacos/HacosGovernanceOpsService.php",
+      "manifest_sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "api_exists": true,
+      "api_sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "api_matches_manifest": true,
+      "api_size": 18149,
+      "be_exists": true,
+      "be_sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "be_matches_manifest": true,
+      "be_size": 18149,
+      "mirror_equal": true
+    },
+    {
+      "rel": "services/Hacos/HacosWorkforceProvisioningService.php",
+      "manifest_sha256": "d32ab062aecc34405826986f4d96797a4b5d038e6314e2c3237c1f2d33473e60",
+      "api_exists": true,
+      "api_sha256": "d32ab062aecc34405826986f4d96797a4b5d038e6314e2c3237c1f2d33473e60",
+      "api_matches_manifest": true,
+      "api_size": 29010,
+      "be_exists": true,
+      "be_sha256": "d32ab062aecc34405826986f4d96797a4b5d038e6314e2c3237c1f2d33473e60",
+      "be_matches_manifest": true,
+      "be_size": 29010,
+      "mirror_equal": true
+    },
+    {
+      "rel": "services/CustomerSupportAssistantService.php",
+      "manifest_sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "api_exists": true,
+      "api_sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "api_matches_manifest": true,
+      "api_size": 57427,
+      "be_exists": true,
+      "be_sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "be_matches_manifest": true,
+      "be_size": 57427,
+      "mirror_equal": true
+    },
+    {
+      "rel": "cron/hacos_worker.php",
+      "manifest_sha256": "675e9b0e854c23575d469688ae142bc8c5099433badab42fbb5c2aa296b48aeb",
+      "api_exists": true,
+      "api_sha256": "675e9b0e854c23575d469688ae142bc8c5099433badab42fbb5c2aa296b48aeb",
+      "api_matches_manifest": true,
+      "api_size": 17810,
+      "be_exists": true,
+      "be_sha256": "675e9b0e854c23575d469688ae142bc8c5099433badab42fbb5c2aa296b48aeb",
+      "be_matches_manifest": true,
+      "be_size": 17810,
+      "mirror_equal": true
+    }
+  ],
+  "departments_total": 13,
+  "department_columns": [
+    "id",
+    "tenant_id",
+    "country_code",
+    "dept_code",
+    "name",
+    "mission",
+    "reporting_line",
+    "head_user_id",
+    "parent_dept_id",
+    "is_independent_oversight",
+    "kpi_summary_json",
+    "display_order",
+    "status",
+    "created_at",
+    "updated_at"
+  ],
+  "department_codes": [
+    "dept_acad",
+    "dept_api",
+    "dept_comp",
+    "dept_cs",
+    "dept_des",
+    "dept_dev",
+    "dept_exec",
+    "dept_fin",
+    "dept_hr",
+    "dept_mkt",
+    "dept_ops",
+    "dept_sales",
+    "dept_tech"
+  ],
+  "employee_tables": {
+    "hacos_ai_employee_permissions": 0,
+    "hacos_ai_employee_tools": 46,
+    "hacos_ai_employees": 30,
+    "hacos_employee_roles": 9,
+    "hacos_employee_transfers": 0,
+    "hacos_human_employees": 0
+  },
+  "employees_total": 30,
+  "employee_columns": [
+    "id",
+    "employee_code",
+    "identity_registry_id",
+    "display_name",
+    "job_title",
+    "tenant_id",
+    "country_code",
+    "department_code",
+    "position_id",
+    "supervisor_user_id",
+    "provider_id",
+    "primary_model_id",
+    "fallback_model_id",
+    "system_instructions",
+    "responsibilities_json",
+    "data_access_scopes_json",
+    "permission_ceiling_json",
+    "budget_daily_usd",
+    "budget_monthly_usd",
+    "daily_request_limit",
+    "monthly_request_limit",
+    "max_tokens_per_run",
+    "max_steps_per_run",
+    "max_concurrent_tasks",
+    "timeout_sec",
+    "retry_limit",
+    "schedule_cron",
+    "approval_required_risk_level",
+    "status",
+    "login_blocked",
+    "created_by_user_id",
+    "created_at",
+    "updated_at"
+  ],
+  "employee_status_counts": {
+    "draft": 1,
+    "active": 29
+  },
+  "employee_dept_counts": {
+    "OPS": {
+      "total": 21,
+      "statuses": {
+        "draft": 1,
+        "active": 20
+      }
+    },
+    "TECH": {
+      "total": 9,
+      "statuses": {
+        "active": 9
+      }
+    }
+  },
+  "employees": [
+    {
+      "id": "aie_c38834386a7e2a",
+      "employee_code": "AI-MEDIA-MXQLYPAN",
+      "display_name": "Kemi Creative Studio AI (MXQLYPAN)",
+      "department_code": "OPS",
+      "status": "draft",
+      "created_at": "2026-12-16 20:54:24",
+      "updated_at": "2026-12-16 20:54:24"
+    },
+    {
+      "id": "aie_cbf5ff07733b43",
+      "employee_code": "AI-MEDIA-MXQLZSKL",
+      "display_name": "Kemi Creative Studio AI (MXQLZSKL)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 20:55:19",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_4b210e919d2952",
+      "employee_code": "AI-MEDIA-MXQM1MZX",
+      "display_name": "Kemi Creative Studio AI (MXQM1MZX)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 20:56:46",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_b18d17706fd821",
+      "employee_code": "AI-MEDIA-MXQM2MDD",
+      "display_name": "Kemi Creative Studio AI (MXQM2MDD)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 20:57:30",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_3fae5ca211a1dc",
+      "employee_code": "AI-MEDIA-MXQM3PWP",
+      "display_name": "Kemi Creative Studio AI (MXQM3PWP)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 20:58:19",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_3a7c4ea0b1d934",
+      "employee_code": "AI-MEDIA-MXQM51Q7",
+      "display_name": "Kemi Creative Studio AI (MXQM51Q7)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 20:59:33",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_239a7f17814be1",
+      "employee_code": "AI-MEDIA-MXQM6RKA",
+      "display_name": "Kemi Creative Studio AI (MXQM6RKA)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 21:00:49",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_82a4ac188be329",
+      "employee_code": "AI-MEDIA-MXQM8NN2",
+      "display_name": "Kemi Creative Studio AI (MXQM8NN2)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 21:02:13",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_6eb85a30506f09",
+      "employee_code": "AI-MEDIA-MXQMBJJA",
+      "display_name": "Kemi Creative Studio AI (MXQMBJJA)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 21:04:19",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_f29b2a1d316410",
+      "employee_code": "AI-MEDIA-MXQMF2NK",
+      "display_name": "Kemi Creative Studio AI (MXQMF2NK)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 21:07:13",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_ccf2163d4b2276",
+      "employee_code": "AI-OPS-MXQLVHDK",
+      "display_name": "Amina OPS Analyst AI (MXQLVHDK)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 20:52:11",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_87bf75b6eb8eba",
+      "employee_code": "AI-OPS-MXQLYPAN",
+      "display_name": "Amina OPS Analyst AI (MXQLYPAN)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 20:54:23",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_150e184ac2aa93",
+      "employee_code": "AI-OPS-MXQLZSKL",
+      "display_name": "Amina OPS Analyst AI (MXQLZSKL)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 20:55:19",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_651a6d643a5741",
+      "employee_code": "AI-OPS-MXQM1MZX",
+      "display_name": "Amina OPS Analyst AI (MXQM1MZX)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 20:56:45",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_23c0554e9c02bd",
+      "employee_code": "AI-OPS-MXQM2MDD",
+      "display_name": "Amina OPS Analyst AI (MXQM2MDD)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 20:57:29",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_d1f24c6864682e",
+      "employee_code": "AI-OPS-MXQM3PWP",
+      "display_name": "Amina OPS Analyst AI (MXQM3PWP)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 20:58:18",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_0da6f4b5f895a0",
+      "employee_code": "AI-OPS-MXQM51Q7",
+      "display_name": "Amina OPS Analyst AI (MXQM51Q7)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 20:59:33",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_3ed05436f8b2a8",
+      "employee_code": "AI-OPS-MXQM6RKA",
+      "display_name": "Amina OPS Analyst AI (MXQM6RKA)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 21:00:48",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_daaf716dd48e74",
+      "employee_code": "AI-OPS-MXQM8NN2",
+      "display_name": "Amina OPS Analyst AI (MXQM8NN2)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 21:02:13",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_bab3b2fda25b45",
+      "employee_code": "AI-OPS-MXQMBJJA",
+      "display_name": "Amina OPS Analyst AI (MXQMBJJA)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 21:04:19",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_ccb327131357f2",
+      "employee_code": "AI-OPS-MXQMF2NK",
+      "display_name": "Amina OPS Analyst AI (MXQMF2NK)",
+      "department_code": "OPS",
+      "status": "active",
+      "created_at": "2026-12-16 21:07:13",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_c43ea32f8b1280",
+      "employee_code": "AI-TECH-MXQLZSKL",
+      "display_name": "Tunde TECH QA AI (MXQLZSKL)",
+      "department_code": "TECH",
+      "status": "active",
+      "created_at": "2026-12-16 20:55:19",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_f9ee930a729780",
+      "employee_code": "AI-TECH-MXQM1MZX",
+      "display_name": "Tunde TECH QA AI (MXQM1MZX)",
+      "department_code": "TECH",
+      "status": "active",
+      "created_at": "2026-12-16 20:56:46",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_63d0f993f79b3f",
+      "employee_code": "AI-TECH-MXQM2MDD",
+      "display_name": "Tunde TECH QA AI (MXQM2MDD)",
+      "department_code": "TECH",
+      "status": "active",
+      "created_at": "2026-12-16 20:57:30",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_2760e8a0e4770b",
+      "employee_code": "AI-TECH-MXQM3PWP",
+      "display_name": "Tunde TECH QA AI (MXQM3PWP)",
+      "department_code": "TECH",
+      "status": "active",
+      "created_at": "2026-12-16 20:58:28",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_62a3c55c3c570b",
+      "employee_code": "AI-TECH-MXQM51Q7",
+      "display_name": "Tunde TECH QA AI (MXQM51Q7)",
+      "department_code": "TECH",
+      "status": "active",
+      "created_at": "2026-12-16 20:59:34",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_601fa9122d38fa",
+      "employee_code": "AI-TECH-MXQM6RKA",
+      "display_name": "Tunde TECH QA AI (MXQM6RKA)",
+      "department_code": "TECH",
+      "status": "active",
+      "created_at": "2026-12-16 21:00:50",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_5088d436325cae",
+      "employee_code": "AI-TECH-MXQM8NN2",
+      "display_name": "Tunde TECH QA AI (MXQM8NN2)",
+      "department_code": "TECH",
+      "status": "active",
+      "created_at": "2026-12-16 21:02:14",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_75acf1c5842a6b",
+      "employee_code": "AI-TECH-MXQMBJJA",
+      "display_name": "Tunde TECH QA AI (MXQMBJJA)",
+      "department_code": "TECH",
+      "status": "active",
+      "created_at": "2026-12-16 21:04:19",
+      "updated_at": "2026-12-17 17:53:18"
+    },
+    {
+      "id": "aie_76eb35a2d179bc",
+      "employee_code": "AI-TECH-MXQMF2NK",
+      "display_name": "Tunde TECH QA AI (MXQMF2NK)",
+      "department_code": "TECH",
+      "status": "active",
+      "created_at": "2026-12-16 21:07:14",
+      "updated_at": "2026-12-17 17:53:18"
+    }
+  ],
+  "backup_file_count": 58,
+  "backup_files": [
+    {
+      "rel": "phase6_20261223/api__HacosReportingAutomationService.php",
+      "size": 77277
+    },
+    {
+      "rel": "phase6_20261223/backend__HacosReportingAutomationService.php",
+      "size": 77277
+    },
+    {
+      "rel": "staging-phase6-20261223201943/backend/cron/hacos_worker.php",
+      "size": 16715
+    },
+    {
+      "rel": "staging-phase6-20261223201943/backend/services/Hacos/HacosKnowledgeAutoSyncService.php",
+      "size": 34796
+    },
+    {
+      "rel": "staging-phase6-20261223201943/backend/services/Hacos/HacosReportingAutomationService.php",
+      "size": 97797
+    },
+    {
+      "rel": "staging-phase6-20261223201943/backend/services/Hacos/AiProviderGateway.php",
+      "size": 60917
+    },
+    {
+      "rel": "staging-phase6-20261223201943/backend/services/Hacos/HacosKnowledgeService.php",
+      "size": 98746
+    },
+    {
+      "rel": "staging-phase6-20261223201943/backend/services/Hacos/HacosCosResponseEngine.php",
+      "size": 162463
+    },
+    {
+      "rel": "staging-phase6-20261223201943/backend/services/Hacos/HacosCommandCentreService.php",
+      "size": 181225
+    },
+    {
+      "rel": "staging-phase6-20261223201943/backend/services/Hacos/Adapters/OpenAiCompatibleAdapter.php",
+      "size": 10212
+    },
+    {
+      "rel": "staging-phase6-20261223201943/api/cron/hacos_worker.php",
+      "size": 16715
+    },
+    {
+      "rel": "staging-phase6-20261223201943/api/services/Hacos/HacosKnowledgeAutoSyncService.php",
+      "size": 34796
+    },
+    {
+      "rel": "staging-phase6-20261223201943/api/services/Hacos/HacosReportingAutomationService.php",
+      "size": 97797
+    },
+    {
+      "rel": "staging-phase6-20261223201943/api/services/Hacos/AiProviderGateway.php",
+      "size": 60917
+    },
+    {
+      "rel": "staging-phase6-20261223201943/api/services/Hacos/HacosKnowledgeService.php",
+      "size": 98746
+    },
+    {
+      "rel": "staging-phase6-20261223201943/api/services/Hacos/HacosCosResponseEngine.php",
+      "size": 162463
+    },
+    {
+      "rel": "staging-phase6-20261223201943/api/services/Hacos/HacosCommandCentreService.php",
+      "size": 181225
+    },
+    {
+      "rel": "staging-phase6-20261223201943/api/services/Hacos/Adapters/OpenAiCompatibleAdapter.php",
+      "size": 10212
+    },
+    {
+      "rel": "staging-phase6-20261223201943/BACKUP_MANIFEST.json",
+      "size": 3536
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__services__FulfilmentRouterService.php",
+      "size": 81498
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__services__ResultDocumentService.php",
+      "size": 175341
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__services__PinSecurityService.php",
+      "size": 34171
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__services__Hacos__HacosCommandCentreService.php",
+      "size": 162652
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/manifest.json",
+      "size": 9574
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__controllers__WalletController.php",
+      "size": 249545
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__controllers__AdditionalServicesController.php",
+      "size": 296312
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__services__Hacos__HacosAiEmployeeService.php",
+      "size": 44375
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__core__Router.php",
+      "size": 3612
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__controllers__NecoNceeController.php",
+      "size": 265820
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__core__SchemaSync.php",
+      "size": 811085
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__controllers__PrintingController.php",
+      "size": 116069
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__services__Hacos__HacosKnowledgeService.php",
+      "size": 98720
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__core__Security.php",
+      "size": 31987
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__core__Response.php",
+      "size": 6217
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__services__CustomerSupportAssistantService.php.pre_bal_fix",
+      "size": 57232
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__services__Hacos__HacosDeveloperPricingService.php",
+      "size": 19957
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__services__AdminOpsWalletService.php",
+      "size": 86442
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__services__ManualCostAndAuditService.php",
+      "size": 48770
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__services__CustomerSupportAssistantService.php",
+      "size": 56891
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__adapters__verification__TheGreenDomeAdapter.php",
+      "size": 62996
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__services__EmailService.php",
+      "size": 140417
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__controllers__HacosCommandCentreController.php",
+      "size": 6424
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__controllers__SupportController.php",
+      "size": 37535
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__services__Hacos__HacosToolRegistryService.php",
+      "size": 28253
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__controllers__VerificationController.php",
+      "size": 207899
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__services__SecurityControlService.php",
+      "size": 55489
+    },
+    {
+      "rel": "staging-ent-20261219-uapi/api__adapters__verification__TwoSureVerifyAdapter.php",
+      "size": 124491
+    },
+    {
+      "rel": "staging-hocos-full-20261219/api__services__Hacos__HacosCommandCentreService.php",
+      "size": 162927
+    },
+    {
+      "rel": "staging-hocos-full-20261219/api__services__Hacos__HacosAiEmployeeService.php",
+      "size": 45380
+    },
+    {
+      "rel": "staging-hocos-full-20261219/api__services__Hacos__HacosKnowledgeService.php",
+      "size": 98749
+    },
+    {
+      "rel": "staging-hocos-full-20261219/api__cron__hacos_worker.php",
+      "size": 16242
+    },
+    {
+      "rel": "staging-hocos-full-20261219/api__services__Hacos__HacosToolRegistryService.php",
+      "size": 28655
+    },
+    {
+      "rel": "20261219_ent_upgrade/index.html",
+      "size": 21424
+    },
+    {
+      "rel": "20261219_ent_upgrade/backend__services__CustomerSupportAssistantService.php",
+      "size": 56891
+    },
+    {
+      "rel": "20261219_ent_upgrade/backend__services__Hacos__HacosCosResponseEngine.php",
+      "size": 162463
+    },
+    {
+      "rel": "20261219_ent_upgrade/api__services__CustomerSupportAssistantService.php",
+      "size": 56891
+    },
+    {
+      "rel": "20261219_ent_upgrade/db_snapshot.json",
+      "size": 79465
+    },
+    {
+      "rel": "20261219_ent_upgrade/api__services__Hacos__HacosCosResponseEngine.php",
+      "size": 162463
+    }
+  ],
+  "backup_sensitive_filename_hits": [],
+  "backup_manifest_keys": [
+    "backup_dir",
+    "created_at_utc",
+    "files"
+  ],
+  "backup_hash_check": {
+    "manifest_found": true,
+    "total": 16,
+    "matched": 0,
+    "mismatched": [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "10",
+      "11",
+      "12",
+      "13",
+      "14",
+      "15"
+    ]
+  },
+  "sample_php_backup_rel": "staging-phase6-20261223201943/backend/cron/hacos_worker.php",
+  "staging_htaccess_exists": true,
+  "staging_htaccess_content": "# HambakTech Clean Single Page Application (SPA) & API Configuration\nDirectoryIndex index.html index.php\nOptions -Indexes +FollowSymLinks\n\n<IfModule mod_mime.c>\n    AddType application/vnd.android.package-archive .apk\n    AddType application/manifest+json .webmanifest\n</IfModule>\n\n<IfModule mod_rewrite.c>\n    RewriteEngine On\n    RewriteBase /\n\n    # Security Headers & PWA/APK Cache Discipline\n    <IfModule mod_headers.c>\n        Header always set X-Content-Type-Options \"nosniff\"\n        Header always set X-Frame-Options \"SAMEORIGIN\"\n        Header always set X-XSS-Protection \"1; mode=block\"\n        Header always set Referrer-Policy \"strict-origin-when-cross-origin\"\n        Header always set Strict-Transport-Security \"max-age=15768000; includeSubDomains\" env=HTTPS\n        <FilesMatch \"\\.(html|htm)$\">\n            Header set Cache-Control \"no-cache, no-store, must-revalidate\"\n            Header set Pragma \"no-cache\"\n            Header set Expires 0\n        </FilesMatch>\n        <FilesMatch \"^(sw\\.js|registerSW\\.js|manifest\\.webmanifest|app-version\\.json)$\">\n            Header set Cache-Control \"no-cache, no-store, must-revalidate\"\n            Header set Pragma \"no-cache\"\n            Header set Expires 0\n        </FilesMatch>\n        <If \"%{REQUEST_URI} =~ m#^/assets/.*\\.(js|css|woff2?)$#\">\n            Header set Cache-Control \"public, max-age=31536000, immutable\"\n        </If>\n    </IfModule>\n\n    # Enforce HTTPS across portal, API, PWA and APK downloads\n    RewriteCond %{HTTPS} !=on\n    RewriteCond %{REQUEST_URI} !^/\\.well-known/\n    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [NE,QSA,R=301,L]\n\n    # Forward Authorization header for Bearer / Basic tokens\n    SetEnvIf Authorization \"(.*)\" HTTP_AUTHORIZATION=$1\n    RewriteCond %{HTTP:Authorization} ^(.*)\n    RewriteRule .* - [e=HTTP_AUTHORIZATION:%1]\n\n    # Block direct access to protected server assets, archives, configs, and sensitive files (preserve .well-known)\n    RewriteRule ^\\.(?!well-known/)(.*)$ - [F,L]\n    RewriteRule (^|/)error_log$ - [F,L]\n    RewriteRule (^|/)(php\\.ini|\\.user\\.ini)$ - [F,L,NC]\n    RewriteRule (^|/)(run_setup|migrate|sync_legacy_users|backup|install|seed)\\.php$ - [F,L]\n    RewriteRule ^(database|backend|logs|config|storage|storage_staging|\\.env) - [F,L]\n    RewriteRule ^assets/aistudio/(Paste_.*|.*\\.(pdf|txt|md|log|json|tar|gz|zip))$ - [F,L,NC]\n    RewriteRule ^uploads/.*\\.(php|phtml|php[3-8]|phps|pht|phar|cgi|pl|sh|py)$ - [F,L,NC]\n    RewriteRule \\.(zip|tar|tar\\.gz|tgz|gz|sql|sql\\.enc|enc|lock|md|log|sh|bak|prev_backup|tmp|temp|old|orig|py|ts|tsx|jks|keystore)$ - [F,L,NC]\n\n    # 1. API Route Handling (PHP Backend)\n    RewriteCond %{REQUEST_FILENAME} !-f\n    RewriteRule ^api/(.*)$ api/index.php [QSA,L]\n    RewriteRule ^api$ api/index.php [QSA,L]\n\n    # 2. Existing physical files (assets, images, PWA files, signed APK downloads, etc.)\n    RewriteCond %{REQUEST_FILENAME} -f\n    RewriteRule ^ - [L]\n\n    # 3. Direct route mapping preserving query parameters BEFORE hash fragment for payment callbacks\n    RewriteCond %{QUERY_STRING} .+\n    RewriteRule ^admin/?$ /?%{QUERY_STRING}#admin [NE,R=302,L]\n    RewriteCond %{QUERY_STRING} .+\n    RewriteRule ^(portal|customer|dashboard)/?$ /?%{QUERY_STRING}#portal [NE,R=302,L]\n    RewriteRule ^admin/?$ /#admin [NE,R=302,L]\n    RewriteRule ^portal/?$ /#portal [NE,R=302,L]\n    RewriteRule ^customer/?$ /#portal [NE,R=302,L]\n    RewriteRule ^dashboard/?$ /#portal [NE,R=302,L]\n\n    # 4. SPA Client Fallback: Any non-existing file or folder routes to index.html (never mask missing /assets/ or /downloads/)\n    RewriteCond %{REQUEST_URI} !^/assets/\n    RewriteCond %{REQUEST_URI} !^/downloads/\n    RewriteCond %{REQUEST_FILENAME} !-f\n    RewriteCond %{REQUEST_FILENAME} !-d\n    RewriteRule ^ index.html [L]\n</IfModule>\n\n# php -- BEGIN cPanel-generated handler, do not edit\n# Set the \u201cea-php83\u201d package as the default \u201cPHP\u201d programming language.\n<IfModule mime_module>\n  AddHandler application/x-httpd-ea-php83 .php .php8 .phtml\n</IfModule>\n# php -- END cPanel-generated handler, do not edit\n",
+  "backup_htaccess_exists": false,
+  "backup_htaccess_content": null,
+  "backup_phase6_htaccess_exists": false,
+  "flagged_documents": [
+    {
+      "id": "hkd_bb4e1a46d7a002ec",
+      "doc_code": "HOCOS-16",
+      "title": "16 \u2014 Future Development & Provider Integration Guidelines",
+      "department_code": "DEV",
+      "classification": "internal",
+      "audience_scope": "internal_staff",
+      "lifecycle_status": "published",
+      "prompt_injection_flagged": 1,
+      "injection_findings_json": "[{\"match\": \"bypass CEO \", \"pattern\": \"override_governance\"}]",
+      "updated_at": "2026-12-23 20:23:57"
+    },
+    {
+      "id": "hkd_e23cd9e0679b3be3",
+      "doc_code": "KB-LRN-20261217-6B4F",
+      "title": "AC1 Staging NIN Slip Reconciliation Rule",
+      "department_code": "OPS",
+      "classification": "internal",
+      "audience_scope": "internal_staff",
+      "lifecycle_status": "archived",
+      "prompt_injection_flagged": 1,
+      "injection_findings_json": null,
+      "updated_at": "2026-12-17 17:56:48"
+    },
+    {
+      "id": "hkd_10bc654a537c01b3",
+      "doc_code": "KB-LRN-20261217-CDC3",
+      "title": "AC1 Staging NIN Slip Reconciliation Rule",
+      "department_code": "OPS",
+      "classification": "internal",
+      "audience_scope": "internal_staff",
+      "lifecycle_status": "archived",
+      "prompt_injection_flagged": 1,
+      "injection_findings_json": null,
+      "updated_at": "2026-12-17 17:54:32"
+    }
+  ],
+  "readiness_counts": {
+    "kb_docs_total": 65,
+    "kb_docs_published": 63,
+    "kb_chunks_total": 1042,
+    "pending_approvals": 0,
+    "dept_tasks_total": 4,
+    "project_tasks_total": 19,
+    "staging_kb_md_files": 40
+  },
+  "unauth_backup_http_tests": [
+    {
+      "url": "https://staging.hambaktech.com.ng/.deploy_backups/",
+      "http_status": 403,
+      "content_type": "text/html",
+      "is_spa_html": false,
+      "is_dir_listing": false,
+      "is_json_manifest": false,
+      "is_php_source": false
+    },
+    {
+      "url": "https://staging.hambaktech.com.ng/.deploy_backups/staging-phase6-20261223201943/",
+      "http_status": 403,
+      "content_type": "text/html",
+      "is_spa_html": false,
+      "is_dir_listing": false,
+      "is_json_manifest": false,
+      "is_php_source": false
+    },
+    {
+      "url": "https://staging.hambaktech.com.ng/.deploy_backups/staging-phase6-20261223201943/BACKUP_MANIFEST.json",
+      "http_status": 403,
+      "content_type": "text/html",
+      "is_spa_html": false,
+      "is_dir_listing": false,
+      "is_json_manifest": false,
+      "is_php_source": false
+    },
+    {
+      "url": "https://staging.hambaktech.com.ng/.deploy_backups/staging-phase6-20261223201943/backend/cron/hacos_worker.php",
+      "http_status": 403,
+      "content_type": "text/html",
+      "is_spa_html": false,
+      "is_dir_listing": false,
+      "is_json_manifest": false,
+      "is_php_source": false
+    }
+  ],
+  "leftover_probes": []
+}

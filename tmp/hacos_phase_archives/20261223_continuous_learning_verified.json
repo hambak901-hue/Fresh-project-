@@ -1,0 +1,91 @@
+{
+    "status": "OK",
+    "php_version": "8.3.38",
+    "server_time_utc": "2026-12-23 21:44:48",
+    "knowledge_service_parse_ok": true,
+    "knowledge_service_parse_err": null,
+    "api_sha256": "b9654e0bb182d79b27c305f267d0e3fd39e32c452e2dbeb2a2669f14aaca475d",
+    "backend_sha256": "b9654e0bb182d79b27c305f267d0e3fd39e32c452e2dbeb2a2669f14aaca475d",
+    "mirror_equal": true,
+    "worker_heartbeat": null,
+    "worker_meta": [],
+    "hocos_16": {
+        "doc_code": "HOCOS-16",
+        "lifecycle_status": "published",
+        "prompt_injection_flagged": 0
+    },
+    "redaction_patterns_passed": 15,
+    "redaction_patterns_total": 15,
+    "redaction_details": {
+        "email": {
+            "ok": true,
+            "output": "Contact [REDACTED_EMAIL] now"
+        },
+        "phone_intl": {
+            "ok": true,
+            "output": "Call [REDACTED_PHONE] now"
+        },
+        "phone_local": {
+            "ok": true,
+            "output": "Call [REDACTED_PHONE] now"
+        },
+        "openai_sk_proj": {
+            "ok": true,
+            "output": "Key [REDACTED_SECRET_KEY]"
+        },
+        "stripe_sk_live": {
+            "ok": true,
+            "output": "Key [REDACTED_SECRET_KEY]"
+        },
+        "paystack_pk_live": {
+            "ok": true,
+            "output": "Key [REDACTED_SECRET_KEY]"
+        },
+        "flw_sec": {
+            "ok": true,
+            "output": "Key [REDACTED_SECRET_KEY]"
+        },
+        "bearer": {
+            "ok": true,
+            "output": "Authorization: Bearer [REDACTED_TOKEN]"
+        },
+        "nin_labeled": {
+            "ok": true,
+            "output": "Customer NIN: [REDACTED_ID] verified"
+        },
+        "bvn_labeled": {
+            "ok": true,
+            "output": "Customer BVN: [REDACTED_ID] verified"
+        },
+        "account_labeled": {
+            "ok": true,
+            "output": "Refund acct: [REDACTED_ACCOUNT] done"
+        },
+        "password_kv": {
+            "ok": true,
+            "output": "DB password=[REDACTED_SECRET]"
+        },
+        "aws_key": {
+            "ok": true,
+            "output": "AWS [REDACTED_SECRET_KEY]"
+        },
+        "ghp_token": {
+            "ok": true,
+            "output": "[REDACTED_SECRET_KEY]"
+        },
+        "card_number": {
+            "ok": true,
+            "output": "Card [REDACTED_CARD] used"
+        }
+    },
+    "continuous_learning_lifecycle": {
+        "offline_capture_pending_approval": true,
+        "pii_and_secret_redacted": true,
+        "duplicate_conflict_detected": true,
+        "malicious_lesson_flagged_and_stripped": true,
+        "pending_hidden_from_rag": true,
+        "approved_visible_in_rag": true,
+        "withdrawn_removed_from_rag": true
+    },
+    "continuous_learning_all_pass": true
+}

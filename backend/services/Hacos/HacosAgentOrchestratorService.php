@@ -1421,6 +1421,8 @@ final class HacosAgentOrchestratorService
         return in_array($code, [
             'AI_INSUFFICIENT_CREDITS',
             'AI_SPENDING_LIMIT_REACHED',
+            'AI_INVALID_PROJECT_CONFIG',
+            'AI_AUTH_ERROR',
             'AI_RATE_LIMITED',
             'AI_CIRCUIT_OPEN',
             'CIRCUIT_OPEN_OR_RATE_LIMITED',
@@ -1522,9 +1524,9 @@ final class HacosAgentOrchestratorService
         try {
             $payload = json_encode(array_merge($summary, ['recorded_at_utc' => gmdate('c')]), JSON_UNESCAPED_SLASHES) ?: '{}';
             $db->execute(
-                'INSERT INTO system_settings (id, setting_key, setting_value, setting_group, description, updated_at)
+                'INSERT INTO system_settings (id, setting_key, setting_value, category, description, updated_at)
                  VALUES (:id, "hacos_agent_worker_last_run", :v, "hacos", "Latest background AI agent worker run state", NOW())
-                 ON DUPLICATE KEY UPDATE setting_value = :v2, updated_at = NOW()',
+                 ON DUPLICATE KEY UPDATE setting_value = :v2, category = "hacos", updated_at = NOW()',
                 ['id' => Security::generateUuid(), 'v' => $payload, 'v2' => $payload]
             );
         } catch (Throwable) {
@@ -1572,25 +1574,56 @@ final class HacosAgentOrchestratorService
 
         $providerRow = null;
         try {
-            $providerRow = $db->fetchOne('SELECT id, provider_code, rpm_limit FROM hacos_ai_providers WHERE provider_code = "OPENAI_PROD" AND status = "active" LIMIT 1');
+            $providerRow = $db->fetchOne(
+                'SELECT p.id, p.provider_code, p.rpm_limit, p.health_status,
+                        c.circuit_state, c.last_error_code, c.last_error_message
+                 FROM hacos_ai_providers p
+                 INNER JOIN hacos_ai_models m ON m.provider_id = p.id
+                 LEFT JOIN hacos_ai_provider_circuits c ON c.provider_id = p.id
+                 WHERE p.status = "active" AND m.status = "active" AND m.category = "text"
+                   AND LOWER(p.vendor_type) NOT IN ("mock", "mock_sandbox", "sandbox")
+                   AND UPPER(p.provider_code) NOT LIKE "STAGING_SANDBOX_%"
+                 ORDER BY (p.health_status = "healthy") DESC, (p.provider_code = "OPENAI_PROD") DESC
+                 LIMIT 1'
+            );
         } catch (Throwable) {
         }
-        if ($providerRow) {
-            $gate = AiProviderGateway::inspectCircuitAndRateLimit(
-                $db,
-                (string)$providerRow['id'],
-                (int)($providerRow['rpm_limit'] ?? 60),
-                (string)$providerRow['provider_code']
-            );
-            if (empty($gate['allowed'])) {
-                $gateCode = (string)($gate['error_code'] ?? 'AI_CIRCUIT_OPEN');
-                if (in_array($gateCode, ['AI_INSUFFICIENT_CREDITS', 'AI_SPENDING_LIMIT_REACHED', 'AI_AUTH_ERROR'], true)) {
-                    $summary['provider_gate'] = $gateCode;
-                    $summary['paused_reason'] = (string)($gate['message'] ?? 'Provider unavailable.');
-                    self::recordWorkerRunState($db, $summary);
-                    return $summary;
-                }
+        if (!$providerRow) {
+            $summary['provider_gate'] = 'AI_NO_ACTIVE_TEXT_PROVIDER';
+            $summary['paused_reason'] = 'No active non-mock text AI provider is configured; queued tasks remain preserved.';
+            self::recordWorkerRunState($db, $summary);
+            return $summary;
+        }
+        $gate = AiProviderGateway::inspectCircuitAndRateLimit(
+            $db,
+            (string)$providerRow['id'],
+            (int)($providerRow['rpm_limit'] ?? 60),
+            (string)$providerRow['provider_code']
+        );
+        if (empty($gate['allowed'])) {
+            $gateCode = (string)($gate['error_code'] ?? 'AI_CIRCUIT_OPEN');
+            if (in_array($gateCode, ['AI_INSUFFICIENT_CREDITS', 'AI_SPENDING_LIMIT_REACHED', 'AI_INVALID_PROJECT_CONFIG', 'AI_AUTH_ERROR'], true)) {
+                $summary['provider_gate'] = $gateCode;
+                $summary['paused_reason'] = (string)($gate['message'] ?? 'Provider unavailable.');
+                self::recordWorkerRunState($db, $summary);
+                return $summary;
             }
+        }
+        $pHealth = strtolower(trim((string)($providerRow['health_status'] ?? 'unknown')));
+        $cState = strtolower(trim((string)($providerRow['circuit_state'] ?? 'closed')));
+        $lastErrCode = strtoupper(trim((string)($providerRow['last_error_code'] ?? '')));
+        if ($pHealth === 'unhealthy' || ($cState === 'half_open' && self::isProviderPauseErrorCode($lastErrCode))) {
+            $pauseCode = self::isProviderPauseErrorCode($lastErrCode) ? $lastErrCode : 'AI_PROVIDER_UNHEALTHY';
+            $summary['provider_gate'] = $pauseCode;
+            $summary['paused_reason'] = sprintf(
+                'Provider %s is %s (circuit=%s, last_error=%s); unattended worker paused until health check recovers.',
+                (string)$providerRow['provider_code'],
+                $pHealth,
+                $cState,
+                $lastErrCode !== '' ? $lastErrCode : 'none'
+            );
+            self::recordWorkerRunState($db, $summary);
+            return $summary;
         }
 
         $candidates = $db->fetchAll(

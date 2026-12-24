@@ -1,0 +1,226 @@
+{
+  "generated_at_utc": "2026-12-23T22:18:00.135940Z",
+  "production_mode": "STRICT_READ_ONLY",
+  "files": [
+    {
+      "file": "config/database.php",
+      "local_sha256": "f4c7e1d1a6534fa488a11a044185864702d5d3214f10c229bfdba229d69cc0c3",
+      "staging_api_sha256": "f4c7e1d1a6534fa488a11a044185864702d5d3214f10c229bfdba229d69cc0c3",
+      "staging_backend_sha256": "f4c7e1d1a6534fa488a11a044185864702d5d3214f10c229bfdba229d69cc0c3",
+      "prod_api_sha256": "f6ec1e8c4f37f5addec20e18c1a525de09dc178d04e108768b28b458587bd8f8",
+      "prod_backend_sha256": "f6ec1e8c4f37f5addec20e18c1a525de09dc178d04e108768b28b458587bd8f8",
+      "classification": "required_shared_code_update",
+      "staging_synced": true,
+      "prod_matches_target": false
+    },
+    {
+      "file": "cron/hacos_worker.php",
+      "local_sha256": "252e2bf3a66607adcd5ddcf80082a6c7311f8d3eeb77293c033a6d93fb461368",
+      "staging_api_sha256": "252e2bf3a66607adcd5ddcf80082a6c7311f8d3eeb77293c033a6d93fb461368",
+      "staging_backend_sha256": "252e2bf3a66607adcd5ddcf80082a6c7311f8d3eeb77293c033a6d93fb461368",
+      "prod_api_sha256": "f49b170dfb8f822c5e89bacdf6876bb885579cb897da1341fb4a1ef44eb8400a",
+      "prod_backend_sha256": "3eaf68e17b0911ee2114363187b6cbfe170e5cc8922c36e8eb80267b9776f102",
+      "classification": "prod_internal_drift",
+      "staging_synced": true,
+      "prod_matches_target": false
+    },
+    {
+      "file": "services/Hacos/AiProviderGateway.php",
+      "local_sha256": "b7777d66dc6c4a8aa24698593247dc1872c3dc02f66e5f1a31a41283b9f20165",
+      "staging_api_sha256": "b7777d66dc6c4a8aa24698593247dc1872c3dc02f66e5f1a31a41283b9f20165",
+      "staging_backend_sha256": "b7777d66dc6c4a8aa24698593247dc1872c3dc02f66e5f1a31a41283b9f20165",
+      "prod_api_sha256": "3984118401dbaf216b0d2bc7d399769f02a4a2e4c5093564ae53596b64a59b72",
+      "prod_backend_sha256": "0225dcaf5f9f27faefcb2ae583d1ce66a4614625fa1a224c54328e39383f95b6",
+      "classification": "prod_internal_drift",
+      "staging_synced": true,
+      "prod_matches_target": false
+    },
+    {
+      "file": "services/Hacos/Adapters/OpenAiCompatibleAdapter.php",
+      "local_sha256": "663d3371f6d937d34ffb5c0c45aa9f86f127db22587a29c31a4fd7e480aeadc5",
+      "staging_api_sha256": "663d3371f6d937d34ffb5c0c45aa9f86f127db22587a29c31a4fd7e480aeadc5",
+      "staging_backend_sha256": "663d3371f6d937d34ffb5c0c45aa9f86f127db22587a29c31a4fd7e480aeadc5",
+      "prod_api_sha256": "08758eef3e534bfccf34454c3ba152299ea014531e66e888994925041371e665",
+      "prod_backend_sha256": "08758eef3e534bfccf34454c3ba152299ea014531e66e888994925041371e665",
+      "classification": "required_shared_code_update",
+      "staging_synced": true,
+      "prod_matches_target": false
+    },
+    {
+      "file": "services/CustomerSupportAssistantService.php",
+      "local_sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "staging_api_sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "staging_backend_sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "prod_api_sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "prod_backend_sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "classification": "exact_match",
+      "staging_synced": true,
+      "prod_matches_target": true
+    },
+    {
+      "file": "services/Hacos/HacosAgentOrchestratorService.php",
+      "local_sha256": "5459e13b582760ac4c3a633889f6d2183b6c33a94dd15fbabcb5fa1e94012e67",
+      "staging_api_sha256": "5459e13b582760ac4c3a633889f6d2183b6c33a94dd15fbabcb5fa1e94012e67",
+      "staging_backend_sha256": "5459e13b582760ac4c3a633889f6d2183b6c33a94dd15fbabcb5fa1e94012e67",
+      "prod_api_sha256": "05e7a0bf177005e14779ddc8fbe36b03100c60025ff8f5d3f9d573e20ad0e432",
+      "prod_backend_sha256": "05e7a0bf177005e14779ddc8fbe36b03100c60025ff8f5d3f9d573e20ad0e432",
+      "classification": "required_shared_code_update",
+      "staging_synced": true,
+      "prod_matches_target": false
+    },
+    {
+      "file": "services/Hacos/HacosAgentToolExecutor.php",
+      "local_sha256": "81336e4a5e3878fa341554f17ec49bbbbad962194ec8d120faa7ab5e98a67453",
+      "staging_api_sha256": "81336e4a5e3878fa341554f17ec49bbbbad962194ec8d120faa7ab5e98a67453",
+      "staging_backend_sha256": "81336e4a5e3878fa341554f17ec49bbbbad962194ec8d120faa7ab5e98a67453",
+      "prod_api_sha256": "d838a5c1df81e3c12a37ac90a2135c863379a85ea27d9486cefe4cb2c87e091d",
+      "prod_backend_sha256": null,
+      "classification": "prod_internal_drift",
+      "staging_synced": true,
+      "prod_matches_target": false
+    },
+    {
+      "file": "services/Hacos/HacosAiEmployeeService.php",
+      "local_sha256": "1ce8711f8143db9d76fd0c9e926cb88741f693249c5a4034e73d25e3fce642f5",
+      "staging_api_sha256": "1ce8711f8143db9d76fd0c9e926cb88741f693249c5a4034e73d25e3fce642f5",
+      "staging_backend_sha256": "1ce8711f8143db9d76fd0c9e926cb88741f693249c5a4034e73d25e3fce642f5",
+      "prod_api_sha256": "339791520b26cd03d9a07d577fd66fa6ea30ea134ba1141bb54b68c3e31cb4ad",
+      "prod_backend_sha256": "1ce8711f8143db9d76fd0c9e926cb88741f693249c5a4034e73d25e3fce642f5",
+      "classification": "prod_internal_drift",
+      "staging_synced": true,
+      "prod_matches_target": false
+    },
+    {
+      "file": "services/Hacos/HacosBudgetUsageService.php",
+      "local_sha256": "a5dfa79e1cab2ace42a99ac9b4e53c87815c1b6b89e05e535a6c72805b62c718",
+      "staging_api_sha256": "a5dfa79e1cab2ace42a99ac9b4e53c87815c1b6b89e05e535a6c72805b62c718",
+      "staging_backend_sha256": "a5dfa79e1cab2ace42a99ac9b4e53c87815c1b6b89e05e535a6c72805b62c718",
+      "prod_api_sha256": "95b6e8dbf9f70fac0533313189d5f8a14113acff58bcc479b6cdb51ce2b255a0",
+      "prod_backend_sha256": "95b6e8dbf9f70fac0533313189d5f8a14113acff58bcc479b6cdb51ce2b255a0",
+      "classification": "required_shared_code_update",
+      "staging_synced": true,
+      "prod_matches_target": false
+    },
+    {
+      "file": "services/Hacos/HacosCommandCentreService.php",
+      "local_sha256": "a7f2f766a33a6cfa733fdaf39ae9f8aba3f94969b5594564ae1c3c56454c542d",
+      "staging_api_sha256": "a7f2f766a33a6cfa733fdaf39ae9f8aba3f94969b5594564ae1c3c56454c542d",
+      "staging_backend_sha256": "a7f2f766a33a6cfa733fdaf39ae9f8aba3f94969b5594564ae1c3c56454c542d",
+      "prod_api_sha256": "66e2e3b6cd6d28ad95021dedaf8012d489efcd4cd7e04bd2d0117dfef26f2398",
+      "prod_backend_sha256": "66e2e3b6cd6d28ad95021dedaf8012d489efcd4cd7e04bd2d0117dfef26f2398",
+      "classification": "required_shared_code_update",
+      "staging_synced": true,
+      "prod_matches_target": false
+    },
+    {
+      "file": "services/Hacos/HacosCosExecutionEngine.php",
+      "local_sha256": "4492756d58237f394a184a00ec083166077fdc0414154a6df9fcd3662d62c96c",
+      "staging_api_sha256": "4492756d58237f394a184a00ec083166077fdc0414154a6df9fcd3662d62c96c",
+      "staging_backend_sha256": "4492756d58237f394a184a00ec083166077fdc0414154a6df9fcd3662d62c96c",
+      "prod_api_sha256": "4492756d58237f394a184a00ec083166077fdc0414154a6df9fcd3662d62c96c",
+      "prod_backend_sha256": null,
+      "classification": "prod_internal_drift",
+      "staging_synced": true,
+      "prod_matches_target": false
+    },
+    {
+      "file": "services/Hacos/HacosCosResponseEngine.php",
+      "local_sha256": "ca7ae9759e53b90361cdcd68e8bb08a25c3d3b5973c46e3147aef0c460736559",
+      "staging_api_sha256": "ca7ae9759e53b90361cdcd68e8bb08a25c3d3b5973c46e3147aef0c460736559",
+      "staging_backend_sha256": "ca7ae9759e53b90361cdcd68e8bb08a25c3d3b5973c46e3147aef0c460736559",
+      "prod_api_sha256": "7a1e311803c27159f18f5bd07efb506e47827b1bf89410d85acbb0bcb4ed89a2",
+      "prod_backend_sha256": "e3ba250095598f3c76cefad11c6259eedbf0fb0569f42a2787c58cf1d9c65201",
+      "classification": "prod_internal_drift",
+      "staging_synced": true,
+      "prod_matches_target": false
+    },
+    {
+      "file": "services/Hacos/HacosDevWorkspaceService.php",
+      "local_sha256": "6a35c19aa500214839650f1f890b03b03abd0635953706777702c74c6333cfa6",
+      "staging_api_sha256": "6a35c19aa500214839650f1f890b03b03abd0635953706777702c74c6333cfa6",
+      "staging_backend_sha256": "6a35c19aa500214839650f1f890b03b03abd0635953706777702c74c6333cfa6",
+      "prod_api_sha256": null,
+      "prod_backend_sha256": null,
+      "classification": "missing_on_prod",
+      "staging_synced": true,
+      "prod_matches_target": false
+    },
+    {
+      "file": "services/Hacos/HacosGovernanceOpsService.php",
+      "local_sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "staging_api_sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "staging_backend_sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "prod_api_sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "prod_backend_sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "classification": "exact_match",
+      "staging_synced": true,
+      "prod_matches_target": true
+    },
+    {
+      "file": "services/Hacos/HacosKnowledgeService.php",
+      "local_sha256": "b9654e0bb182d79b27c305f267d0e3fd39e32c452e2dbeb2a2669f14aaca475d",
+      "staging_api_sha256": "b9654e0bb182d79b27c305f267d0e3fd39e32c452e2dbeb2a2669f14aaca475d",
+      "staging_backend_sha256": "b9654e0bb182d79b27c305f267d0e3fd39e32c452e2dbeb2a2669f14aaca475d",
+      "prod_api_sha256": "b28dba1c7791acbec002d5ba96a9d31a928666ce92f06886ccc1f43a267cf35b",
+      "prod_backend_sha256": "b28dba1c7791acbec002d5ba96a9d31a928666ce92f06886ccc1f43a267cf35b",
+      "classification": "required_shared_code_update",
+      "staging_synced": true,
+      "prod_matches_target": false
+    },
+    {
+      "file": "services/Hacos/HacosPermissionService.php",
+      "local_sha256": "b6317e966af6f24e147facf8342a50d88597749df3dad0f672d131922cc1eb8c",
+      "staging_api_sha256": "b6317e966af6f24e147facf8342a50d88597749df3dad0f672d131922cc1eb8c",
+      "staging_backend_sha256": "b6317e966af6f24e147facf8342a50d88597749df3dad0f672d131922cc1eb8c",
+      "prod_api_sha256": "05cc47e9fc583cd4fa97a8faaf6fd3da484694536961f3a342194e3c3cc8f37d",
+      "prod_backend_sha256": "05cc47e9fc583cd4fa97a8faaf6fd3da484694536961f3a342194e3c3cc8f37d",
+      "classification": "required_shared_code_update",
+      "staging_synced": true,
+      "prod_matches_target": false
+    },
+    {
+      "file": "services/Hacos/HacosProactiveMonitorService.php",
+      "local_sha256": "71382a218819e3a62459ba450f1b4f30a6b65dcd1b8ab4c77d70c399910340da",
+      "staging_api_sha256": "71382a218819e3a62459ba450f1b4f30a6b65dcd1b8ab4c77d70c399910340da",
+      "staging_backend_sha256": "71382a218819e3a62459ba450f1b4f30a6b65dcd1b8ab4c77d70c399910340da",
+      "prod_api_sha256": "007a3339baf0da1258c5ac8e13677b094f03ead3deabee3aab72d4489bdda355",
+      "prod_backend_sha256": null,
+      "classification": "prod_internal_drift",
+      "staging_synced": true,
+      "prod_matches_target": false
+    },
+    {
+      "file": "services/Hacos/HacosReportingAutomationService.php",
+      "local_sha256": "d167ede32f12ed78932c95068a08b39545791b8155180e2a13eb1efa1d770a04",
+      "staging_api_sha256": "d167ede32f12ed78932c95068a08b39545791b8155180e2a13eb1efa1d770a04",
+      "staging_backend_sha256": "d167ede32f12ed78932c95068a08b39545791b8155180e2a13eb1efa1d770a04",
+      "prod_api_sha256": "86118501483f5124961355fa12c1f1e2d853959d096425a6569c6fe7e5b8105b",
+      "prod_backend_sha256": "9c07620a77098c947b289cf26e9fc2a4c9fcfac7d32db7ab07e027e7709df8f6",
+      "classification": "prod_internal_drift",
+      "staging_synced": true,
+      "prod_matches_target": false
+    },
+    {
+      "file": "services/Hacos/HacosToolRegistryService.php",
+      "local_sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "staging_api_sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "staging_backend_sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "prod_api_sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "prod_backend_sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "classification": "exact_match",
+      "staging_synced": true,
+      "prod_matches_target": true
+    },
+    {
+      "file": "services/Hacos/HacosWorkforceProvisioningService.php",
+      "local_sha256": "a01942ac036cffef31d6d8720fc89b1eec0a6e4ad27be6b7ddc5538afc30a3d0",
+      "staging_api_sha256": "a01942ac036cffef31d6d8720fc89b1eec0a6e4ad27be6b7ddc5538afc30a3d0",
+      "staging_backend_sha256": "a01942ac036cffef31d6d8720fc89b1eec0a6e4ad27be6b7ddc5538afc30a3d0",
+      "prod_api_sha256": "d32ab062aecc34405826986f4d96797a4b5d038e6314e2c3237c1f2d33473e60",
+      "prod_backend_sha256": "d32ab062aecc34405826986f4d96797a4b5d038e6314e2c3237c1f2d33473e60",
+      "classification": "required_shared_code_update",
+      "staging_synced": true,
+      "prod_matches_target": false
+    }
+  ]
+}

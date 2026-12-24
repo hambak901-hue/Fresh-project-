@@ -1,0 +1,404 @@
+{
+  "manifest_id": "PHASE2_TO_6_CONSOLIDATED_MANIFEST_V4_FINAL_REMEDIATION_VERIFIED",
+  "generated_at_utc": "2026-12-23T22:18:00.135940Z",
+  "scope": "staging_only_no_production_deployment",
+  "staging_target_root": "/home/qfqzpeqx/staging.hambaktech.com.ng",
+  "staging_database": "qfqzpeqx_staging",
+  "production_modified": false,
+  "php_files": [
+    {
+      "path": "backend/config/database.php",
+      "size_bytes": 2525,
+      "sha256": "f4c7e1d1a6534fa488a11a044185864702d5d3214f10c229bfdba229d69cc0c3",
+      "staging_synced": true,
+      "prod_classification": "required_shared_code_update"
+    },
+    {
+      "path": "backend/cron/hacos_worker.php",
+      "size_bytes": 19852,
+      "sha256": "252e2bf3a66607adcd5ddcf80082a6c7311f8d3eeb77293c033a6d93fb461368",
+      "staging_synced": true,
+      "prod_classification": "prod_internal_drift"
+    },
+    {
+      "path": "backend/services/Hacos/AiProviderGateway.php",
+      "size_bytes": 66413,
+      "sha256": "b7777d66dc6c4a8aa24698593247dc1872c3dc02f66e5f1a31a41283b9f20165",
+      "staging_synced": true,
+      "prod_classification": "prod_internal_drift"
+    },
+    {
+      "path": "backend/services/Hacos/Adapters/OpenAiCompatibleAdapter.php",
+      "size_bytes": 25129,
+      "sha256": "663d3371f6d937d34ffb5c0c45aa9f86f127db22587a29c31a4fd7e480aeadc5",
+      "staging_synced": true,
+      "prod_classification": "required_shared_code_update"
+    },
+    {
+      "path": "backend/services/CustomerSupportAssistantService.php",
+      "size_bytes": 57427,
+      "sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "staging_synced": true,
+      "prod_classification": "exact_match"
+    },
+    {
+      "path": "backend/services/Hacos/HacosAgentOrchestratorService.php",
+      "size_bytes": 91108,
+      "sha256": "5459e13b582760ac4c3a633889f6d2183b6c33a94dd15fbabcb5fa1e94012e67",
+      "staging_synced": true,
+      "prod_classification": "required_shared_code_update"
+    },
+    {
+      "path": "backend/services/Hacos/HacosAgentToolExecutor.php",
+      "size_bytes": 80712,
+      "sha256": "81336e4a5e3878fa341554f17ec49bbbbad962194ec8d120faa7ab5e98a67453",
+      "staging_synced": true,
+      "prod_classification": "prod_internal_drift"
+    },
+    {
+      "path": "backend/services/Hacos/HacosAiEmployeeService.php",
+      "size_bytes": 50756,
+      "sha256": "1ce8711f8143db9d76fd0c9e926cb88741f693249c5a4034e73d25e3fce642f5",
+      "staging_synced": true,
+      "prod_classification": "prod_internal_drift"
+    },
+    {
+      "path": "backend/services/Hacos/HacosBudgetUsageService.php",
+      "size_bytes": 86882,
+      "sha256": "a5dfa79e1cab2ace42a99ac9b4e53c87815c1b6b89e05e535a6c72805b62c718",
+      "staging_synced": true,
+      "prod_classification": "required_shared_code_update"
+    },
+    {
+      "path": "backend/services/Hacos/HacosCommandCentreService.php",
+      "size_bytes": 228746,
+      "sha256": "a7f2f766a33a6cfa733fdaf39ae9f8aba3f94969b5594564ae1c3c56454c542d",
+      "staging_synced": true,
+      "prod_classification": "required_shared_code_update"
+    },
+    {
+      "path": "backend/services/Hacos/HacosCosExecutionEngine.php",
+      "size_bytes": 72438,
+      "sha256": "4492756d58237f394a184a00ec083166077fdc0414154a6df9fcd3662d62c96c",
+      "staging_synced": true,
+      "prod_classification": "prod_internal_drift"
+    },
+    {
+      "path": "backend/services/Hacos/HacosCosResponseEngine.php",
+      "size_bytes": 184394,
+      "sha256": "ca7ae9759e53b90361cdcd68e8bb08a25c3d3b5973c46e3147aef0c460736559",
+      "staging_synced": true,
+      "prod_classification": "prod_internal_drift"
+    },
+    {
+      "path": "backend/services/Hacos/HacosDevWorkspaceService.php",
+      "size_bytes": 28778,
+      "sha256": "6a35c19aa500214839650f1f890b03b03abd0635953706777702c74c6333cfa6",
+      "staging_synced": true,
+      "prod_classification": "missing_on_prod"
+    },
+    {
+      "path": "backend/services/Hacos/HacosGovernanceOpsService.php",
+      "size_bytes": 18149,
+      "sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "staging_synced": true,
+      "prod_classification": "exact_match"
+    },
+    {
+      "path": "backend/services/Hacos/HacosKnowledgeService.php",
+      "size_bytes": 103912,
+      "sha256": "b9654e0bb182d79b27c305f267d0e3fd39e32c452e2dbeb2a2669f14aaca475d",
+      "staging_synced": true,
+      "prod_classification": "required_shared_code_update"
+    },
+    {
+      "path": "backend/services/Hacos/HacosPermissionService.php",
+      "size_bytes": 42303,
+      "sha256": "b6317e966af6f24e147facf8342a50d88597749df3dad0f672d131922cc1eb8c",
+      "staging_synced": true,
+      "prod_classification": "required_shared_code_update"
+    },
+    {
+      "path": "backend/services/Hacos/HacosProactiveMonitorService.php",
+      "size_bytes": 49698,
+      "sha256": "71382a218819e3a62459ba450f1b4f30a6b65dcd1b8ab4c77d70c399910340da",
+      "staging_synced": true,
+      "prod_classification": "prod_internal_drift"
+    },
+    {
+      "path": "backend/services/Hacos/HacosReportingAutomationService.php",
+      "size_bytes": 98207,
+      "sha256": "d167ede32f12ed78932c95068a08b39545791b8155180e2a13eb1efa1d770a04",
+      "staging_synced": true,
+      "prod_classification": "prod_internal_drift"
+    },
+    {
+      "path": "backend/services/Hacos/HacosToolRegistryService.php",
+      "size_bytes": 39169,
+      "sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "staging_synced": true,
+      "prod_classification": "exact_match"
+    },
+    {
+      "path": "backend/services/Hacos/HacosWorkforceProvisioningService.php",
+      "size_bytes": 29293,
+      "sha256": "a01942ac036cffef31d6d8720fc89b1eec0a6e4ad27be6b7ddc5538afc30a3d0",
+      "staging_synced": true,
+      "prod_classification": "required_shared_code_update"
+    }
+  ],
+  "patches_and_archives": [
+    {
+      "path": "tmp/hacos_phase_archives/20261223_pre_phase5/patches/hacos_phase2_3_diffs.patch",
+      "size_bytes": 47881,
+      "sha256": "ed9b36e0c134138032c3945ca10a99c1dcfbfe8eefdedaa85a98bfb8eefaee89"
+    },
+    {
+      "path": "tmp/hacos_phase_archives/20261223_pre_phase5/patches/hacos_phase4_executor.patch",
+      "size_bytes": 6446,
+      "sha256": "a69078e9183e62aeef812a73cc114886f856c436fbcd47c81443f55e03b915c8"
+    },
+    {
+      "path": "tmp/hacos_phase_archives/20261223_phase5_diffs.patch",
+      "size_bytes": 37698,
+      "sha256": "4e7ad91be30e78934d5a09ea25230ac9b0d6864c9ca76ea0bb0f45fd8b1d9a07"
+    },
+    {
+      "path": "tmp/hacos_phase_archives/20261223_phase5_test_results.json",
+      "size_bytes": 6748,
+      "sha256": "d8bcbcc361b83a3726298645a4828310f424d15a6a9a5fff229a0fbd1645e136"
+    }
+  ],
+  "knowledge_markdown_count": 40,
+  "knowledge_markdown_files": [
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/01_MASTER_SYSTEM_KNOWLEDGE.md",
+      "size_bytes": 5897,
+      "sha256": "124ae3b3e3ba21929b466c3de893f81d6f0369c649a638aa32bd08ccf40c456c"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/02_COMPLETE_PROJECT_DIRECTORY.md",
+      "size_bytes": 59248,
+      "sha256": "342216cd0c3f2d6902b65d92c44fcb198deead0edb6b29c8a854b74c4461a26b"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/03_BACKEND_ARCHITECTURE.md",
+      "size_bytes": 40255,
+      "sha256": "77c416160de34f16c70481d0ff2719c7fa2b8fee4765dace463e6c149bdcf342"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/04_FRONTEND_ARCHITECTURE.md",
+      "size_bytes": 9321,
+      "sha256": "f2aaae13dd24432fb9cd30d5946743d021a1fd674e5901e9b8398ea6b24d85ba"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/05_PRODUCTION_DATABASE_SCHEMA.md",
+      "size_bytes": 453125,
+      "sha256": "4d47f9ec0a8f2d85e422ff84db5b90813533315cad04316d52038cd550b6926c"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/06_CPANEL_AND_HOSTING_INFRASTRUCTURE.md",
+      "size_bytes": 2964,
+      "sha256": "76236d3e8ae4c384fc51ae3ab4657acf4240d2a7912774c43a642f5efebad7d1"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/07_DOMAINS_AND_SUBDOMAINS.md",
+      "size_bytes": 3251,
+      "sha256": "0f17e53ba2c3e89544032916da5470f83a4842017e5425ba1e8a9d5b58ca4e8a"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/08_API_AND_PROVIDER_INTEGRATIONS.md",
+      "size_bytes": 18477,
+      "sha256": "3ffdc2bdbd199d8ecb12478f4565a9d733308f4995b061652c2761b7e02c7542"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/09_WALLET_PAYMENT_AND_ACCOUNTING.md",
+      "size_bytes": 2518,
+      "sha256": "9b696e776813d26c1a9d787462d1c3d41fb1244aeac175090ba90b0ba8145704"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/10_BUSINESS_SERVICES_AND_OPERATIONS.md",
+      "size_bytes": 3547,
+      "sha256": "1eb7d0862787c5f65f888385a4a39b262c67f989b47b9ea53aa650e4ec1040d6"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/11_AI_STAFF_RESPONSIBILITIES.md",
+      "size_bytes": 6157,
+      "sha256": "ae7ae468f43e7daced4cd2c082676b015af2c8c8aa50a5dc86a7753b84c06bc1"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/12_CEO_APPROVAL_AND_SECURITY_POLICY.md",
+      "size_bytes": 4496,
+      "sha256": "e68eba786344a74261916a00bd3167095c5dc58bd9b58a3b45a611df1c4bc990"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/13_DEPLOYMENT_BACKUP_AND_RECOVERY.md",
+      "size_bytes": 2189,
+      "sha256": "2790889aa767343f661987c359c1029bbb268de40ac56b1654d6bba21fa7568b"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/14_TROUBLESHOOTING_AND_ERROR_REFERENCE.md",
+      "size_bytes": 3333,
+      "sha256": "aa5861f1b88b5ed4eb1bb9ba2a929ad1ca0b8c032e7a64711eada6719344e3a4"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/15_SECRET_CONFIGURATION_INVENTORY.md",
+      "size_bytes": 18374,
+      "sha256": "f4fdcb48129c3508fb8e7630db3e6b89e1ea4ce5b40969816c340c42048f797f"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/16_FUTURE_DEVELOPMENT_GUIDELINES.md",
+      "size_bytes": 2377,
+      "sha256": "be44513a8bef6bd11d54748f8f2a535d0fdbf8c48cc0a7af09d28069965bea05"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/17_KNOWLEDGE_CHANGELOG.md",
+      "size_bytes": 1580,
+      "sha256": "2ced6c57dcafd372be4a9777e4427b25aa3d2f028cc355d3e72eb1c12dee75a6"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/18_STAFFING_AND_ORG_GOVERNANCE.md",
+      "size_bytes": 2184,
+      "sha256": "e4f38bfc0205ed0da31c9a8368eb4115d705fc11070e6ebee47868c74c5ac19f"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/19_CUSTOMER_SUPPORT_FAQ_AND_ESCALATION.md",
+      "size_bytes": 3384,
+      "sha256": "8c09ce24344072f4b987d2984254eb15198d283aaca9b52243bf3483b2b7bfc2"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/20_PHASE5A_API_OPS_AND_WEBHOOKS.md",
+      "size_bytes": 3695,
+      "sha256": "0b26ce356123ba86d1f8c969b845b3e5dd93781a8a60ef733f35e360fcfa86c7"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/21_COMPLETE_PLATFORM_DASHBOARD_AND_MENU_INDEX.md",
+      "size_bytes": 10776,
+      "sha256": "adefba7551be157802f6ef9cf9e8b7cb4c516e78a7ec60fa497b6ec184d631fa"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/22_ENTERPRISE_DEPARTMENT_AND_AI_EMPLOYEE_PROFILES.md",
+      "size_bytes": 7187,
+      "sha256": "ee937caf263d09f60467bf0a6222c9ab0c7da1887480af523d4d8a7b41b7d0bf"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/23_CROSS_DEPARTMENT_DEPENDENCIES_AND_SYSTEM_QUALITY_AUDIT.md",
+      "size_bytes": 4942,
+      "sha256": "dacae2abb715b94f7ec89e49f92cefbd78ca8517ed98da32a51315e88496c234"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/24_CONTINUOUS_KNOWLEDGE_MAINTENANCE_LIFECYCLE.md",
+      "size_bytes": 2475,
+      "sha256": "90e87ec0200ec7815df4991a2f4aa67127043c56769951742eeb64a087c6d181"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/25_CUSTOMER_GUIDE_IDENTITY_NIN_BVN_SERVICES.md",
+      "size_bytes": 3263,
+      "sha256": "6a8e66ce7b843841efecc4dd480870db08418a1ca5bfc5f4d14a6f2e74393087"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/26_CUSTOMER_GUIDE_TELECOM_UTILITIES_NECO_PRINTING.md",
+      "size_bytes": 3353,
+      "sha256": "ec56a5f312c11e8ca12b1a1c485295ccde23f2ffe003d8016320d9e9b7020f91"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/27_CUSTOMER_GUIDE_WALLET_PAYMENTS_REFERRALS_SECURITY.md",
+      "size_bytes": 3074,
+      "sha256": "16f92349d856d64dd3dd6c34f406731a2ced9e5df451fadfc499f26f8413a407"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/28_CUSTOMER_GUIDE_ACADEMY_PORTAL_AND_NAVIGATION.md",
+      "size_bytes": 3359,
+      "sha256": "0d77e376713a7e2134bc9cd3fdadf78b8e7cad0ae88f04f8ab188b8864136423"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/29_MARKETING_OPERATING_PROCEDURES.md",
+      "size_bytes": 3529,
+      "sha256": "e0ade17f7d8408b928013635224894ec4035131fccd5559cf6cd61d94048e49e"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/30_SALES_AND_COMMERCIAL_OPERATING_PROCEDURES.md",
+      "size_bytes": 3524,
+      "sha256": "7037d8a18a5ae5e2f89d5b5c949aef7631a8f9ac12c78c7936d67120146bcf82"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/31_DESIGN_AND_BRAND_SYSTEM_PROCEDURES.md",
+      "size_bytes": 3057,
+      "sha256": "7172145cf2daaf6fd2e7ad8affa3e07563f70aa8f809b651f73987fb7e5df6b2"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/32_ACADEMY_LMS_AND_ADMISSIONS_PROCEDURES.md",
+      "size_bytes": 3171,
+      "sha256": "7dcd19eb369b28e5e13f65c1c05f77791a9b845ec85008b63b26404a012e70d2"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/33_HR_WORKFORCE_AND_PERFORMANCE_PROCEDURES.md",
+      "size_bytes": 3640,
+      "sha256": "26444fbbda00ab7b5e59aae88cf097bde389cc937deef487f99849bfb1e1bf03"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/34_FINANCE_RECONCILIATION_AND_TREASURY_PROCEDURES.md",
+      "size_bytes": 3764,
+      "sha256": "06fd9eea52fbcd7390f0bbab10d3a8fa606a4bd699394265e9d48dae119a24bc"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/API_ENDPOINT_INDEX.md",
+      "size_bytes": 81480,
+      "sha256": "a641ed5c601841e9eb6f308569e9ffacf652a6b34da4335d33de6caa4f516bb5"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/DATABASE_RELATIONSHIP_DIAGRAM.md",
+      "size_bytes": 8363,
+      "sha256": "e574fb5f2f3ed91e304fc1e5f077143beba84a729bfcd6ceca7bd0277efa08bc"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/ENVIRONMENT_COMPARISON.md",
+      "size_bytes": 1189,
+      "sha256": "d2a1aef45abf959f8f5a41bddab627faa958ab18b060e28836341f925aa36bdc"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/PROVIDER_CAPABILITY_MATRIX.md",
+      "size_bytes": 1726,
+      "sha256": "dfd3cb23beaf2956bae7e7145967b109968dd14fdeb016d3c7e028b7de04ef91"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/README.md",
+      "size_bytes": 2636,
+      "sha256": "07593af74e124fce216b1ce0ebfcee64946901a22dd681a28552b2a66fab94c3"
+    },
+    {
+      "path": "docs/HOCOS_KNOWLEDGE/SYSTEM_ARCHITECTURE.md",
+      "size_bytes": 2193,
+      "sha256": "a6b15b3e8f43aa900d537e44384e9d48d7ddb128ebdf08e7a3fc4d6c8f901860"
+    }
+  ],
+  "phase6_reconciliations": [
+    "Preserved newer staging HacosReportingAutomationService.php (distinct blocked status, original_status_counts, blocked_tasks_detail, real escalation_reason/resolution_notes columns, duplicate report guard)",
+    "Added completed_pending_verify/pending_verification/awaiting_verification -> completed_unverified mapping",
+    "Added fallback in HacosProactiveMonitorService::ensureDepartmentTaskForAlert when is_department_head column is absent",
+    "Added +0.06 owned-department ranking boost in HacosKnowledgeService::retrieveKnowledge while preserving cross-dept sharing and strict confidential/executive_only boundaries",
+    "Kept HOCOS-16 quarantined (prompt_injection_flagged=1, false-positive match on Never bypass CEO approval)"
+  ],
+  "updated_at_utc": "2026-12-23T21:47:20Z",
+  "staging_completion_notes": [
+    "75/75 blueprint AI employees provisioned idempotently into qfqzpeqx_staging (30 synthetic sandbox rows preserved untouched)",
+    "Additive hierarchy columns including is_department_head applied cleanly after pre-migration snapshot outside webroot",
+    "58/58 staging backup files relocated from .deploy_backups/ to /home/qfqzpeqx/backups_staging_hocos/ (0700 perms, 100% SHA-256 verified)",
+    "HacosKnowledgeService::scanPromptInjection updated for strictly adjacent same-line prohibitions (16/16 adversarial tests pass); HOCOS-16 restored on staging RAG with audit trail",
+    "HacosWorkforceProvisioningService::checkLiveTextModelAvailability fixed to exclude mock_sandbox and STAGING_SANDBOX_* providers",
+    "Staging flags task_orchestration=true and cron_worker=true enabled; governance locks remain immutable",
+    "Live OpenAI API key tested from staging: HTTP 200 /v1/models (95 models), HTTP 429 AI_INSUFFICIENT_CREDITS on gpt-4o-mini (key NOT stored; rotation recommended)",
+    "HacosReportingAutomationService: bare waiting_for_ai_provider and ai_status mapped to blocked_ai_unavailable",
+    "HacosPermissionService: null-safe hacos_role access at line 746",
+    "cron/hacos_worker.php: /tmp lock & nonce isolated by HAMBAKTECH_ROOT hash + DAG-only blocked unblock guard (TSK-20261216-CBA1B & FEA4C preserved blocked)",
+    "HacosKnowledgeService::redactLearningPii hardened (15/15 secret/PII patterns pass; title redaction flag combined); continuous learning offline lifecycle 7/7 pass",
+    "Staging */15 cPanel cron verified live (heartbeat 2026-12-23T21:45:07+00:00, sapi=cli, cron_worker_enabled=true)",
+    "100% read-only production parity audit completed (20261223_production_readonly_parity_audit.json): 0 production writes, 3/19 match, 15/19 staging ahead, 1/19 missing HacosDevWorkspaceService.php"
+  ],
+  "acceptance_suite_30pt": {
+    "PASS": 27,
+    "FAIL": 0,
+    "BLOCKED": 3,
+    "archive": "20261223_30point_acceptance_suite.json"
+  }
+}

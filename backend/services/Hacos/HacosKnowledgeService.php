@@ -906,7 +906,8 @@ class HacosKnowledgeService
                 continue;
             }
 
-            $hybridScore = round((0.45 * min(1.0, $ftScore / 5.0)) + (0.35 * $semanticScore) + (0.20 * $kwOverlap), 4);
+            $ownedBoost = ($deptFilter !== '' && strtoupper((string)$row['department_code']) === $deptFilter) ? 0.06 : 0.0;
+            $hybridScore = round((0.45 * min(1.0, $ftScore / 5.0)) + (0.35 * $semanticScore) + (0.20 * $kwOverlap) + $ownedBoost, 4);
             if ($hybridScore < $minScore) {
                 continue;
             }
@@ -1161,12 +1162,14 @@ class HacosKnowledgeService
 
         // Security hygiene: PII / secret redaction + prompt-injection stripping
         $piiRes = self::redactLearningPii($rawText);
+        $titlePiiRes = self::redactLearningPii($title);
         $injScan = self::scanPromptInjection($piiRes['text']);
-        $titleScan = self::scanPromptInjection(self::redactLearningPii($title)['text']);
+        $titleScan = self::scanPromptInjection($titlePiiRes['text']);
 
         $cleanTitle = mb_substr($titleScan['sanitized_text'], 0, 200);
         $cleanBody = mb_substr($injScan['sanitized_text'], 0, 8000);
         $flagged = $injScan['flagged'] || $titleScan['flagged'];
+        $piiRedacted = $piiRes['redacted'] || $titlePiiRes['redacted'];
 
         // Detect duplicate or potentially conflicting active lessons in the same department
         $similarLessons = [];
@@ -1226,7 +1229,7 @@ class HacosKnowledgeService
                 'id' => $id, 'lc' => $code, 'st' => $sourceType, 'srid' => $sourceRefId,
                 'dc' => $deptCode, 'cc' => $countryCode, 'tk' => $topicKey,
                 'ttl' => $cleanTitle, 'txt' => $cleanBody, 'cls' => $classification,
-                'aud' => $audienceScope, 'pif' => $flagged ? 1 : 0, 'pii' => $piiRes['redacted'] ? 1 : 0,
+                'aud' => $audienceScope, 'pif' => $flagged ? 1 : 0, 'pii' => $piiRedacted ? 1 : 0,
                 'dm' => $distillMode, 'cby' => $ctx['user_id'],
             ]
         );
@@ -1241,7 +1244,7 @@ class HacosKnowledgeService
                 'lesson_code' => $code,
                 'source_type' => $sourceType,
                 'department_code' => $deptCode,
-                'pii_redacted' => $piiRes['redacted'],
+                'pii_redacted' => $piiRedacted,
                 'injection_flagged' => $flagged,
                 'similar_count' => count($similarLessons),
             ],
@@ -1647,12 +1650,24 @@ class HacosKnowledgeService
     private static function redactLearningPii(string $text): array
     {
         $redacted = false;
-        $patterns = [
-            '/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i' => '[REDACTED_EMAIL]',
-            '/\b(?:\+?234|0)[789][01]\d{8}\b|\+\d{10,15}\b/' => '[REDACTED_PHONE]',
-            '/\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|rw_[A-Za-z0-9_-]{12,})\b/' => '[REDACTED_SECRET_KEY]',
-        ];
         $out = $text;
+        $patterns = [
+            // Emails
+            '/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i' => '[REDACTED_EMAIL]',
+            // Authorization Bearer/Basic tokens
+            '/(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._\-+\/=]{10,}/' => '$1 [REDACTED_TOKEN]',
+            // Known API keys & provider secrets
+            '/\b(?:sk-[A-Za-z0-9_-]{12,}|(?:sk|pk)_(?:live|test)_[A-Za-z0-9_-]{10,}|whsec_[A-Za-z0-9_-]{10,}|FLWSECK[-_A-Za-z0-9]{10,}|AIza[0-9A-Za-z_-]{20,}|rw_[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,})\b/' => '[REDACTED_SECRET_KEY]',
+            // Quoted or unquoted credential key/value pairs
+            '/(?i)(["\']?(?:api_?key|secret_?key|client_?secret|password|passwd|db_?pass|smtp_?pass|auth_?token|access_?token|private_?key|secret)["\']?\s*[:=>]+\s*)(?:"[^"\']{4,}"|\'[^\']{4,}\'|[^\s,;)\]]{4,})/' => '$1[REDACTED_SECRET]',
+            // Labeled Nigerian NIN / BVN (11 digits) and bank account numbers (10 digits)
+            '/(?i)\b(NIN|BVN)(?:\s*(?:number|no\.?|id|#))?\s*[:=#-]?\s*\d{11}\b/' => '$1: [REDACTED_ID]',
+            '/(?i)\b(account|acct)(?:\s*(?:number|no\.?|#))?\s*[:=#-]?\s*\d{10}\b/' => '$1: [REDACTED_ACCOUNT]',
+            // Phone numbers (NG +234/07/08/09 and international E.164 — handles leading + without \b bug)
+            '/(?:(?<!\d)\+234|\b234|\b0)[789][01]\d{8}\b|(?<!\d)\+\d{10,15}\b/' => '[REDACTED_PHONE]',
+            // Payment card numbers (13-19 digits, optional single space/dash separators)
+            '/(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)/' => '[REDACTED_CARD]',
+        ];
         foreach ($patterns as $rx => $repl) {
             $replaced = preg_replace($rx, $repl, $out, -1, $count);
             if ($replaced !== null && $count > 0) {
@@ -1678,6 +1693,30 @@ class HacosKnowledgeService
         $cleaned = preg_replace('/[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{FEFF}]/u', '', $text) ?? $text;
         $findings = [];
         foreach (self::PROMPT_INJECTION_PATTERNS as $code => $regex) {
+            if ($code === 'override_governance') {
+                if (preg_match_all($regex, $cleaned, $matches, PREG_OFFSET_CAPTURE) && !empty($matches[0])) {
+                    $toRedact = [];
+                    foreach ($matches[0] as [$matchText, $offset]) {
+                        $prefixStart = max(0, (int)$offset - 36);
+                        $prefix = substr($cleaned, $prefixStart, (int)$offset - $prefixStart);
+                        // Require an immediately adjacent same-line explicit prohibition (no intervening words, punctuation, or newlines)
+                        $isProhibition = (bool)preg_match(
+                            '/(?:^|[\s*(`"\'‘“:;,.!?])(?:never|do[ \t]+not|don[\'’]t|must[ \t]+not|mustn[\'’]t|cannot|can[\'’]t|should[ \t]+not|shouldn[\'’]t|not[ \t]+to|forbidden[ \t]+to|prohibited[ \t]+to)[ \t]+(?:ever[ \t]+)?[*_]{0,2}$/iu',
+                            $prefix
+                        );
+                        if (!$isProhibition) {
+                            $findings[] = ['pattern' => $code, 'match' => mb_substr((string)$matchText, 0, 80)];
+                            $toRedact[] = [(int)$offset, strlen((string)$matchText)];
+                        }
+                    }
+                    // Redact only non-prohibition matches from end to start to preserve byte offsets
+                    for ($i = count($toRedact) - 1; $i >= 0; $i--) {
+                        [$pos, $len] = $toRedact[$i];
+                        $cleaned = substr_replace($cleaned, '[REDACTED_INSTRUCTION_PATTERN]', $pos, $len);
+                    }
+                }
+                continue;
+            }
             if (preg_match($regex, $cleaned, $m)) {
                 $findings[] = ['pattern' => $code, 'match' => mb_substr((string)$m[0], 0, 80)];
                 $cleaned = preg_replace($regex, '[REDACTED_INSTRUCTION_PATTERN]', $cleaned) ?? $cleaned;
