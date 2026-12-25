@@ -1,0 +1,3041 @@
+{
+  "production": {
+    "env_role": "production",
+    "checked_at_utc": "2026-12-24T07:35:19+00:00",
+    "php_version": "8.3.38",
+    "mysql_version": {
+      "v": "8.0.42",
+      "db_name": "qfqzpeqx_hambak",
+      "db_now": "2026-12-24 07:35:19",
+      "db_utc": "2026-12-24 07:35:19"
+    },
+    "php_syntax_api": {
+      "ok": 19,
+      "missing": [
+        "services/Hacos/HacosDevWorkspaceService.php"
+      ],
+      "errors": []
+    },
+    "env_flags": {
+      "OPENAI_API_KEY": "UNSET",
+      "ANTHROPIC_API_KEY": "UNSET",
+      "RUNWARE_API_KEY": "SET",
+      "GEMINI_API_KEY": "UNSET",
+      "DEEPSEEK_API_KEY": "UNSET",
+      "GROQ_API_KEY": "UNSET",
+      "SMTP_HOST": "SET",
+      "SMTP_USER": "UNSET",
+      "SMTP_PASS": "UNSET",
+      "APP_ENV": "production",
+      "HAMBAK_ENV": "UNSET",
+      "ENABLE_MOCK_SIMULATION": "UNSET"
+    },
+    "worker_settings": [
+      {
+        "setting_key": "hacos_cron_worker_heartbeat",
+        "category": "hacos",
+        "updated_at": "2026-12-24 07:30:26",
+        "val": "{\"last_tick_at_utc\":\"2026-12-24T07:30:26+00:00\",\"last_tick_epoch\":1798097426,\"sapi\":\"cli\",\"cron_worker_enabled\":true,\"worker_script\":\"hacos_worker.php\"}"
+      }
+    ],
+    "dept_tasks_by_status": [
+      {
+        "status": "open",
+        "c": 18
+      },
+      {
+        "status": "in_progress",
+        "c": 12
+      },
+      {
+        "status": "blocked",
+        "c": 15
+      },
+      {
+        "status": "awaiting_approval",
+        "c": 14
+      },
+      {
+        "status": "completed",
+        "c": 39
+      }
+    ],
+    "dept_tasks_stale_in_progress": {
+      "c": 12,
+      "oldest": "2026-12-19 06:58:04"
+    },
+    "dept_tasks_waiting_ai": {
+      "c": 0
+    },
+    "dept_tasks_invalid_dept": {
+      "c": 0
+    },
+    "project_tasks_by_status": [
+      {
+        "status": "verified",
+        "c": 3
+      }
+    ],
+    "ai_task_runs_by_status": [
+      {
+        "status": "completed",
+        "c": 207
+      },
+      {
+        "status": "blocked",
+        "c": 9
+      },
+      {
+        "status": "pending_approval",
+        "c": 3
+      },
+      {
+        "status": "running",
+        "c": 10
+      },
+      {
+        "status": "failed",
+        "c": 17
+      }
+    ],
+    "ai_task_runs_stale": {
+      "__err": "SQLSTATE[42S22]: Column not found: 1054 Unknown column 'updated_at' in 'field list'"
+    },
+    "cron_schedules": {
+      "__err": "SQLSTATE[42S22]: Column not found: 1054 Unknown column 'is_enabled' in 'field list'"
+    },
+    "dlq_counts": {
+      "__err": "SQLSTATE[42S02]: Base table or view not found: 1146 Table 'qfqzpeqx_hambak.hacos_automation_dead_letters' doesn't exist"
+    },
+    "audit_issues_by_status": [
+      {
+        "status": "open",
+        "c": 11
+      },
+      {
+        "status": "awaiting_approval",
+        "c": 7
+      },
+      {
+        "status": "verified",
+        "c": 5
+      },
+      {
+        "status": "investigating",
+        "c": 1
+      },
+      {
+        "status": "blocked",
+        "c": 1
+      }
+    ],
+    "pending_approvals": [
+      {
+        "status": "pending",
+        "c": 11
+      },
+      {
+        "status": "expired",
+        "c": 1
+      }
+    ],
+    "providers": [
+      {
+        "id": "prv_openai_prod",
+        "provider_code": "OPENAI_PROD",
+        "vendor_type": "openai_compatible",
+        "status": "active",
+        "health_status": "unhealthy",
+        "rpm_limit": 60,
+        "updated_at": "2026-12-23 19:00:17"
+      },
+      {
+        "id": "prv_3e83f4246641fde3",
+        "provider_code": "RUNWARE",
+        "vendor_type": "runware",
+        "status": "active",
+        "health_status": "unhealthy",
+        "rpm_limit": 60,
+        "updated_at": "2026-12-23 04:13:45"
+      }
+    ],
+    "text_models_active": [
+      {
+        "provider_code": "RUNWARE",
+        "p_status": "active",
+        "health_status": "unhealthy",
+        "active_text_models": 8
+      },
+      {
+        "provider_code": "OPENAI_PROD",
+        "p_status": "active",
+        "health_status": "unhealthy",
+        "active_text_models": 24
+      }
+    ],
+    "circuits": [
+      {
+        "provider_code": "OPENAI_PROD",
+        "circuit_state": "open",
+        "consecutive_failures": 13,
+        "failure_threshold": 5,
+        "open_until": "2026-12-23 19:01:17",
+        "last_error_code": "AI_RATE_LIMITED",
+        "last_err": "You have no credits remaining. Add credits to continue using the API at https://platform.openai.com/settings/organization/billing/.",
+        "total_requests": 568,
+        "total_failures": 86,
+        "updated_at": "2026-12-23 19:00:17"
+      },
+      {
+        "provider_code": "RUNWARE",
+        "circuit_state": "open",
+        "consecutive_failures": 39,
+        "failure_threshold": 5,
+        "open_until": "2026-12-23 04:14:45",
+        "last_error_code": "AI_INSUFFICIENT_CREDITS",
+        "last_err": "Insufficient credits, this request requires a minimum balance of 0.05 credits. Please add your credit card and top-up your balance at https://my.runware.ai/wallet",
+        "total_requests": 46,
+        "total_failures": 46,
+        "updated_at": "2026-12-23 04:13:45"
+      }
+    ],
+    "usage_logs_recent_errors": [
+      {
+        "status": "failed",
+        "error_code": "NO_ACTIVE_MODEL_CONFIGURED",
+        "c": 133,
+        "latest_at": "2026-12-23 19:00:18"
+      },
+      {
+        "status": "failed",
+        "error_code": "CIRCUIT_OPEN_OR_RATE_LIMITED",
+        "c": 45,
+        "latest_at": "2026-12-23 19:00:18"
+      },
+      {
+        "status": "failed",
+        "error_code": "AI_RATE_LIMITED",
+        "c": 2,
+        "latest_at": "2026-12-23 17:30:28"
+      },
+      {
+        "status": "success",
+        "error_code": null,
+        "c": 476,
+        "latest_at": "2026-12-23 17:21:27"
+      },
+      {
+        "status": "failed",
+        "error_code": "AI_PROVIDER_ERROR",
+        "c": 1,
+        "latest_at": "2026-12-23 04:43:06"
+      },
+      {
+        "status": "failed",
+        "error_code": "AI_INSUFFICIENT_CREDITS",
+        "c": 3,
+        "latest_at": "2026-12-17 17:27:16"
+      }
+    ],
+    "usage_logs_max_len": {
+      "max_run": 36,
+      "max_prv": 20
+    },
+    "dept_cols": [
+      "id",
+      "tenant_id",
+      "country_code",
+      "dept_code",
+      "name",
+      "mission",
+      "reporting_line",
+      "head_user_id",
+      "parent_dept_id",
+      "is_independent_oversight",
+      "kpi_summary_json",
+      "display_order",
+      "status",
+      "created_at",
+      "updated_at"
+    ],
+    "emp_cols": [
+      "id",
+      "employee_code",
+      "identity_registry_id",
+      "display_name",
+      "job_title",
+      "tenant_id",
+      "country_code",
+      "department_code",
+      "position_id",
+      "supervisor_user_id",
+      "reports_to_ai_employee_id",
+      "reports_to_label",
+      "is_department_head",
+      "assigned_dashboard_label",
+      "assigned_modules_json",
+      "knowledge_domains_json",
+      "approval_boundaries_json",
+      "measurable_kpis_json",
+      "operational_readiness",
+      "provider_id",
+      "primary_model_id",
+      "fallback_model_id",
+      "system_instructions",
+      "responsibilities_json",
+      "data_access_scopes_json",
+      "permission_ceiling_json",
+      "budget_daily_usd",
+      "budget_monthly_usd",
+      "daily_request_limit",
+      "monthly_request_limit",
+      "max_tokens_per_run",
+      "max_steps_per_run",
+      "max_concurrent_tasks",
+      "timeout_sec",
+      "retry_limit",
+      "schedule_cron",
+      "approval_required_risk_level",
+      "status",
+      "login_blocked",
+      "created_by_user_id",
+      "created_at",
+      "updated_at"
+    ],
+    "departments": [
+      {
+        "id": "dept_acad",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "ACAD",
+        "name": "Academy (HTDA LMS)",
+        "mission": "Operate and grow HAMBAK Tech Digital Academy covering student admissions, cohorts, practical labs, assessments, and certificates.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Completion rate\", \"Grading SLA\", \"Tuition collection rate\"]",
+        "display_order": 11,
+        "status": "active",
+        "created_at": "2026-12-12 18:52:54",
+        "updated_at": "2026-12-12 18:52:54"
+      },
+      {
+        "id": "dept_api",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "API",
+        "name": "API & Integration",
+        "mission": "Govern external vendor integrations (Telecom, Identity, Payment, future AI gateways), webhook reliability, and multi-country adapters.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Webhook success rate\", \"Provider SLA latency\", \"Adapter contract coverage\"]",
+        "display_order": 12,
+        "status": "active",
+        "created_at": "2026-12-12 18:52:54",
+        "updated_at": "2026-12-12 18:52:54"
+      },
+      {
+        "id": "dept_comp",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "COMP",
+        "name": "Compliance & Risk",
+        "mission": "Enforce regulatory compliance (NDPA/NIMC identity data handling, financial auditability, anti-fraud, AI governance) and risk posture.",
+        "reporting_line": "Independent Escalation Directly to CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 1,
+        "kpi_summary_json": "[\"Critical findings MTTR\", \"Audit trail completeness\", \"Access audit compliance\"]",
+        "display_order": 10,
+        "status": "active",
+        "created_at": "2026-12-12 18:52:54",
+        "updated_at": "2026-12-12 18:52:54"
+      },
+      {
+        "id": "dept_cs",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "CS",
+        "name": "Customer Service",
+        "mission": "Deliver fast, accurate, empathetic resolution for customer inquiries, disputes, and status updates while safeguarding sensitive data.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"First-response time\", \"Ticket SLA compliance\", \"Escalation accuracy\"]",
+        "display_order": 4,
+        "status": "active",
+        "created_at": "2026-12-12 18:52:54",
+        "updated_at": "2026-12-12 18:52:54"
+      },
+      {
+        "id": "dept_des",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "DES",
+        "name": "Design & Media",
+        "mission": "Produce compliant brand visuals, video explainers, product UI assets, and Academy media within approved model budgets.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Asset turnaround SLA\", \"Brand compliance\", \"Media cost efficiency\"]",
+        "display_order": 13,
+        "status": "active",
+        "created_at": "2026-12-12 18:52:58",
+        "updated_at": "2026-12-12 18:52:58"
+      },
+      {
+        "id": "dept_dev",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "DEV",
+        "name": "Software Development",
+        "mission": "Design, build, test, and maintain reliable React/TypeScript/PHP/MySQL software features and architecture standards.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Build & typecheck pass rate\", \"Staging regression pass rate\", \"Defect escape rate\"]",
+        "display_order": 6,
+        "status": "active",
+        "created_at": "2026-12-12 18:52:54",
+        "updated_at": "2026-12-12 18:52:54"
+      },
+      {
+        "id": "dept_exec",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "EXEC",
+        "name": "Executive Office",
+        "mission": "Support CEO strategic governance, company-wide OKR tracking, cross-department coordination, and executive briefing synthesis.",
+        "reporting_line": "Direct to CEO (Chief of Staff Hub)",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Directive completion SLA\", \"Briefing timeliness\", \"Escalation resolution speed\"]",
+        "display_order": 1,
+        "status": "active",
+        "created_at": "2026-12-12 18:52:54",
+        "updated_at": "2026-12-12 18:52:54"
+      },
+      {
+        "id": "dept_fin",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "FIN",
+        "name": "Finance",
+        "mission": "Protect HambakTech solvency, margin integrity, double-entry reconciliation, vendor spend control, and financial reporting accuracy.",
+        "reporting_line": "Chief of Staff -> CEO (Financial Sign-Off)",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Ledger drift zero\", \"Margin floor protection\", \"Shortage alert MTTR\"]",
+        "display_order": 2,
+        "status": "active",
+        "created_at": "2026-12-12 18:52:54",
+        "updated_at": "2026-12-12 18:52:54"
+      },
+      {
+        "id": "dept_hr",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "HR",
+        "name": "Human Resources",
+        "mission": "Manage staff onboarding/offboarding checklists, role governance hygiene, training compliance, and workforce policy readiness.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Quarterly access review rate\", \"Onboarding SLA\", \"Policy compliance\"]",
+        "display_order": 9,
+        "status": "active",
+        "created_at": "2026-12-12 18:52:54",
+        "updated_at": "2026-12-12 18:52:54"
+      },
+      {
+        "id": "dept_mkt",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "MKT",
+        "name": "Marketing",
+        "mission": "Grow brand awareness, customer retention, and Academy/service adoption through compliant communications and creative media.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Campaign conversion\", \"Academy leads\", \"Brand compliance\"]",
+        "display_order": 7,
+        "status": "active",
+        "created_at": "2026-12-12 18:52:54",
+        "updated_at": "2026-12-12 18:52:54"
+      },
+      {
+        "id": "dept_ops",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "OPS",
+        "name": "Operations",
+        "mission": "Ensure timely, error-free daily service fulfilment across Telecom VTU, Manual Identity Desk, Printing, and NECO NCEE processing.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Manual desk turnaround\", \"VTU fulfilment success rate\", \"Batch QA accuracy\"]",
+        "display_order": 3,
+        "status": "active",
+        "created_at": "2026-12-12 18:52:54",
+        "updated_at": "2026-12-12 18:52:54"
+      },
+      {
+        "id": "dept_sales",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "SALES",
+        "name": "Sales & Business Development",
+        "mission": "Expand revenue across Agent/Reseller networks, NECO partner schools, B2B verification clients, and regional expansion partnerships.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Agent retention\", \"School batch onboarding\", \"Reseller GMV growth\"]",
+        "display_order": 8,
+        "status": "active",
+        "created_at": "2026-12-12 18:52:54",
+        "updated_at": "2026-12-12 18:52:54"
+      },
+      {
+        "id": "dept_tech",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "TECH",
+        "name": "Technology & Infrastructure",
+        "mission": "Maintain platform availability, cPanel/hosting stability, cron execution health, database performance, backup integrity, and security posture.",
+        "reporting_line": "Chief of Staff -> CEO (P1 Direct)",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"API uptime\", \"Backup verification rate\", \"Error log hygiene\"]",
+        "display_order": 5,
+        "status": "active",
+        "created_at": "2026-12-12 18:52:54",
+        "updated_at": "2026-12-12 18:52:54"
+      }
+    ],
+    "ai_emp_summary": {
+      "total": 75,
+      "active": "75",
+      "ai_heads": "13",
+      "active_ai_heads": "13",
+      "login_blocked": "75",
+      "synthetic_mxq": "0"
+    },
+    "ai_heads_by_dept": {
+      "__err": "SQLSTATE[42S22]: Column not found: 1054 Unknown column 'role_level' in 'field list'"
+    },
+    "ai_emps_by_dept": [
+      {
+        "department_code": "ACAD",
+        "total": 6,
+        "active": "6",
+        "heads": "1"
+      },
+      {
+        "department_code": "API",
+        "total": 5,
+        "active": "5",
+        "heads": "1"
+      },
+      {
+        "department_code": "COMP",
+        "total": 5,
+        "active": "5",
+        "heads": "1"
+      },
+      {
+        "department_code": "CS",
+        "total": 6,
+        "active": "6",
+        "heads": "1"
+      },
+      {
+        "department_code": "DES",
+        "total": 5,
+        "active": "5",
+        "heads": "1"
+      },
+      {
+        "department_code": "DEV",
+        "total": 9,
+        "active": "9",
+        "heads": "1"
+      },
+      {
+        "department_code": "EXEC",
+        "total": 5,
+        "active": "5",
+        "heads": "1"
+      },
+      {
+        "department_code": "FIN",
+        "total": 6,
+        "active": "6",
+        "heads": "1"
+      },
+      {
+        "department_code": "HR",
+        "total": 5,
+        "active": "5",
+        "heads": "1"
+      },
+      {
+        "department_code": "MKT",
+        "total": 6,
+        "active": "6",
+        "heads": "1"
+      },
+      {
+        "department_code": "OPS",
+        "total": 6,
+        "active": "6",
+        "heads": "1"
+      },
+      {
+        "department_code": "SALES",
+        "total": 6,
+        "active": "6",
+        "heads": "1"
+      },
+      {
+        "department_code": "TECH",
+        "total": 5,
+        "active": "5",
+        "heads": "1"
+      }
+    ],
+    "human_staff_summary": [
+      {
+        "role": "admin",
+        "status": "active",
+        "c": 2
+      },
+      {
+        "role": "manager",
+        "status": "active",
+        "c": 1
+      },
+      {
+        "role": "manager",
+        "status": "suspended",
+        "c": 1
+      },
+      {
+        "role": "staff",
+        "status": "suspended",
+        "c": 4
+      },
+      {
+        "role": "student",
+        "status": "active",
+        "c": 2
+      },
+      {
+        "role": "superadmin",
+        "status": "active",
+        "c": 2
+      }
+    ],
+    "human_dept_assignments": {
+      "__err": "SQLSTATE[42S22]: Column not found: 1054 Unknown column 'department_code' in 'field list'"
+    },
+    "ai_tools_total": {
+      "total": 163
+    },
+    "ai_perms_total": {
+      "total": 154
+    },
+    "hacos_role_perms_export": {
+      "__err": "SQLSTATE[42S02]: Base table or view not found: 1146 Table 'qfqzpeqx_hambak.hacos_role_permissions' doesn't exist"
+    },
+    "kb_summary": {
+      "total_docs": 70,
+      "published": "67",
+      "draft": "0",
+      "archived": "2",
+      "flagged": "2",
+      "cust_pub": "5",
+      "cust_flagged": "0"
+    },
+    "kb_chunks": {
+      "total_chunks": 2248
+    },
+    "kb_zero_chunk_pub": {
+      "c": 0
+    },
+    "hocos_16": {
+      "doc_code": "HOCOS-16",
+      "title": "16 \u2014 Future Development & Provider Integration Guidelines",
+      "lifecycle_status": "published",
+      "prompt_injection_flagged": 1,
+      "current_version": 3,
+      "updated_at": "2026-12-23 13:30:21"
+    },
+    "learning_lessons": [
+      {
+        "status": "approved_published",
+        "c": 1
+      }
+    ],
+    "knowledge_jobs_recent": {
+      "__err": "SQLSTATE[42S22]: Column not found: 1054 Unknown column 'job_type' in 'field list'"
+    },
+    "fin_tables": [
+      "LedgerEntry",
+      "Payment",
+      "PaymentAttempt",
+      "PaymentTransaction",
+      "PaymentWebhook",
+      "ProviderTransaction",
+      "Refund",
+      "Wallet",
+      "academy_payments",
+      "admin_ops_funding_requests",
+      "admin_ops_transactions",
+      "admin_ops_wallet_ledger",
+      "admin_ops_wallets",
+      "manual_funding_requests",
+      "neco_batch_payment_items",
+      "neco_batch_payments",
+      "payment_records",
+      "printing_payments",
+      "referral_points_ledger",
+      "transactions",
+      "wallet_ledger",
+      "wallets"
+    ],
+    "wallets_cols": [
+      "id",
+      "user_id",
+      "balance",
+      "currency",
+      "ledger_version",
+      "status",
+      "created_at",
+      "updated_at"
+    ],
+    "wallets_totals": {
+      "wallet_rows": 55,
+      "distinct_users": 55,
+      "sum_balance": "438377.65",
+      "positive_wallets": "14",
+      "zero_wallets": "41",
+      "negative_wallets": "0",
+      "max_balance": "424188.70",
+      "min_balance": "0.00",
+      "latest_wallet_update": "2026-12-22 16:52:44"
+    },
+    "wallets_by_currency_status": [
+      {
+        "currency": "NGN",
+        "status": "active",
+        "wallet_rows": 55,
+        "sum_balance": "438377.65",
+        "pos_cnt": "14",
+        "zero_cnt": "41"
+      }
+    ],
+    "wallets_by_user_role": [
+      {
+        "user_role": "customer",
+        "user_status": "active",
+        "wallet_rows": 43,
+        "sum_balance": "1310.20",
+        "pos_cnt": "9",
+        "zero_cnt": "34"
+      },
+      {
+        "user_role": "staff",
+        "user_status": "suspended",
+        "wallet_rows": 4,
+        "sum_balance": "0.00",
+        "pos_cnt": "0",
+        "zero_cnt": "4"
+      },
+      {
+        "user_role": "student",
+        "user_status": "active",
+        "wallet_rows": 2,
+        "sum_balance": "8620.50",
+        "pos_cnt": "1",
+        "zero_cnt": "1"
+      },
+      {
+        "user_role": "manager",
+        "user_status": "suspended",
+        "wallet_rows": 1,
+        "sum_balance": "0.00",
+        "pos_cnt": "0",
+        "zero_cnt": "1"
+      },
+      {
+        "user_role": "admin",
+        "user_status": "active",
+        "wallet_rows": 2,
+        "sum_balance": "3150.00",
+        "pos_cnt": "1",
+        "zero_cnt": "1"
+      },
+      {
+        "user_role": "manager",
+        "user_status": "active",
+        "wallet_rows": 1,
+        "sum_balance": "1105.00",
+        "pos_cnt": "1",
+        "zero_cnt": "0"
+      },
+      {
+        "user_role": "superadmin",
+        "user_status": "active",
+        "wallet_rows": 2,
+        "sum_balance": "424191.95",
+        "pos_cnt": "2",
+        "zero_cnt": "0"
+      }
+    ],
+    "users_without_wallets": {
+      "c": 0
+    },
+    "total_users_by_role": [
+      {
+        "role": "customer",
+        "status": "active",
+        "c": 43
+      },
+      {
+        "role": "student",
+        "status": "active",
+        "c": 2
+      },
+      {
+        "role": "admin",
+        "status": "active",
+        "c": 2
+      },
+      {
+        "role": "staff",
+        "status": "suspended",
+        "c": 4
+      },
+      {
+        "role": "manager",
+        "status": "suspended",
+        "c": 1
+      },
+      {
+        "role": "superadmin",
+        "status": "active",
+        "c": 2
+      },
+      {
+        "role": "manager",
+        "status": "active",
+        "c": 1
+      }
+    ],
+    "wallets_demo_email_pattern": [
+      {
+        "acct_class": "standard_account",
+        "wallet_rows": 55,
+        "sum_balance": "438377.65"
+      }
+    ],
+    "tx_summary": [
+      {
+        "status": "successful",
+        "c": 229,
+        "sum_amount": "151765.25",
+        "latest": "2026-12-22 16:52:44"
+      }
+    ],
+    "fin_table_counts": {
+      "LedgerEntry": 151,
+      "Payment": 0,
+      "PaymentAttempt": 0,
+      "PaymentTransaction": 2,
+      "PaymentWebhook": 0,
+      "ProviderTransaction": 95,
+      "Refund": 0,
+      "Wallet": 142,
+      "academy_payments": 0,
+      "admin_ops_funding_requests": 16,
+      "admin_ops_transactions": 95,
+      "admin_ops_wallet_ledger": 146,
+      "admin_ops_wallets": 3,
+      "manual_funding_requests": 1,
+      "neco_batch_payment_items": 0,
+      "neco_batch_payments": 0,
+      "payment_records": 97,
+      "printing_payments": 0,
+      "referral_points_ledger": 0,
+      "transactions": 229,
+      "wallet_ledger": 229,
+      "wallets": 55
+    },
+    "dept_readiness": [
+      {
+        "TABLE_NAME": "hacos_access_reviews",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_ai_employee_permissions",
+        "TABLE_ROWS": 154
+      },
+      {
+        "TABLE_NAME": "hacos_ai_employee_tools",
+        "TABLE_ROWS": 163
+      },
+      {
+        "TABLE_NAME": "hacos_ai_employees",
+        "TABLE_ROWS": 75
+      },
+      {
+        "TABLE_NAME": "hacos_ai_gateway_jobs",
+        "TABLE_ROWS": 326
+      },
+      {
+        "TABLE_NAME": "hacos_ai_identity_registry",
+        "TABLE_ROWS": 75
+      },
+      {
+        "TABLE_NAME": "hacos_ai_models",
+        "TABLE_ROWS": 105
+      },
+      {
+        "TABLE_NAME": "hacos_ai_provider_circuits",
+        "TABLE_ROWS": 2
+      },
+      {
+        "TABLE_NAME": "hacos_ai_providers",
+        "TABLE_ROWS": 2
+      },
+      {
+        "TABLE_NAME": "hacos_ai_routing_rules",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_ai_task_runs",
+        "TABLE_ROWS": 142
+      },
+      {
+        "TABLE_NAME": "hacos_ai_tool_execution_logs",
+        "TABLE_ROWS": 580
+      },
+      {
+        "TABLE_NAME": "hacos_ai_tools",
+        "TABLE_ROWS": 8
+      },
+      {
+        "TABLE_NAME": "hacos_ai_usage_logs",
+        "TABLE_ROWS": 516
+      },
+      {
+        "TABLE_NAME": "hacos_api_incident_events",
+        "TABLE_ROWS": 2
+      },
+      {
+        "TABLE_NAME": "hacos_api_incidents",
+        "TABLE_ROWS": 1
+      },
+      {
+        "TABLE_NAME": "hacos_approval_history",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_approvals",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_audit_events",
+        "TABLE_ROWS": 416
+      },
+      {
+        "TABLE_NAME": "hacos_audit_issues",
+        "TABLE_ROWS": 25
+      },
+      {
+        "TABLE_NAME": "hacos_automation_runs",
+        "TABLE_ROWS": 7
+      },
+      {
+        "TABLE_NAME": "hacos_automation_schedules",
+        "TABLE_ROWS": 2
+      },
+      {
+        "TABLE_NAME": "hacos_automation_workflows",
+        "TABLE_ROWS": 2
+      },
+      {
+        "TABLE_NAME": "hacos_billing_usage_records",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_budget_alerts",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_budget_reservations",
+        "TABLE_ROWS": 383
+      },
+      {
+        "TABLE_NAME": "hacos_budgets",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_business_action_proposals",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_business_integration_adapters",
+        "TABLE_ROWS": 8
+      },
+      {
+        "TABLE_NAME": "hacos_business_integration_snapshots",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_ceo_appointments",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_change_records",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_commercial_authorizations",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_commercial_customer_overrides",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_commercial_invoice_items",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_commercial_invoices",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_commercial_plans",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_commercial_pricing_versions",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_commercial_services",
+        "TABLE_ROWS": 7
+      },
+      {
+        "TABLE_NAME": "hacos_commercial_subscriptions",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_compliance_evidence",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_cos_attachments",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_cos_messages",
+        "TABLE_ROWS": 65
+      },
+      {
+        "TABLE_NAME": "hacos_cos_threads",
+        "TABLE_ROWS": 4
+      },
+      {
+        "TABLE_NAME": "hacos_countries",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_country_configs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_credential_access_requests",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_credential_categories",
+        "TABLE_ROWS": 9
+      },
+      {
+        "TABLE_NAME": "hacos_credential_grants",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_credential_usage_logs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_cs_escalations",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_cs_reply_drafts",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_cs_ticket_analyses",
+        "TABLE_ROWS": 1
+      },
+      {
+        "TABLE_NAME": "hacos_customer_api_accounts",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_customer_api_keys",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_customer_api_usage_logs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_department_model_policies",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_department_reports",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_department_tasks",
+        "TABLE_ROWS": 83
+      },
+      {
+        "TABLE_NAME": "hacos_department_workflow_run_steps",
+        "TABLE_ROWS": 7
+      },
+      {
+        "TABLE_NAME": "hacos_department_workflow_runs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_department_workflow_steps",
+        "TABLE_ROWS": 91
+      },
+      {
+        "TABLE_NAME": "hacos_department_workflows",
+        "TABLE_ROWS": 13
+      },
+      {
+        "TABLE_NAME": "hacos_departments",
+        "TABLE_ROWS": 12
+      },
+      {
+        "TABLE_NAME": "hacos_dev_change_requests",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_dev_change_reviews",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_dev_repositories",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_dev_roles",
+        "TABLE_ROWS": 12
+      },
+      {
+        "TABLE_NAME": "hacos_dev_test_runs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_developer_api_pricing",
+        "TABLE_ROWS": 285
+      },
+      {
+        "TABLE_NAME": "hacos_developer_audit_snapshots",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_developer_doc_feedback",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_developer_escalations",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_developer_portal_profiles",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_developer_tasks",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_developer_webhook_deliveries",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_developer_webhooks",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_employee_roles",
+        "TABLE_ROWS": 9
+      },
+      {
+        "TABLE_NAME": "hacos_employee_transfers",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_executive_alerts",
+        "TABLE_ROWS": 9
+      },
+      {
+        "TABLE_NAME": "hacos_executive_briefs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_executive_decisions",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_finance_audit_briefs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_finance_correction_proposals",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_finance_discrepancies",
+        "TABLE_ROWS": 7
+      },
+      {
+        "TABLE_NAME": "hacos_finance_recon_runs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_human_employees",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_integration_contracts",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_job_dead_letters",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_knowledge_chunks",
+        "TABLE_ROWS": 1538
+      },
+      {
+        "TABLE_NAME": "hacos_knowledge_conflicts",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_knowledge_documents",
+        "TABLE_ROWS": 61
+      },
+      {
+        "TABLE_NAME": "hacos_knowledge_ingestion_jobs",
+        "TABLE_ROWS": 38
+      },
+      {
+        "TABLE_NAME": "hacos_knowledge_retrieval_logs",
+        "TABLE_ROWS": 372
+      },
+      {
+        "TABLE_NAME": "hacos_knowledge_versions",
+        "TABLE_ROWS": 89
+      },
+      {
+        "TABLE_NAME": "hacos_learning_lessons",
+        "TABLE_ROWS": 1
+      },
+      {
+        "TABLE_NAME": "hacos_mobile_devices",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_notification_logs",
+        "TABLE_ROWS": 128
+      },
+      {
+        "TABLE_NAME": "hacos_ops_incidents",
+        "TABLE_ROWS": 6
+      },
+      {
+        "TABLE_NAME": "hacos_ops_postmortems",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_outbound_provider_logs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_outbound_provider_proposals",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_outbound_providers",
+        "TABLE_ROWS": 9
+      },
+      {
+        "TABLE_NAME": "hacos_performance_benchmarks",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_periodic_reviews",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_permission_history",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_position_templates",
+        "TABLE_ROWS": 40
+      },
+      {
+        "TABLE_NAME": "hacos_positions",
+        "TABLE_ROWS": 84
+      },
+      {
+        "TABLE_NAME": "hacos_privacy_data_flows",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_project_dependencies",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_project_milestones",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_project_tasks",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_projects",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_provider_cost_snapshots",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_public_api_abuse_counters",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_public_api_apps",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_public_api_endpoints",
+        "TABLE_ROWS": 15
+      },
+      {
+        "TABLE_NAME": "hacos_public_api_requests",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_recommendations",
+        "TABLE_ROWS": 5
+      },
+      {
+        "TABLE_NAME": "hacos_release_records",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_report_definitions",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_report_deliveries",
+        "TABLE_ROWS": 11
+      },
+      {
+        "TABLE_NAME": "hacos_reports",
+        "TABLE_ROWS": 7
+      },
+      {
+        "TABLE_NAME": "hacos_resilience_drills",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_retention_requests",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_security_events",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_service_provider_routes",
+        "TABLE_ROWS": 12
+      },
+      {
+        "TABLE_NAME": "hacos_session_policies",
+        "TABLE_ROWS": 2
+      },
+      {
+        "TABLE_NAME": "hacos_staff_model_assignments",
+        "TABLE_ROWS": 75
+      },
+      {
+        "TABLE_NAME": "hacos_task_attachments",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_task_comments",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_task_dependencies",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_task_execution_runs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_task_handovers",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_tenant_country_pricing",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_tenant_memberships",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_tenants",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_user_department_scopes",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_user_permission_overrides",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_user_role_assignments",
+        "TABLE_ROWS": 0
+      }
+    ]
+  },
+  "staging": {
+    "env_role": "staging",
+    "checked_at_utc": "2026-12-24T07:35:43+00:00",
+    "php_version": "8.3.38",
+    "mysql_version": {
+      "v": "8.0.42",
+      "db_name": "qfqzpeqx_staging",
+      "db_now": "2026-12-24 07:35:43",
+      "db_utc": "2026-12-24 07:35:43"
+    },
+    "php_syntax_api": {
+      "ok": 20,
+      "missing": [],
+      "errors": []
+    },
+    "env_flags": {
+      "OPENAI_API_KEY": "UNSET",
+      "ANTHROPIC_API_KEY": "UNSET",
+      "RUNWARE_API_KEY": "SET",
+      "GEMINI_API_KEY": "UNSET",
+      "DEEPSEEK_API_KEY": "UNSET",
+      "GROQ_API_KEY": "UNSET",
+      "SMTP_HOST": "SET",
+      "SMTP_USER": "UNSET",
+      "SMTP_PASS": "UNSET",
+      "APP_ENV": "staging",
+      "HAMBAK_ENV": "staging",
+      "ENABLE_MOCK_SIMULATION": "UNSET"
+    },
+    "worker_settings": [
+      {
+        "setting_key": "hacos_agent_worker_last_run",
+        "category": "hacos",
+        "updated_at": "2026-12-24 07:30:44",
+        "val": "{\"checked\":0,\"claimed\":0,\"completed\":0,\"failed\":0,\"blocked\":0,\"paused_for_provider\":0,\"invalid_department\":0,\"stale_recovered\":0,\"provider_gate\":\"AI_INSUFFICIENT_CREDITS\",\"details\":[],\"paused_reason\":\"Provider RUNWARE is unhealthy (circuit=half_open, last_error=AI_INSUFFICIENT_CREDITS); unattended worker paused until health check recovers.\",\"recorded_at_utc\":\"2026-12-24T07:30:44+00:00\"}"
+      },
+      {
+        "setting_key": "hacos_cron_worker_heartbeat",
+        "category": "hacos",
+        "updated_at": "2026-12-24 07:30:25",
+        "val": "{\"last_tick_at_utc\":\"2026-12-24T07:30:25+00:00\",\"last_tick_epoch\":1798097425,\"sapi\":\"cli\",\"cron_worker_enabled\":true,\"worker_script\":\"hacos_worker.php\"}"
+      },
+      {
+        "setting_key": "hacos_cron_worker_history",
+        "category": "hacos",
+        "updated_at": "2026-12-24 07:30:44",
+        "val": "[{\"at_utc\":\"2026-12-24T02:45:14+00:00\",\"sapi\":\"cli\",\"status\":\"completed\",\"duration_ms\":3898,\"schedules_executed\":0,\"schedules_dead_lettered\":0,\"tasks_unlocked\":0,\"stale_recovered\":0,\"provider_gate\":\"AI_INSUFFICIENT_CREDITS\",\"processed\":0},{\"at_utc\":\"2026-12-24T03:00:13+00:00\",\"sapi\":\"cli\",\"status\":\"completed\",\"duration_ms\":4393,\"schedules_executed\":0,\"schedules_dead_lettered\":0,\"tasks_unlocked\":0,\"stale_recovered\":0,\"provider_gate\":\"AI_INSUFFICIENT_CREDITS\",\"processed\":0},{\"at_utc\":\"2026-12-24T03:15:08+00:00\",\"sapi\":\"cli\",\"status\":\"completed\",\"duration_ms\":2277,\"schedules_executed\":0,\"schedules_dead_lettered\":0,\"tasks_unlocked\":0,\"stale_recovered\":0,\"provider_gate\":\"AI_INSUFFICIENT_CREDITS\",\"processed\":0},{\"at_utc\":\"2026-12-24T03:30:11+00:00\",\"sapi\":\"cli\",\"status\":\"completed\",\"duration_ms\":1242,\"schedules_executed\":0,\"schedules_dead_lettered\":0,\"tasks_unlocked\":0,\"stale_recovered\":0,\"provider_gate\":\"AI_INSUFFICIENT_CREDITS\",\"processed\":0},{\"at_utc\":\"2026-12-24T03:45:11+00:00\",\"sapi\":\"cli\",\"status\":\"completed\",\"duration_ms\":4838,\"schedules_executed\":0,\"schedules_dead_lettered\":0,\"tasks_unlocked\":0,\"stale_recovered\":0,\"provider_gate\":\"AI_INSUFFICIENT_CREDITS\",\"processed\":0},{\"at_utc\""
+      }
+    ],
+    "dept_tasks_by_status": [
+      {
+        "status": "open",
+        "c": 15
+      }
+    ],
+    "dept_tasks_stale_in_progress": {
+      "c": 0,
+      "oldest": null
+    },
+    "dept_tasks_waiting_ai": {
+      "c": 1
+    },
+    "dept_tasks_invalid_dept": {
+      "c": 0
+    },
+    "project_tasks_by_status": [
+      {
+        "status": "queued",
+        "c": 2
+      },
+      {
+        "status": "blocked",
+        "c": 2
+      },
+      {
+        "status": "assigned",
+        "c": 6
+      },
+      {
+        "status": "in_progress",
+        "c": 2
+      },
+      {
+        "status": "verified",
+        "c": 3
+      },
+      {
+        "status": "rejected",
+        "c": 2
+      },
+      {
+        "status": "completed_pending_verify",
+        "c": 2
+      }
+    ],
+    "ai_task_runs_by_status": [
+      {
+        "status": "running",
+        "c": 1
+      },
+      {
+        "status": "completed",
+        "c": 2
+      },
+      {
+        "status": "failed",
+        "c": 1
+      }
+    ],
+    "ai_task_runs_stale": {
+      "__err": "SQLSTATE[42S22]: Column not found: 1054 Unknown column 'updated_at' in 'field list'"
+    },
+    "cron_schedules": {
+      "__err": "SQLSTATE[42S22]: Column not found: 1054 Unknown column 'is_enabled' in 'field list'"
+    },
+    "dlq_counts": {
+      "__err": "SQLSTATE[42S02]: Base table or view not found: 1146 Table 'qfqzpeqx_staging.hacos_automation_dead_letters' doesn't exist"
+    },
+    "audit_issues_by_status": {
+      "__err": "SQLSTATE[42S02]: Base table or view not found: 1146 Table 'qfqzpeqx_staging.hacos_audit_issues' doesn't exist"
+    },
+    "pending_approvals": [
+      {
+        "status": "approved",
+        "c": 7
+      },
+      {
+        "status": "expired",
+        "c": 1
+      }
+    ],
+    "providers": [
+      {
+        "id": "prv_d8fa8e75b3f17391",
+        "provider_code": "RUNWARE",
+        "vendor_type": "runware",
+        "status": "active",
+        "health_status": "unhealthy",
+        "rpm_limit": 60,
+        "updated_at": "2026-12-19 06:09:46"
+      },
+      {
+        "id": "prv_2dabcee36be1bbed",
+        "provider_code": "STAGING_SANDBOX_MXQLVHDK",
+        "vendor_type": "mock_sandbox",
+        "status": "active",
+        "health_status": "healthy",
+        "rpm_limit": 120,
+        "updated_at": "2026-12-19 06:09:49"
+      },
+      {
+        "id": "prv_4f29a0b5c9879587",
+        "provider_code": "STAGING_SANDBOX_MXQLXYH7",
+        "vendor_type": "mock_sandbox",
+        "status": "active",
+        "health_status": "unknown",
+        "rpm_limit": 120,
+        "updated_at": "2026-12-16 20:53:48"
+      },
+      {
+        "id": "prv_44157c4a7bd053e7",
+        "provider_code": "STAGING_SANDBOX_MXQLYPAN",
+        "vendor_type": "mock_sandbox",
+        "status": "active",
+        "health_status": "unknown",
+        "rpm_limit": 120,
+        "updated_at": "2026-12-16 20:54:22"
+      },
+      {
+        "id": "prv_b5fe6886cdf05b0c",
+        "provider_code": "STAGING_SANDBOX_MXQLZSKL",
+        "vendor_type": "mock_sandbox",
+        "status": "active",
+        "health_status": "unknown",
+        "rpm_limit": 120,
+        "updated_at": "2026-12-16 20:55:18"
+      },
+      {
+        "id": "prv_3c335770987c42a6",
+        "provider_code": "STAGING_SANDBOX_MXQM1MZX",
+        "vendor_type": "mock_sandbox",
+        "status": "active",
+        "health_status": "unknown",
+        "rpm_limit": 120,
+        "updated_at": "2026-12-16 20:56:45"
+      },
+      {
+        "id": "prv_a5f2387453afa247",
+        "provider_code": "STAGING_SANDBOX_MXQM2MDD",
+        "vendor_type": "mock_sandbox",
+        "status": "active",
+        "health_status": "unknown",
+        "rpm_limit": 120,
+        "updated_at": "2026-12-16 20:57:27"
+      },
+      {
+        "id": "prv_90731a7dd23c3d1a",
+        "provider_code": "STAGING_SANDBOX_MXQM3PWP",
+        "vendor_type": "mock_sandbox",
+        "status": "active",
+        "health_status": "unknown",
+        "rpm_limit": 120,
+        "updated_at": "2026-12-16 20:58:17"
+      },
+      {
+        "id": "prv_9705fbbca2658a1a",
+        "provider_code": "STAGING_SANDBOX_MXQM51Q7",
+        "vendor_type": "mock_sandbox",
+        "status": "active",
+        "health_status": "unknown",
+        "rpm_limit": 120,
+        "updated_at": "2026-12-16 20:59:31"
+      },
+      {
+        "id": "prv_c9a110c92b805bcd",
+        "provider_code": "STAGING_SANDBOX_MXQM6RKA",
+        "vendor_type": "mock_sandbox",
+        "status": "active",
+        "health_status": "healthy",
+        "rpm_limit": 120,
+        "updated_at": "2026-12-17 12:00:18"
+      },
+      {
+        "id": "prv_4d6a0ddc9bf7e3c4",
+        "provider_code": "STAGING_SANDBOX_MXQM8NN2",
+        "vendor_type": "mock_sandbox",
+        "status": "active",
+        "health_status": "healthy",
+        "rpm_limit": 120,
+        "updated_at": "2026-12-16 21:03:06"
+      },
+      {
+        "id": "prv_9daea5d42fbba765",
+        "provider_code": "STAGING_SANDBOX_MXQMBJJA",
+        "vendor_type": "mock_sandbox",
+        "status": "active",
+        "health_status": "healthy",
+        "rpm_limit": 120,
+        "updated_at": "2026-12-16 21:06:09"
+      },
+      {
+        "id": "prv_e320178927846b9e",
+        "provider_code": "STAGING_SANDBOX_MXQMF2NK",
+        "vendor_type": "mock_sandbox",
+        "status": "active",
+        "health_status": "healthy",
+        "rpm_limit": 120,
+        "updated_at": "2026-12-16 21:08:39"
+      }
+    ],
+    "text_models_active": [
+      {
+        "provider_code": "STAGING_SANDBOX_MXQLVHDK",
+        "p_status": "active",
+        "health_status": "healthy",
+        "active_text_models": 1
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQM1MZX",
+        "p_status": "active",
+        "health_status": "unknown",
+        "active_text_models": 1
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQLYPAN",
+        "p_status": "active",
+        "health_status": "unknown",
+        "active_text_models": 1
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQM8NN2",
+        "p_status": "active",
+        "health_status": "healthy",
+        "active_text_models": 1
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQLXYH7",
+        "p_status": "active",
+        "health_status": "unknown",
+        "active_text_models": 1
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQM3PWP",
+        "p_status": "active",
+        "health_status": "unknown",
+        "active_text_models": 1
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQM51Q7",
+        "p_status": "active",
+        "health_status": "unknown",
+        "active_text_models": 1
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQMBJJA",
+        "p_status": "active",
+        "health_status": "healthy",
+        "active_text_models": 1
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQM2MDD",
+        "p_status": "active",
+        "health_status": "unknown",
+        "active_text_models": 1
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQLZSKL",
+        "p_status": "active",
+        "health_status": "unknown",
+        "active_text_models": 1
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQM6RKA",
+        "p_status": "active",
+        "health_status": "healthy",
+        "active_text_models": 1
+      },
+      {
+        "provider_code": "RUNWARE",
+        "p_status": "active",
+        "health_status": "unhealthy",
+        "active_text_models": 7
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQMF2NK",
+        "p_status": "active",
+        "health_status": "healthy",
+        "active_text_models": 1
+      }
+    ],
+    "circuits": [
+      {
+        "provider_code": "RUNWARE",
+        "circuit_state": "half_open",
+        "consecutive_failures": 16,
+        "failure_threshold": 5,
+        "open_until": "2026-12-19 06:10:46",
+        "last_error_code": "AI_INSUFFICIENT_CREDITS",
+        "last_err": "Insufficient credits, this request requires a minimum balance of 0.05 credits. Please add your credit card and top-up your balance at https://my.runware.ai/wallet",
+        "total_requests": 18,
+        "total_failures": 17,
+        "updated_at": "2026-12-23 22:08:14"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQLVHDK",
+        "circuit_state": "closed",
+        "consecutive_failures": 0,
+        "failure_threshold": 5,
+        "open_until": null,
+        "last_error_code": null,
+        "last_err": null,
+        "total_requests": 44,
+        "total_failures": 0,
+        "updated_at": "2026-12-19 06:09:49"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQM6RKA",
+        "circuit_state": "closed",
+        "consecutive_failures": 0,
+        "failure_threshold": 5,
+        "open_until": null,
+        "last_error_code": null,
+        "last_err": null,
+        "total_requests": 1,
+        "total_failures": 0,
+        "updated_at": "2026-12-17 12:00:18"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQMF2NK",
+        "circuit_state": "closed",
+        "consecutive_failures": 0,
+        "failure_threshold": 5,
+        "open_until": null,
+        "last_error_code": null,
+        "last_err": null,
+        "total_requests": 4,
+        "total_failures": 0,
+        "updated_at": "2026-12-16 21:08:39"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQMBJJA",
+        "circuit_state": "closed",
+        "consecutive_failures": 0,
+        "failure_threshold": 5,
+        "open_until": null,
+        "last_error_code": null,
+        "last_err": null,
+        "total_requests": 4,
+        "total_failures": 0,
+        "updated_at": "2026-12-16 21:06:09"
+      },
+      {
+        "provider_code": "STAGING_SANDBOX_MXQM8NN2",
+        "circuit_state": "closed",
+        "consecutive_failures": 0,
+        "failure_threshold": 5,
+        "open_until": null,
+        "last_error_code": null,
+        "last_err": null,
+        "total_requests": 2,
+        "total_failures": 0,
+        "updated_at": "2026-12-16 21:03:06"
+      }
+    ],
+    "usage_logs_recent_errors": [
+      {
+        "status": "success",
+        "error_code": null,
+        "c": 41,
+        "latest_at": "2026-12-19 06:09:49"
+      },
+      {
+        "status": "failed",
+        "error_code": "NO_ACTIVE_MODEL_CONFIGURED",
+        "c": 51,
+        "latest_at": "2026-12-19 06:09:48"
+      },
+      {
+        "status": "failed",
+        "error_code": "CIRCUIT_OPEN_OR_RATE_LIMITED",
+        "c": 2,
+        "latest_at": "2026-12-19 06:09:46"
+      },
+      {
+        "status": "failed",
+        "error_code": "THIRDPARTYINSUFFICIENTCREDITS",
+        "c": 3,
+        "latest_at": "2026-12-17 11:55:12"
+      }
+    ],
+    "usage_logs_max_len": {
+      "max_run": 36,
+      "max_prv": 20
+    },
+    "dept_cols": [
+      "id",
+      "tenant_id",
+      "country_code",
+      "dept_code",
+      "name",
+      "mission",
+      "reporting_line",
+      "head_user_id",
+      "parent_dept_id",
+      "is_independent_oversight",
+      "kpi_summary_json",
+      "display_order",
+      "status",
+      "created_at",
+      "updated_at"
+    ],
+    "emp_cols": [
+      "id",
+      "employee_code",
+      "identity_registry_id",
+      "display_name",
+      "job_title",
+      "tenant_id",
+      "country_code",
+      "department_code",
+      "position_id",
+      "supervisor_user_id",
+      "reports_to_ai_employee_id",
+      "reports_to_label",
+      "is_department_head",
+      "assigned_dashboard_label",
+      "assigned_modules_json",
+      "knowledge_domains_json",
+      "approval_boundaries_json",
+      "measurable_kpis_json",
+      "operational_readiness",
+      "provider_id",
+      "primary_model_id",
+      "fallback_model_id",
+      "system_instructions",
+      "responsibilities_json",
+      "data_access_scopes_json",
+      "permission_ceiling_json",
+      "budget_daily_usd",
+      "budget_monthly_usd",
+      "daily_request_limit",
+      "monthly_request_limit",
+      "max_tokens_per_run",
+      "max_steps_per_run",
+      "max_concurrent_tasks",
+      "timeout_sec",
+      "retry_limit",
+      "schedule_cron",
+      "approval_required_risk_level",
+      "status",
+      "login_blocked",
+      "created_by_user_id",
+      "created_at",
+      "updated_at"
+    ],
+    "departments": [
+      {
+        "id": "dept_acad",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "ACAD",
+        "name": "Academy (HTDA LMS)",
+        "mission": "Operate and grow HAMBAK Tech Digital Academy covering student admissions, cohorts, practical labs, assessments, and certificates.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Completion rate\", \"Grading SLA\", \"Tuition collection rate\"]",
+        "display_order": 11,
+        "status": "active",
+        "created_at": "2026-12-10 00:36:01",
+        "updated_at": "2026-12-10 00:36:01"
+      },
+      {
+        "id": "dept_api",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "API",
+        "name": "API & Integration",
+        "mission": "Govern external vendor integrations (Telecom, Identity, Payment, future AI gateways), webhook reliability, and multi-country adapters.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Webhook success rate\", \"Provider SLA latency\", \"Adapter contract coverage\"]",
+        "display_order": 12,
+        "status": "active",
+        "created_at": "2026-12-10 00:36:01",
+        "updated_at": "2026-12-10 00:36:01"
+      },
+      {
+        "id": "dept_comp",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "COMP",
+        "name": "Compliance & Risk",
+        "mission": "Enforce regulatory compliance (NDPA/NIMC identity data handling, financial auditability, anti-fraud, AI governance) and risk posture.",
+        "reporting_line": "Independent Escalation Directly to CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 1,
+        "kpi_summary_json": "[\"Critical findings MTTR\", \"Audit trail completeness\", \"Access audit compliance\"]",
+        "display_order": 10,
+        "status": "active",
+        "created_at": "2026-12-10 00:36:01",
+        "updated_at": "2026-12-10 00:36:01"
+      },
+      {
+        "id": "dept_cs",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "CS",
+        "name": "Customer Service",
+        "mission": "Deliver fast, accurate, empathetic resolution for customer inquiries, disputes, and status updates while safeguarding sensitive data.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"First-response time\", \"Ticket SLA compliance\", \"Escalation accuracy\"]",
+        "display_order": 4,
+        "status": "active",
+        "created_at": "2026-12-10 00:36:01",
+        "updated_at": "2026-12-10 00:36:01"
+      },
+      {
+        "id": "dept_des",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "DES",
+        "name": "Design & Media",
+        "mission": "Produce compliant brand visuals, video explainers, product UI assets, and Academy media within approved model budgets.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Asset turnaround SLA\", \"Brand compliance\", \"Media cost efficiency\"]",
+        "display_order": 13,
+        "status": "active",
+        "created_at": "2026-12-10 13:44:45",
+        "updated_at": "2026-12-10 13:44:45"
+      },
+      {
+        "id": "dept_dev",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "DEV",
+        "name": "Software Development",
+        "mission": "Design, build, test, and maintain reliable React/TypeScript/PHP/MySQL software features and architecture standards.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Build & typecheck pass rate\", \"Staging regression pass rate\", \"Defect escape rate\"]",
+        "display_order": 6,
+        "status": "active",
+        "created_at": "2026-12-10 00:36:01",
+        "updated_at": "2026-12-10 00:36:01"
+      },
+      {
+        "id": "dept_exec",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "EXEC",
+        "name": "Executive Office",
+        "mission": "Support CEO strategic governance, company-wide OKR tracking, cross-department coordination, and executive briefing synthesis.",
+        "reporting_line": "Direct to CEO (Chief of Staff Hub)",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Directive completion SLA\", \"Briefing timeliness\", \"Escalation resolution speed\"]",
+        "display_order": 1,
+        "status": "active",
+        "created_at": "2026-12-10 00:36:01",
+        "updated_at": "2026-12-10 00:36:01"
+      },
+      {
+        "id": "dept_fin",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "FIN",
+        "name": "Finance",
+        "mission": "Protect HambakTech solvency, margin integrity, double-entry reconciliation, vendor spend control, and financial reporting accuracy.",
+        "reporting_line": "Chief of Staff -> CEO (Financial Sign-Off)",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Ledger drift zero\", \"Margin floor protection\", \"Shortage alert MTTR\"]",
+        "display_order": 2,
+        "status": "active",
+        "created_at": "2026-12-10 00:36:01",
+        "updated_at": "2026-12-10 00:36:01"
+      },
+      {
+        "id": "dept_hr",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "HR",
+        "name": "Human Resources",
+        "mission": "Manage staff onboarding/offboarding checklists, role governance hygiene, training compliance, and workforce policy readiness.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Quarterly access review rate\", \"Onboarding SLA\", \"Policy compliance\"]",
+        "display_order": 9,
+        "status": "active",
+        "created_at": "2026-12-10 00:36:01",
+        "updated_at": "2026-12-10 00:36:01"
+      },
+      {
+        "id": "dept_mkt",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "MKT",
+        "name": "Marketing",
+        "mission": "Grow brand awareness, customer retention, and Academy/service adoption through compliant communications and creative media.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Campaign conversion\", \"Academy leads\", \"Brand compliance\"]",
+        "display_order": 7,
+        "status": "active",
+        "created_at": "2026-12-10 00:36:01",
+        "updated_at": "2026-12-10 00:36:01"
+      },
+      {
+        "id": "dept_ops",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "OPS",
+        "name": "Operations",
+        "mission": "Ensure timely, error-free daily service fulfilment across Telecom VTU, Manual Identity Desk, Printing, and NECO NCEE processing.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Manual desk turnaround\", \"VTU fulfilment success rate\", \"Batch QA accuracy\"]",
+        "display_order": 3,
+        "status": "active",
+        "created_at": "2026-12-10 00:36:01",
+        "updated_at": "2026-12-10 00:36:01"
+      },
+      {
+        "id": "dept_sales",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "SALES",
+        "name": "Sales & Business Development",
+        "mission": "Expand revenue across Agent/Reseller networks, NECO partner schools, B2B verification clients, and regional expansion partnerships.",
+        "reporting_line": "Chief of Staff -> CEO",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"Agent retention\", \"School batch onboarding\", \"Reseller GMV growth\"]",
+        "display_order": 8,
+        "status": "active",
+        "created_at": "2026-12-10 00:36:01",
+        "updated_at": "2026-12-10 00:36:01"
+      },
+      {
+        "id": "dept_tech",
+        "tenant_id": "hambak_ng",
+        "country_code": "NG",
+        "dept_code": "TECH",
+        "name": "Technology & Infrastructure",
+        "mission": "Maintain platform availability, cPanel/hosting stability, cron execution health, database performance, backup integrity, and security posture.",
+        "reporting_line": "Chief of Staff -> CEO (P1 Direct)",
+        "head_user_id": null,
+        "parent_dept_id": null,
+        "is_independent_oversight": 0,
+        "kpi_summary_json": "[\"API uptime\", \"Backup verification rate\", \"Error log hygiene\"]",
+        "display_order": 5,
+        "status": "active",
+        "created_at": "2026-12-10 00:36:01",
+        "updated_at": "2026-12-10 00:36:01"
+      }
+    ],
+    "ai_emp_summary": {
+      "total": 105,
+      "active": "104",
+      "ai_heads": "13",
+      "active_ai_heads": "13",
+      "login_blocked": "105",
+      "synthetic_mxq": "30"
+    },
+    "ai_heads_by_dept": {
+      "__err": "SQLSTATE[42S22]: Column not found: 1054 Unknown column 'role_level' in 'field list'"
+    },
+    "ai_emps_by_dept": [
+      {
+        "department_code": "ACAD",
+        "total": 6,
+        "active": "6",
+        "heads": "1"
+      },
+      {
+        "department_code": "API",
+        "total": 5,
+        "active": "5",
+        "heads": "1"
+      },
+      {
+        "department_code": "COMP",
+        "total": 5,
+        "active": "5",
+        "heads": "1"
+      },
+      {
+        "department_code": "CS",
+        "total": 6,
+        "active": "6",
+        "heads": "1"
+      },
+      {
+        "department_code": "DES",
+        "total": 5,
+        "active": "5",
+        "heads": "1"
+      },
+      {
+        "department_code": "DEV",
+        "total": 9,
+        "active": "9",
+        "heads": "1"
+      },
+      {
+        "department_code": "EXEC",
+        "total": 5,
+        "active": "5",
+        "heads": "1"
+      },
+      {
+        "department_code": "FIN",
+        "total": 6,
+        "active": "6",
+        "heads": "1"
+      },
+      {
+        "department_code": "HR",
+        "total": 5,
+        "active": "5",
+        "heads": "1"
+      },
+      {
+        "department_code": "MKT",
+        "total": 6,
+        "active": "6",
+        "heads": "1"
+      },
+      {
+        "department_code": "OPS",
+        "total": 27,
+        "active": "26",
+        "heads": "1"
+      },
+      {
+        "department_code": "SALES",
+        "total": 6,
+        "active": "6",
+        "heads": "1"
+      },
+      {
+        "department_code": "TECH",
+        "total": 14,
+        "active": "14",
+        "heads": "1"
+      }
+    ],
+    "human_staff_summary": [
+      {
+        "role": "admin",
+        "status": "active",
+        "c": 24
+      },
+      {
+        "role": "manager",
+        "status": "active",
+        "c": 31
+      },
+      {
+        "role": "staff",
+        "status": "active",
+        "c": 5
+      },
+      {
+        "role": "superadmin",
+        "status": "active",
+        "c": 1
+      },
+      {
+        "role": "support",
+        "status": "active",
+        "c": 12
+      }
+    ],
+    "human_dept_assignments": {
+      "__err": "SQLSTATE[42S22]: Column not found: 1054 Unknown column 'department_code' in 'field list'"
+    },
+    "ai_tools_total": {
+      "total": 209
+    },
+    "ai_perms_total": {
+      "total": 154
+    },
+    "hacos_role_perms_export": {
+      "__err": "SQLSTATE[42S02]: Base table or view not found: 1146 Table 'qfqzpeqx_staging.hacos_role_permissions' doesn't exist"
+    },
+    "kb_summary": {
+      "total_docs": 65,
+      "published": "63",
+      "draft": "0",
+      "archived": "2",
+      "flagged": "2",
+      "cust_pub": "5",
+      "cust_flagged": "0"
+    },
+    "kb_chunks": {
+      "total_chunks": 1161
+    },
+    "kb_zero_chunk_pub": {
+      "c": 0
+    },
+    "hocos_16": {
+      "doc_code": "HOCOS-16",
+      "title": "16 \u2014 Future Development & Provider Integration Guidelines",
+      "lifecycle_status": "published",
+      "prompt_injection_flagged": 0,
+      "current_version": 1,
+      "updated_at": "2026-12-23 21:45:22"
+    },
+    "learning_lessons": [
+      {
+        "status": "pending_approval",
+        "c": 3
+      },
+      {
+        "status": "withdrawn",
+        "c": 2
+      }
+    ],
+    "knowledge_jobs_recent": {
+      "__err": "SQLSTATE[42S22]: Column not found: 1054 Unknown column 'job_type' in 'field list'"
+    },
+    "fin_tables": [
+      "LedgerEntry",
+      "Payment",
+      "PaymentAttempt",
+      "PaymentTransaction",
+      "PaymentWebhook",
+      "ProviderTransaction",
+      "Refund",
+      "Wallet",
+      "academy_payments",
+      "admin_ops_funding_requests",
+      "admin_ops_transactions",
+      "admin_ops_wallet_ledger",
+      "admin_ops_wallets",
+      "manual_funding_requests",
+      "neco_batch_payment_items",
+      "neco_batch_payments",
+      "payment_records",
+      "printing_payments",
+      "referral_points_ledger",
+      "transactions",
+      "wallet_ledger",
+      "wallets"
+    ],
+    "wallets_cols": [
+      "id",
+      "user_id",
+      "balance",
+      "currency",
+      "ledger_version",
+      "status",
+      "created_at",
+      "updated_at"
+    ],
+    "wallets_totals": {
+      "wallet_rows": 72,
+      "distinct_users": 72,
+      "sum_balance": "0.00",
+      "positive_wallets": "0",
+      "zero_wallets": "72",
+      "negative_wallets": "0",
+      "max_balance": "0.00",
+      "min_balance": "0.00",
+      "latest_wallet_update": "2026-12-16 21:07:08"
+    },
+    "wallets_by_currency_status": [
+      {
+        "currency": "NGN",
+        "status": "active",
+        "wallet_rows": 72,
+        "sum_balance": "0.00",
+        "pos_cnt": "0",
+        "zero_cnt": "72"
+      }
+    ],
+    "wallets_by_user_role": [
+      {
+        "user_role": "admin",
+        "user_status": "active",
+        "wallet_rows": 24,
+        "sum_balance": "0.00",
+        "pos_cnt": "0",
+        "zero_cnt": "24"
+      },
+      {
+        "user_role": "support",
+        "user_status": "active",
+        "wallet_rows": 12,
+        "sum_balance": "0.00",
+        "pos_cnt": "0",
+        "zero_cnt": "12"
+      },
+      {
+        "user_role": "manager",
+        "user_status": "active",
+        "wallet_rows": 31,
+        "sum_balance": "0.00",
+        "pos_cnt": "0",
+        "zero_cnt": "31"
+      },
+      {
+        "user_role": "staff",
+        "user_status": "active",
+        "wallet_rows": 5,
+        "sum_balance": "0.00",
+        "pos_cnt": "0",
+        "zero_cnt": "5"
+      }
+    ],
+    "users_without_wallets": {
+      "c": 2
+    },
+    "total_users_by_role": [
+      {
+        "role": "manager",
+        "status": "active",
+        "c": 31
+      },
+      {
+        "role": "admin",
+        "status": "active",
+        "c": 24
+      },
+      {
+        "role": "support",
+        "status": "active",
+        "c": 12
+      },
+      {
+        "role": "staff",
+        "status": "active",
+        "c": 5
+      },
+      {
+        "role": "superadmin",
+        "status": "active",
+        "c": 1
+      },
+      {
+        "role": "customer",
+        "status": "active",
+        "c": 1
+      }
+    ],
+    "wallets_demo_email_pattern": [
+      {
+        "acct_class": "standard_account",
+        "wallet_rows": 72,
+        "sum_balance": "0.00"
+      }
+    ],
+    "tx_summary": [],
+    "fin_table_counts": {
+      "LedgerEntry": 0,
+      "Payment": 0,
+      "PaymentAttempt": 0,
+      "PaymentTransaction": 0,
+      "PaymentWebhook": 0,
+      "ProviderTransaction": 0,
+      "Refund": 0,
+      "Wallet": 0,
+      "academy_payments": 0,
+      "admin_ops_funding_requests": 0,
+      "admin_ops_transactions": 0,
+      "admin_ops_wallet_ledger": 0,
+      "admin_ops_wallets": 1,
+      "manual_funding_requests": 0,
+      "neco_batch_payment_items": 0,
+      "neco_batch_payments": 0,
+      "payment_records": 0,
+      "printing_payments": 0,
+      "referral_points_ledger": 0,
+      "transactions": 0,
+      "wallet_ledger": 0,
+      "wallets": 72
+    },
+    "dept_readiness": [
+      {
+        "TABLE_NAME": "hacos_access_reviews",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_ai_employee_permissions",
+        "TABLE_ROWS": 154
+      },
+      {
+        "TABLE_NAME": "hacos_ai_employee_tools",
+        "TABLE_ROWS": 209
+      },
+      {
+        "TABLE_NAME": "hacos_ai_employees",
+        "TABLE_ROWS": 105
+      },
+      {
+        "TABLE_NAME": "hacos_ai_gateway_jobs",
+        "TABLE_ROWS": 49
+      },
+      {
+        "TABLE_NAME": "hacos_ai_identity_registry",
+        "TABLE_ROWS": 105
+      },
+      {
+        "TABLE_NAME": "hacos_ai_models",
+        "TABLE_ROWS": 31
+      },
+      {
+        "TABLE_NAME": "hacos_ai_provider_circuits",
+        "TABLE_ROWS": 6
+      },
+      {
+        "TABLE_NAME": "hacos_ai_providers",
+        "TABLE_ROWS": 13
+      },
+      {
+        "TABLE_NAME": "hacos_ai_routing_rules",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_ai_task_runs",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_ai_tool_execution_logs",
+        "TABLE_ROWS": 2
+      },
+      {
+        "TABLE_NAME": "hacos_ai_tools",
+        "TABLE_ROWS": 8
+      },
+      {
+        "TABLE_NAME": "hacos_ai_usage_logs",
+        "TABLE_ROWS": 88
+      },
+      {
+        "TABLE_NAME": "hacos_api_incident_events",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_api_incidents",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_approval_history",
+        "TABLE_ROWS": 15
+      },
+      {
+        "TABLE_NAME": "hacos_approvals",
+        "TABLE_ROWS": 9
+      },
+      {
+        "TABLE_NAME": "hacos_audit_events",
+        "TABLE_ROWS": 575
+      },
+      {
+        "TABLE_NAME": "hacos_automation_runs",
+        "TABLE_ROWS": 2
+      },
+      {
+        "TABLE_NAME": "hacos_automation_schedules",
+        "TABLE_ROWS": 2
+      },
+      {
+        "TABLE_NAME": "hacos_automation_workflows",
+        "TABLE_ROWS": 2
+      },
+      {
+        "TABLE_NAME": "hacos_billing_usage_records",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_budget_alerts",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_budget_reservations",
+        "TABLE_ROWS": 64
+      },
+      {
+        "TABLE_NAME": "hacos_budgets",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_business_action_proposals",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_business_integration_adapters",
+        "TABLE_ROWS": 8
+      },
+      {
+        "TABLE_NAME": "hacos_business_integration_snapshots",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_ceo_appointments",
+        "TABLE_ROWS": 18
+      },
+      {
+        "TABLE_NAME": "hacos_change_records",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_commercial_authorizations",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_commercial_customer_overrides",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_commercial_invoice_items",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_commercial_invoices",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_commercial_plans",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_commercial_pricing_versions",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_commercial_services",
+        "TABLE_ROWS": 7
+      },
+      {
+        "TABLE_NAME": "hacos_commercial_subscriptions",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_compliance_evidence",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_cos_attachments",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_cos_messages",
+        "TABLE_ROWS": 64
+      },
+      {
+        "TABLE_NAME": "hacos_cos_threads",
+        "TABLE_ROWS": 6
+      },
+      {
+        "TABLE_NAME": "hacos_countries",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_country_configs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_credential_access_requests",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_credential_categories",
+        "TABLE_ROWS": 9
+      },
+      {
+        "TABLE_NAME": "hacos_credential_grants",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_credential_usage_logs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_cs_escalations",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_cs_reply_drafts",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_cs_ticket_analyses",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_customer_api_accounts",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_customer_api_keys",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_customer_api_usage_logs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_department_model_policies",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_department_reports",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_department_tasks",
+        "TABLE_ROWS": 15
+      },
+      {
+        "TABLE_NAME": "hacos_department_workflow_run_steps",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_department_workflow_runs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_department_workflow_steps",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_department_workflows",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_departments",
+        "TABLE_ROWS": 12
+      },
+      {
+        "TABLE_NAME": "hacos_dev_change_requests",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_dev_change_reviews",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_dev_repositories",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_dev_roles",
+        "TABLE_ROWS": 12
+      },
+      {
+        "TABLE_NAME": "hacos_dev_test_runs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_developer_api_pricing",
+        "TABLE_ROWS": 103
+      },
+      {
+        "TABLE_NAME": "hacos_developer_audit_snapshots",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_developer_doc_feedback",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_developer_escalations",
+        "TABLE_ROWS": 1
+      },
+      {
+        "TABLE_NAME": "hacos_developer_portal_profiles",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_developer_tasks",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_developer_webhook_deliveries",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_developer_webhooks",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_employee_roles",
+        "TABLE_ROWS": 9
+      },
+      {
+        "TABLE_NAME": "hacos_employee_transfers",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_executive_alerts",
+        "TABLE_ROWS": 11
+      },
+      {
+        "TABLE_NAME": "hacos_executive_briefs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_executive_decisions",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_finance_audit_briefs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_finance_correction_proposals",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_finance_discrepancies",
+        "TABLE_ROWS": 2
+      },
+      {
+        "TABLE_NAME": "hacos_finance_recon_runs",
+        "TABLE_ROWS": 2
+      },
+      {
+        "TABLE_NAME": "hacos_human_employees",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_integration_contracts",
+        "TABLE_ROWS": 1
+      },
+      {
+        "TABLE_NAME": "hacos_job_dead_letters",
+        "TABLE_ROWS": 1
+      },
+      {
+        "TABLE_NAME": "hacos_knowledge_chunks",
+        "TABLE_ROWS": 980
+      },
+      {
+        "TABLE_NAME": "hacos_knowledge_conflicts",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_knowledge_documents",
+        "TABLE_ROWS": 65
+      },
+      {
+        "TABLE_NAME": "hacos_knowledge_ingestion_jobs",
+        "TABLE_ROWS": 17
+      },
+      {
+        "TABLE_NAME": "hacos_knowledge_retrieval_logs",
+        "TABLE_ROWS": 148
+      },
+      {
+        "TABLE_NAME": "hacos_knowledge_versions",
+        "TABLE_ROWS": 73
+      },
+      {
+        "TABLE_NAME": "hacos_learning_lessons",
+        "TABLE_ROWS": 5
+      },
+      {
+        "TABLE_NAME": "hacos_mobile_devices",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_notification_logs",
+        "TABLE_ROWS": 1871
+      },
+      {
+        "TABLE_NAME": "hacos_ops_incidents",
+        "TABLE_ROWS": 9
+      },
+      {
+        "TABLE_NAME": "hacos_ops_postmortems",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_outbound_provider_logs",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_outbound_provider_proposals",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_outbound_providers",
+        "TABLE_ROWS": 9
+      },
+      {
+        "TABLE_NAME": "hacos_performance_benchmarks",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_periodic_reviews",
+        "TABLE_ROWS": 4
+      },
+      {
+        "TABLE_NAME": "hacos_permission_history",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_position_templates",
+        "TABLE_ROWS": 40
+      },
+      {
+        "TABLE_NAME": "hacos_positions",
+        "TABLE_ROWS": 85
+      },
+      {
+        "TABLE_NAME": "hacos_privacy_data_flows",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_project_dependencies",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_project_milestones",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_project_tasks",
+        "TABLE_ROWS": 19
+      },
+      {
+        "TABLE_NAME": "hacos_projects",
+        "TABLE_ROWS": 6
+      },
+      {
+        "TABLE_NAME": "hacos_provider_cost_snapshots",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_public_api_abuse_counters",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_public_api_apps",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_public_api_endpoints",
+        "TABLE_ROWS": 15
+      },
+      {
+        "TABLE_NAME": "hacos_public_api_requests",
+        "TABLE_ROWS": 20
+      },
+      {
+        "TABLE_NAME": "hacos_release_records",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_report_definitions",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_report_deliveries",
+        "TABLE_ROWS": 4
+      },
+      {
+        "TABLE_NAME": "hacos_reports",
+        "TABLE_ROWS": 3
+      },
+      {
+        "TABLE_NAME": "hacos_resilience_drills",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_retention_requests",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_security_events",
+        "TABLE_ROWS": 1
+      },
+      {
+        "TABLE_NAME": "hacos_service_provider_routes",
+        "TABLE_ROWS": 12
+      },
+      {
+        "TABLE_NAME": "hacos_session_policies",
+        "TABLE_ROWS": 2
+      },
+      {
+        "TABLE_NAME": "hacos_staff_model_assignments",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_task_attachments",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_task_comments",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_task_dependencies",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_task_execution_runs",
+        "TABLE_ROWS": 14
+      },
+      {
+        "TABLE_NAME": "hacos_tenant_country_pricing",
+        "TABLE_ROWS": 1
+      },
+      {
+        "TABLE_NAME": "hacos_tenant_memberships",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_tenants",
+        "TABLE_ROWS": 1
+      },
+      {
+        "TABLE_NAME": "hacos_user_department_scopes",
+        "TABLE_ROWS": 108
+      },
+      {
+        "TABLE_NAME": "hacos_user_permission_overrides",
+        "TABLE_ROWS": 0
+      },
+      {
+        "TABLE_NAME": "hacos_user_role_assignments",
+        "TABLE_ROWS": 0
+      }
+    ]
+  }
+}

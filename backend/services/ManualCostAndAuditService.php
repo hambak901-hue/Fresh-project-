@@ -554,9 +554,13 @@ class ManualCostAndAuditService
                  END, service_name ASC'
             );
 
+            $optionData = ProviderOptionPriceService::getGroupedOptionPrices($this->db);
+            $groupedOptions = $optionData['grouped'];
+            $optSummary = $optionData['summary'];
+
             $catalogMap = [];
             try {
-                foreach ($this->db->fetchAll('SELECT service_key, selling_price, provider_id, wholesale_cost FROM service_catalogue') as $sc) {
+                foreach ($this->db->fetchAll('SELECT service_key, category, selling_price, provider_id, wholesale_cost FROM service_catalogue') as $sc) {
                     $catalogMap[strtolower((string)$sc['service_key'])] = $sc;
                 }
             } catch (Throwable) {
@@ -574,8 +578,10 @@ class ManualCostAndAuditService
             foreach ($rows as &$r) {
                 $pid = strtolower((string)($r['provider_id'] ?? ''));
                 $sk = strtolower((string)($r['service_key'] ?? ''));
-                $pm = $psmMap[$pid . '|' . $sk] ?? null;
+                $gKey = $pid . '|' . $sk;
+                $pm = $psmMap[$gKey] ?? null;
                 $sc = $catalogMap[$sk] ?? null;
+                $opts = $groupedOptions[$gKey] ?? [];
 
                 $provCost = $r['provider_cost'] !== null ? (float)$r['provider_cost'] : ($pm ? (float)$pm['wholesale_cost'] : null);
                 $sellingPrice = $sc ? (float)$sc['selling_price'] : null;
@@ -590,31 +596,64 @@ class ManualCostAndAuditService
                     $lossCount++;
                 }
 
+                $raw = !empty($r['raw_summary_json'])
+                    ? (json_decode((string)$r['raw_summary_json'], true) ?: null)
+                    : null;
+
+                $lossOptCount = 0;
+                foreach ($opts as $o) {
+                    if (!empty($o['is_loss_making'])) {
+                        $lossOptCount++;
+                    }
+                }
+
+                $priceSource = $raw['price_source'] ?? (
+                    $pid === 'thegreendome'
+                        ? (($r['availability_status'] ?? '') === 'NOT AVAILABLE' ? 'unverified' : 'documentation_only')
+                        : ($pid === 'veripine'
+                            ? 'documentation_only'
+                            : (($r['availability_status'] ?? '') === 'AVAILABLE' ? 'live_api' : 'unverified'))
+                );
+                $syncStatus = $raw['sync_status'] ?? (
+                    $isLoss || $lossOptCount > 0
+                        ? 'mismatch'
+                        : (($r['availability_status'] ?? '') === 'NOT AVAILABLE'
+                            ? ($pid === 'thegreendome' && str_contains($sk, 'express_personalization') ? 'not_supported' : 'unverified')
+                            : ($priceSource === 'live_api' ? 'verified' : 'documentation_only'))
+                );
+
                 $r['provider_cost'] = $provCost;
                 $r['selling_price'] = $sellingPrice;
                 $r['expected_profit'] = $expectedProfit;
                 $r['margin_percent'] = $marginPct;
                 $r['is_loss_making'] = $isLoss;
-                $r['failed_charge'] = $pm ? (float)($pm['failed_charge'] ?? 0) : 0.0;
-                $r['raw_summary'] = !empty($r['raw_summary_json'])
-                    ? (json_decode((string)$r['raw_summary_json'], true) ?: null)
-                    : null;
-                $r['price_verification_status'] = $pm['price_verification_status']
-                    ?? ($r['raw_summary']['verification_status'] ?? (($r['availability_status'] ?? '') === 'AVAILABLE' ? 'live_api_verified' : 'unverified'));
+                $r['failed_charge'] = isset($raw['failed_charge']) && is_numeric($raw['failed_charge'])
+                    ? (float)$raw['failed_charge']
+                    : ($pm ? (float)($pm['failed_charge'] ?? 0) : 0.0);
+                $r['raw_summary'] = $raw;
+                $r['price_verification_status'] = $raw['verification_status']
+                    ?? ($pm['price_verification_status'] ?? ($priceSource === 'live_api' ? 'live_api_verified' : ($priceSource === 'documentation_only' ? 'documentation_only' : 'unverified')));
                 $r['price_verification_source'] = $pm['price_verification_source'] ?? ($r['provider_endpoint'] ?? null);
                 $r['last_verified_at'] = $pm['last_verified_at'] ?? ($r['last_successful_check_at'] ?? null);
+                $r['main_category'] = $opts[0]['main_category'] ?? ($sc['category'] ?? null);
+                $r['provider_service_id'] = $pid . ':' . ($r['provider_endpoint'] ?? $sk);
+                $r['price_source'] = $priceSource;
+                $r['sync_status'] = $syncStatus;
+                $r['option_prices'] = $opts;
+                $r['option_count'] = count($opts);
+                $r['loss_option_count'] = $lossOptCount;
                 unset($r['raw_summary_json']);
             }
             unset($r);
 
-            $summary = [
+            $summary = array_merge([
                 'total_audited_items' => count($rows),
                 'available_count' => count(array_filter($rows, static fn ($x) => ($x['availability_status'] ?? '') === 'AVAILABLE')),
                 'not_available_count' => count(array_filter($rows, static fn ($x) => ($x['availability_status'] ?? '') === 'NOT AVAILABLE')),
                 'error_count' => count(array_filter($rows, static fn ($x) => ($x['availability_status'] ?? '') === 'ERROR')),
                 'loss_making_count' => $lossCount,
                 'last_checked_at' => $rows[0]['last_checked_at'] ?? null,
-            ];
+            ], $optSummary);
 
             return [
                 'snapshots' => $rows,
@@ -628,6 +667,13 @@ class ManualCostAndAuditService
                     'available_count' => 0,
                     'not_available_count' => 0,
                     'error_count' => 0,
+                    'loss_making_count' => 0,
+                    'total_options' => 0,
+                    'verified_options' => 0,
+                    'doc_only_options' => 0,
+                    'unverified_options' => 0,
+                    'mismatch_options' => 0,
+                    'loss_making_options' => 0,
                     'last_checked_at' => null,
                 ],
             ];
@@ -720,6 +766,10 @@ class ManualCostAndAuditService
         $catalogRows = $this->db->fetchAll(
             'SELECT service_key, name, endpoint FROM service_catalogue ORDER BY name ASC'
         );
+        $twoSureLiveCatalog = [];
+        $twoSureLiveModBanks = [];
+        $twoSureLiveEnrollBanks = [];
+        $tgdGatewayReachable = false;
 
         // ---------------------------------------------------------------------
         // 1. 2SureVerify (/api/v1/services.php + /api/v1/bvn_modification_banks.php)
@@ -798,11 +848,14 @@ class ManualCostAndAuditService
                         }
                     }
 
-                    // Also read BVN modification bank fee range read-only if exposed
+                    // Also read BVN modification bank fee range & enrollment banks read-only
+                    $twoSureModBanksList = [];
+                    $twoSureEnrollBanksList = [];
                     try {
                         $banksRes = $twoSure->getBvnModificationBanks();
                         $banksList = $banksRes['data'] ?? $banksRes['banks'] ?? [];
                         if (!empty($banksRes['success']) && is_array($banksList) && count($banksList) > 0) {
+                            $twoSureModBanksList = $banksList;
                             $fees = [];
                             foreach ($banksList as $bk) {
                                 if (!is_array($bk)) continue;
@@ -824,11 +877,85 @@ class ManualCostAndAuditService
                                     'banks_count' => count($banksList),
                                     'min_fee' => min($fees),
                                     'max_fee' => max($fees),
+                                    'price_source' => 'live_api_bank_catalog',
+                                    'verification_status' => 'live_api_verified',
                                 ] : null
                             );
                         }
                     } catch (Throwable) {
                     }
+
+                    try {
+                        $enrRes = $twoSure->getBvnEnrollmentBanks();
+                        $enrList = $enrRes['data'] ?? $enrRes['banks'] ?? [];
+                        if (!empty($enrRes['success']) && is_array($enrList) && count($enrList) > 0) {
+                            $twoSureEnrollBanksList = $enrList;
+                            $fees = [];
+                            foreach ($enrList as $eb) {
+                                if (!is_array($eb)) continue;
+                                $bf = $eb['fee'] ?? $eb['price'] ?? $eb['cost'] ?? $eb['amount'] ?? null;
+                                if (is_numeric($bf) && (float)$bf > 0) {
+                                    $fees[] = (float)$bf;
+                                }
+                            }
+                            $this->upsertAuditSnapshot(
+                                '2sureverify',
+                                '2SureVerify Identity API',
+                                'bvn_enrollment_banks_catalog',
+                                'BVN Enrollment Banks Fee Schedule (' . count($enrList) . ' banks)',
+                                '/api/v1/bvn_enrollment_banks.php',
+                                !empty($fees) ? round(min($fees), 2) : null,
+                                !empty($fees) ? 'AVAILABLE' : 'NOT AVAILABLE',
+                                !empty($fees) ? null : 'Enrollment banks retrieved without numeric fee column.',
+                                !empty($fees) ? [
+                                    'banks_count' => count($enrList),
+                                    'min_fee' => min($fees),
+                                    'max_fee' => max($fees),
+                                    'price_source' => 'live_api_bank_catalog',
+                                    'verification_status' => 'live_api_verified',
+                                ] : null
+                            );
+                        }
+                    } catch (Throwable) {
+                    }
+
+                    // Keep nin_over_age snapshot enriched with bracket summary & failed_charge
+                    $oaEntry = TwoSureVerifyAdapter::matchCatalogEntry('nin_over_age', '/api/v1/nin_over_age.php', $list);
+                    if ($oaEntry === null) {
+                        foreach ($list as $rawIt) {
+                            if (is_array($rawIt) && str_contains(strtolower((string)($rawIt['endpoint'] ?? '')), 'nin_over_age')) {
+                                $oaEntry = ['endpoint' => (string)$rawIt['endpoint'], 'entry' => $rawIt];
+                                break;
+                            }
+                        }
+                    }
+                    if ($oaEntry !== null) {
+                        $oaTiers = [];
+                        try {
+                            $oaTiers = $this->db->fetchAll('SELECT age_range, provider_cost, customer_price, is_active FROM nin_over_age_tiers ORDER BY age_range ASC');
+                        } catch (Throwable) {
+                        }
+                        $oaRaw = is_array($oaEntry['entry'] ?? null) ? $oaEntry['entry'] : [];
+                        $oaRaw['price_source'] = 'unverified';
+                        $oaRaw['sync_status'] = 'unverified';
+                        $oaRaw['verification_status'] = 'variable_bracket_unverified';
+                        $oaRaw['local_tiers'] = $oaTiers;
+                        $this->upsertAuditSnapshot(
+                            '2sureverify',
+                            '2SureVerify Identity API',
+                            'nin_over_age',
+                            'NIN Over-Age Modification (Variable by Age Bracket)',
+                            '/api/v1/nin_over_age.php',
+                            null,
+                            'NOT AVAILABLE',
+                            'Live /api/v1/services.php omits per-bracket fees (failed_charge=₦' . number_format((float)($oaRaw['failed_charge'] ?? 1000), 0) . '). Local nin_over_age_tiers preserved pending confirmation.',
+                            $oaRaw
+                        );
+                    }
+
+                    $twoSureLiveCatalog = $list;
+                    $twoSureLiveModBanks = $twoSureModBanksList;
+                    $twoSureLiveEnrollBanks = $twoSureEnrollBanksList;
                 }
             } catch (Throwable $e) {
                 foreach ($catalogRows as $cr) {
@@ -903,20 +1030,31 @@ class ManualCostAndAuditService
             try {
                 $pingRes = $tgd->ping();
                 $isOp = ($pingRes['status'] ?? '') === 'operational';
+                $tgdGatewayReachable = $isOp;
                 $pingErr = $isOp ? null : (string)($pingRes['message'] ?? 'TheGreenDome gateway ping failed.');
                 $this->upsertAuditSnapshot(
                     'thegreendome',
                     'TheGreenDome Identity & NIMC Gateway',
                     'thegreendome_wholesale_catalog',
-                    'TheGreenDome Gateway Tariffs (Documented Schedule)',
+                    'TheGreenDome Gateway Tariffs (Documentation Only — No Live Tariff API)',
                     '/ipe/ipe-webhook.php',
                     55.00,
                     $isOp ? 'AVAILABLE' : 'ERROR',
-                    $pingErr,
+                    $pingErr ?: 'TheGreenDome exposes no live pricing endpoint; tariffs reflect supplied OpenAPI 3.0 PDF.',
                     [
                         'gateway_status' => $pingRes['status'] ?? 'error',
+                        'price_source' => 'documentation_only',
+                        'sync_status' => 'documentation_only',
+                        'verification_status' => 'documentation_only',
                         'documented_costs_ngn' => \HambakTech\Adapters\Verification\TheGreenDomeAdapter::SERVICE_COSTS,
                     ]
+                );
+                // Purge stale undocumented TheGreenDome alias snapshots (e.g. bvn_v2/v3, nin_v2/v3, phone_v2/v3, demo_v2/v3, vnin_verification)
+                $allowedTgdKeys = array_merge(['thegreendome_wholesale_catalog'], array_keys($tgdTariffs));
+                $placeholders = implode(',', array_fill(0, count($allowedTgdKeys), '?'));
+                $this->db->execute(
+                    "DELETE FROM provider_price_audit_snapshots WHERE LOWER(provider_id) = 'thegreendome' AND LOWER(service_key) NOT IN ({$placeholders})",
+                    array_map('strtolower', $allowedTgdKeys)
                 );
                 foreach ($catalogRows as $cr) {
                     $sk = strtolower((string)$cr['service_key']);
@@ -931,10 +1069,19 @@ class ManualCostAndAuditService
                         (string)$cr['service_key'],
                         (string)$cr['name'],
                         (string)$spec['endpoint'],
-                        ($isOp && !$isUnconfirmed) ? (float)$spec['wholesale_cost'] : null,
+                        $isUnconfirmed ? null : (float)$spec['wholesale_cost'],
                         $isUnconfirmed ? 'NOT AVAILABLE' : ($isOp ? 'AVAILABLE' : 'ERROR'),
-                        $isUnconfirmed ? 'Unconfirmed endpoint & wholesale cost — not present in supplied TheGreenDome OpenAPI 3.0 documentation.' : $pingErr,
-                        ['documented_tariff_ngn' => $isUnconfirmed ? null : (float)$spec['wholesale_cost'], 'unconfirmed' => $isUnconfirmed, 'gateway_status' => $pingRes['status'] ?? 'error']
+                        $isUnconfirmed
+                            ? 'Undocumented endpoint — not present in supplied TheGreenDome OpenAPI 3.0 PDF.'
+                            : ($pingErr ?: 'Documentation-only tariff (provider exposes no live pricing endpoint).'),
+                        [
+                            'documented_tariff_ngn' => $isUnconfirmed ? null : (float)$spec['wholesale_cost'],
+                            'unconfirmed' => $isUnconfirmed,
+                            'gateway_status' => $pingRes['status'] ?? 'error',
+                            'price_source' => $isUnconfirmed ? 'unverified' : 'documentation_only',
+                            'sync_status' => $isUnconfirmed ? 'not_supported' : 'documentation_only',
+                            'verification_status' => $isUnconfirmed ? 'unconfirmed_endpoint_and_cost' : 'documentation_only',
+                        ]
                     );
                 }
             } catch (Throwable $e) {
@@ -949,6 +1096,18 @@ class ManualCostAndAuditService
                     $e->getMessage()
                 );
             }
+        }
+
+        // Sync every nested option/version/tier/slip/bank/subtype price into provider_service_option_prices
+        try {
+            ProviderOptionPriceService::syncAllOptionPrices(
+                $this->db,
+                $twoSureLiveCatalog,
+                $twoSureLiveModBanks,
+                $twoSureLiveEnrollBanks,
+                $tgdGatewayReachable
+            );
+        } catch (Throwable) {
         }
 
         // ---------------------------------------------------------------------

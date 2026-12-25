@@ -2530,8 +2530,6 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                                 'nin_personalization_2',
                                 'personalization',
                                 'personalization_2',
-                                'nin_express_personalization',
-                                'express_personalization',
                               ].includes(String(editingService.service_key || editingService.key || '').toLowerCase())}
                             >
                               TheGreenDome

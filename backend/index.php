@@ -184,6 +184,7 @@ $router->post('/api/admin/wallet/paystack/reconcile', [WalletController::class, 
 // 5. IDENTITY VERIFICATION (NIN & BVN)
 // -----------------------------------------------------------------------------
 $router->get('/api/verification/services', [VerificationController::class, 'services']);
+$router->get('/api/verification/service-options', [VerificationController::class, 'serviceOptions']);
 $router->post('/api/verification/verify', [VerificationController::class, 'verify']);
 $router->get('/api/verification/history', [VerificationController::class, 'history']);
 $router->get('/api/verification/slip-templates', [VerificationController::class, 'slipTemplates']);
@@ -490,6 +491,9 @@ $router->get('/api/admin/manual-costs', [HambakManualController::class, 'manualC
 $router->put('/api/admin/manual-costs/:key', [HambakManualController::class, 'updateManualCost']);
 $router->get('/api/admin/provider-price-audit', [HambakManualController::class, 'providerPriceAudit']);
 $router->post('/api/admin/provider-price-audit/refresh', [HambakManualController::class, 'refreshProviderPriceAudit']);
+$router->put('/api/admin/provider-price-audit/options/:id', [HambakManualController::class, 'updateProviderOptionPrice']);
+$router->get('/api/admin/routing/intelligence', [HambakManualController::class, 'routingIntelligence']);
+$router->post('/api/admin/routing/intelligence/refresh', [HambakManualController::class, 'refreshRoutingIntelligence']);
 $router->get('/api/admin/manual-fulfilment/orders', [HambakManualController::class, 'orders']);
 $router->get('/api/admin/manual-fulfilment/orders/:domain/:id', [HambakManualController::class, 'orderDetail']);
 $router->post('/api/admin/manual-fulfilment/orders/:domain/:id/claim', [HambakManualController::class, 'claimOrder']);
@@ -1177,6 +1181,17 @@ $router->post('/api/v1/hacos/knowledge/learning/:id/withdraw', [HacosKnowledgeCo
 $router->post('/api/v1/hacos/knowledge/learning/:id/feedback', [HacosKnowledgeController::class, 'learningFeedback']);
 $router->get('/api/v1/hacos/knowledge/customer-portal', [HacosKnowledgeController::class, 'publicPortal']);
 $router->get('/api/v1/knowledge/public', [HacosKnowledgeController::class, 'publicPortal']);
+
+// HOCOS Operational Memory, Runbooks & AI-Independent Workflows (Dual-Mode A/B)
+$router->get('/api/v1/hacos/knowledge/ops-memory/overview', [HacosKnowledgeController::class, 'opsMemoryOverview']);
+$router->post('/api/v1/hacos/knowledge/ops-memory/search', [HacosKnowledgeController::class, 'opsMemorySearch']);
+$router->post('/api/v1/hacos/knowledge/ops-memory/staleness-scan', [HacosKnowledgeController::class, 'opsMemoryStalenessScan']);
+$router->post('/api/v1/hacos/knowledge/ops-memory/sync', [HacosKnowledgeController::class, 'opsMemorySync']);
+$router->get('/api/v1/hacos/knowledge/runbooks', [HacosKnowledgeController::class, 'listRunbooks']);
+$router->get('/api/v1/hacos/knowledge/runbooks/:code', [HacosKnowledgeController::class, 'getRunbook']);
+$router->get('/api/v1/hacos/knowledge/workflows', [HacosKnowledgeController::class, 'listWorkflows']);
+$router->get('/api/v1/hacos/knowledge/workflows/executions', [HacosKnowledgeController::class, 'workflowExecutions']);
+$router->post('/api/v1/hacos/knowledge/workflows/:code/execute', [HacosKnowledgeController::class, 'executeWorkflow']);
 
 // HACOS Phase I — Chief of Staff & CEO Command Centre
 $router->get('/api/v1/hacos/command-centre/overview', [HacosCommandCentreController::class, 'overview']);

@@ -148,7 +148,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                 'firstname' => trim((string)($payload['firstname'] ?? $payload['first_name'] ?? '')),
                 'lastname' => trim((string)($payload['lastname'] ?? $payload['surname'] ?? $payload['last_name'] ?? '')),
                 'dob' => trim((string)($payload['dob'] ?? $payload['birthdate'] ?? '')),
-                'gender' => $shortGender,
+                'gender' => strtolower($shortGender),
                 'slip_type' => $safeNinSlip,
             ];
         }
@@ -559,49 +559,34 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             ) {
                 return false;
             }
-            if (!empty($res['upstream_unavailable'])) {
+            // Never retry across paid sibling endpoints on ambiguous timeouts ($code === 0), 429, generic 5xx,
+            // or non-JSON responses, because the original upstream call may have succeeded and charged the wallet.
+            if ($code === 0 || $code === 429 || $code >= 500 || str_contains($msgLower, 'timed out') || str_contains($msgLower, 'connection error') || str_contains($msgLower, 'non-json')) {
+                return false;
+            }
+            if (!empty($res['upstream_unavailable']) && $code >= 400 && $code < 500) {
                 return true;
             }
             return str_contains($msgLower, 'try a different version')
                 || str_contains($msgLower, 'different version')
                 || str_contains($msgLower, 'another version')
                 || str_contains($msgLower, 'other version')
-                || str_contains($msgLower, 'could not be completed right now')
-                || str_contains($msgLower, 'busy right now')
                 || str_contains($msgLower, 'please use')
                 || str_contains($msgLower, 'switch to')
                 || str_contains($msgLower, 'use v1')
                 || str_contains($msgLower, 'use v2')
                 || str_contains($msgLower, 'use v3')
-                || str_contains($msgLower, 'version 1')
-                || str_contains($msgLower, 'version 2')
-                || str_contains($msgLower, 'version 3')
                 || str_contains($msgLower, 'currently unavailable')
                 || str_contains($msgLower, 'not available')
-                || str_contains($msgLower, 'unavailable')
                 || str_contains($msgLower, 'disabled')
                 || str_contains($msgLower, 'offline')
                 || str_contains($msgLower, 'inactive')
                 || str_contains($msgLower, 'not active')
                 || str_contains($msgLower, 'deprecated')
                 || str_contains($msgLower, 'is down')
-                || str_contains($msgLower, 'temporarily')
-                || str_contains($msgLower, 'service unavailable')
-                || str_contains($msgLower, 'try again')
                 || str_contains($msgLower, 'maintenance')
-                || str_contains($msgLower, 'timed out')
-                || str_contains($msgLower, 'too many requests')
-                || str_contains($msgLower, 'connection error')
-                || str_contains($msgLower, 'upstream')
-                || str_contains($msgLower, 'gateway')
-                || str_contains($msgLower, 'non-json')
-                || str_contains($msgLower, 'provider verification request failed')
-                || $code === 0
                 || $code === 404
-                || $code === 408
-                || $code === 410
-                || $code === 429
-                || $code >= 500;
+                || $code === 410;
         };
 
         $getAlternateV3Tiers = static function (string $targetEp, array $basePayload): array {
@@ -2397,6 +2382,186 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                 ],
                 'files' => [],
             ],
+            'bvn_crm' => [
+                'endpoint' => '/api/v1/bvn_crm.php',
+                'status_endpoint' => '/api/v1/bvn_crm_status.php',
+                'method' => 'POST',
+                'json_only' => false,
+                'is_refundable' => true,
+                'fields' => [
+                    'batch_id' => 'batch_id',
+                    'ticket_id' => 'ticket_id',
+                    'agent_code' => 'agent_code',
+                    'issue_description' => 'issue_description',
+                    'screenshot' => 'screenshot',
+                    'failure_date' => 'failure_date',
+                    'additional_notes' => 'additional_notes',
+                ],
+                'files' => [
+                    'screenshot' => 'screenshot',
+                ],
+            ],
+            'bvn_user_creation' => [
+                'endpoint' => '/api/v1/bvn_user_creation.php',
+                'status_endpoint' => '/api/v1/bvn_user_creation_status.php',
+                'method' => 'POST',
+                'json_only' => true,
+                'is_refundable' => true,
+                'fields' => [
+                    'agent_location' => 'agent_location',
+                    'agent_bvn' => 'agent_bvn',
+                    'kegow_account' => 'kegow_account',
+                    'account_name' => 'account_name',
+                    'first_name' => 'first_name',
+                    'last_name' => 'last_name',
+                    'email' => 'email',
+                    'phone' => 'phone',
+                    'dob' => 'dob',
+                    'address' => 'address',
+                    'lga' => 'lga',
+                    'state' => 'state',
+                    'geo_zone' => 'geo_zone',
+                    'alternative_email' => 'alternative_email',
+                    'alternative_phone' => 'alternative_phone',
+                ],
+                'files' => [],
+            ],
+            'cac_business' => [
+                'endpoint' => '/api/v1/cac_business.php',
+                'status_endpoint' => '/api/v1/cac_status.php',
+                'method' => 'POST',
+                'json_only' => false,
+                'is_refundable' => true,
+                'fields' => [
+                    'surname' => 'surname',
+                    'first_name' => 'first_name',
+                    'other_name' => 'other_name',
+                    'dob' => 'dob',
+                    'gender' => 'gender',
+                    'phone' => 'phone',
+                    'home_address' => 'home_address',
+                    'email' => 'email',
+                    'nin' => 'nin',
+                    'business_name_1' => 'business_name_1',
+                    'business_name_2' => 'business_name_2',
+                    'business_address' => 'business_address',
+                ],
+                'files' => [
+                    'passport' => 'passport',
+                    'signature' => 'signature',
+                    'id_card' => 'id_card',
+                ],
+            ],
+            'cac_company' => [
+                'endpoint' => '/api/v1/cac_company.php',
+                'status_endpoint' => '/api/v1/cac_status.php',
+                'method' => 'POST',
+                'json_only' => false,
+                'allow_indexed_fields' => true,
+                'is_refundable' => true,
+                'fields' => [
+                    'company_name_1' => 'company_name_1',
+                    'company_name_2' => 'company_name_2',
+                    'company_type' => 'company_type',
+                    'business_nature' => 'business_nature',
+                    'company_address' => 'company_address',
+                    'share_capital' => 'share_capital',
+                    'shares_number' => 'shares_number',
+                    'secretary_name' => 'secretary_name',
+                    'secretary_phone' => 'secretary_phone',
+                    'secretary_email' => 'secretary_email',
+                ],
+                'files' => [
+                    'director_ids' => 'director_ids',
+                    'passport_photos' => 'passport_photos',
+                    'proof_of_address' => 'proof_of_address',
+                    'signature_specimens' => 'signature_specimens',
+                ],
+            ],
+            'tin_registration' => [
+                'endpoint' => '/api/v1/tin_registration.php',
+                'status_endpoint' => '/api/v1/tin_status.php',
+                'method' => 'POST',
+                'json_only' => false,
+                'is_refundable' => true,
+                'fields' => [
+                    'method' => 'method',
+                    'first_name' => 'first_name',
+                    'surname' => 'surname',
+                    'middle_name' => 'middle_name',
+                    'title' => 'title',
+                    'nin' => 'nin',
+                    'bvn' => 'bvn',
+                    'dob' => 'dob',
+                    'email' => 'email',
+                    'phone' => 'phone',
+                    'state_origin' => 'state_origin',
+                    'place_birth' => 'place_birth',
+                    'marital_status' => 'marital_status',
+                    'state_residence' => 'state_residence',
+                    'lga_residence' => 'lga_residence',
+                    'city' => 'city',
+                    'street' => 'street',
+                    'house_number' => 'house_number',
+                    'occupation' => 'occupation',
+                    'company_name' => 'company_name',
+                    'registration_number' => 'registration_number',
+                    'reg_type_label' => 'reg_type_label',
+                    'company_type' => 'company_type',
+                    'company_address' => 'company_address',
+                    'company_phone' => 'company_phone',
+                    'business_sector' => 'business_sector',
+                    'line_of_business' => 'line_of_business',
+                    'state_operations' => 'state_operations',
+                    'lga_operations' => 'lga_operations',
+                    'address_operations' => 'address_operations',
+                    'street_number' => 'street_number',
+                ],
+                'files' => [
+                    'passport_photo' => 'passport_photo',
+                    'cac_certificate' => 'cac_certificate',
+                ],
+            ],
+            'newspaper' => [
+                'endpoint' => '/api/v1/newspaper.php',
+                'status_endpoint' => '/api/v1/newspaper_status.php',
+                'method' => 'POST',
+                'json_only' => false,
+                'is_refundable' => true,
+                'fields' => [
+                    'old_first_name' => 'old_first_name',
+                    'old_middle_name' => 'old_middle_name',
+                    'old_last_name' => 'old_last_name',
+                    'new_first_name' => 'new_first_name',
+                    'new_middle_name' => 'new_middle_name',
+                    'new_last_name' => 'new_last_name',
+                    'dob' => 'dob',
+                    'reason' => 'reason',
+                ],
+                'files' => [
+                    'document' => 'document',
+                ],
+            ],
+            'newspaper_physical' => [
+                'endpoint' => '/api/v1/newspaper_physical.php',
+                'status_endpoint' => '/api/v1/newspaper_status.php',
+                'method' => 'POST',
+                'json_only' => false,
+                'is_refundable' => true,
+                'fields' => [
+                    'old_first_name' => 'old_first_name',
+                    'old_middle_name' => 'old_middle_name',
+                    'old_last_name' => 'old_last_name',
+                    'new_first_name' => 'new_first_name',
+                    'new_middle_name' => 'new_middle_name',
+                    'new_last_name' => 'new_last_name',
+                    'dob' => 'dob',
+                    'reason' => 'reason',
+                ],
+                'files' => [
+                    'document' => 'document',
+                ],
+            ],
         ];
     }
 
@@ -2448,12 +2613,17 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         $url = $this->baseUrl . $epNorm;
 
         $fieldMap = $spec['fields'] ?? [];
+        $allowIndexed = !empty($spec['allow_indexed_fields']);
         $mappedFields = [];
         foreach ($fields as $k => $v) {
             if ($v === null || $v === '') {
                 continue;
             }
             if ($k === 'reference') {
+                continue;
+            }
+            if ($allowIndexed && preg_match('/^directors\[\d+\]\[[a-z_]+\]$/', (string)$k) === 1) {
+                $mappedFields[(string)$k] = $v;
                 continue;
             }
             if (!empty($fieldMap) && !array_key_exists($k, $fieldMap)) {
@@ -2508,15 +2678,24 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         $jsonOnly = !empty($spec['json_only']) || empty($fileMap);
         if (!$jsonOnly) {
             foreach ($files as $fKey => $fMeta) {
-                if (!array_key_exists($fKey, $fileMap) || empty($fileMap[$fKey])) {
+                $cleanKey = rtrim((string)$fKey, '[]');
+                if (!array_key_exists($cleanKey, $fileMap) || empty($fileMap[$cleanKey])) {
                     continue;
                 }
-                $path = is_array($fMeta) ? (string)($fMeta['file_path'] ?? '') : '';
-                if ($path !== '' && is_file($path)) {
-                    $targetFileKey = $fileMap[$fKey];
-                    $mime = (string)($fMeta['mime_type'] ?? 'application/octet-stream');
-                    $origName = (string)($fMeta['original_name'] ?? basename($path));
-                    $curlFiles[$targetFileKey] = new \CURLFile($path, $mime, $origName);
+                $targetFileKey = $fileMap[$cleanKey];
+                // Support both single file metadata arrays and lists of files for multipart array fields (e.g. director_ids[])
+                $items = (is_array($fMeta) && isset($fMeta['file_path'])) ? [$fMeta] : (is_array($fMeta) ? $fMeta : []);
+                $isMulti = count($items) > 1 || str_ends_with((string)$fKey, '[]') || !empty($spec['allow_indexed_fields']);
+                $idx = 0;
+                foreach ($items as $item) {
+                    $path = is_array($item) ? (string)($item['file_path'] ?? '') : '';
+                    if ($path !== '' && is_file($path)) {
+                        $mime = (string)($item['mime_type'] ?? 'application/octet-stream');
+                        $origName = (string)($item['original_name'] ?? basename($path));
+                        $postKey = $isMulti ? ($targetFileKey . '[' . $idx . ']') : $targetFileKey;
+                        $curlFiles[$postKey] = new \CURLFile($path, $mime, $origName);
+                        $idx++;
+                    }
                 }
             }
         }

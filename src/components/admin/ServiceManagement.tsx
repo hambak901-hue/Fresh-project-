@@ -924,7 +924,6 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     'nin_validation', 'validation',
     'nin_personalization', 'personalization',
     'nin_personalization_2', 'personalization_2',
-    'nin_express_personalization', 'express_personalization',
   ]);
 
   const VERIPINE_SUPPORTED_KEYS = new Set([
@@ -988,7 +987,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     if (!sk) return true;
     if (
       ['nin_express_personalization', 'express_personalization', 'expresspersonalization'].includes(sk) &&
-      !['thegreendome', 'hambak_manual'].includes(pid)
+      pid !== 'hambak_manual'
     ) {
       return false;
     }

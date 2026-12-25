@@ -15,6 +15,7 @@ use HambakTech\Core\Response;
 use HambakTech\Services\Hacos\HacosFeatureFlagService;
 use HambakTech\Services\Hacos\HacosFoundationService;
 use HambakTech\Services\Hacos\HacosKnowledgeService;
+use HambakTech\Services\Hacos\HacosOpsMemoryService;
 use HambakTech\Services\Hacos\HacosPermissionService;
 
 class HacosKnowledgeController
@@ -182,5 +183,94 @@ class HacosKnowledgeController
         HacosFoundationService::ensureInitialized($this->db);
         $res = HacosKnowledgeService::listCustomerApprovedKnowledge($this->db, $request);
         Response::success($res, 'Customer approved knowledge loaded');
+    }
+
+    // =========================================================================
+    // HOCOS Operational Memory, Runbooks & AI-Independent Workflows
+    // =========================================================================
+
+    public function opsMemoryOverview(Request $request): void
+    {
+        $ctx = $this->boot($request);
+        HacosPermissionService::requirePermission($ctx, 'hacos.knowledge.read', $this->db, $request);
+        Response::success(HacosOpsMemoryService::getOverview($this->db), 'HOCOS operational memory loaded');
+    }
+
+    public function opsMemorySearch(Request $request): void
+    {
+        $ctx = $this->boot($request);
+        HacosPermissionService::requirePermission($ctx, 'hacos.knowledge.read', $this->db, $request);
+        $res = HacosOpsMemoryService::searchTechnicalIndex($this->db, $request->getBody());
+        Response::success($res, 'Offline technical knowledge index search completed');
+    }
+
+    public function listRunbooks(Request $request): void
+    {
+        $ctx = $this->boot($request);
+        HacosPermissionService::requirePermission($ctx, 'hacos.knowledge.read', $this->db, $request);
+        $res = HacosOpsMemoryService::listRunbooks($this->db, [
+            'department' => $request->query('department', ''),
+            'category' => $request->query('category', ''),
+            'q' => $request->query('q', ''),
+        ]);
+        Response::success($res, 'Developer runbooks loaded');
+    }
+
+    public function getRunbook(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        HacosPermissionService::requirePermission($ctx, 'hacos.knowledge.read', $this->db, $request);
+        $code = trim((string)($params['code'] ?? ''));
+        $rb = HacosOpsMemoryService::getRunbookDetail($this->db, $code);
+        if (!$rb) {
+            Response::notFound('Runbook not found.');
+        }
+        Response::success(['runbook' => $rb], 'Runbook detail loaded');
+    }
+
+    public function listWorkflows(Request $request): void
+    {
+        $ctx = $this->boot($request);
+        HacosPermissionService::requirePermission($ctx, 'hacos.developer.view', $this->db, $request);
+        Response::success(['workflows' => HacosOpsMemoryService::getWorkflowCatalog()], 'Deterministic workflows loaded');
+    }
+
+    public function executeWorkflow(Request $request, array $params): void
+    {
+        $ctx = $this->boot($request);
+        $code = trim((string)($params['code'] ?? ''));
+        $body = $request->getBody();
+        $inputs = is_array($body['inputs'] ?? null) ? $body['inputs'] : (is_array($body) ? $body : []);
+        $mode = (string)($body['mode'] ?? 'AI_INDEPENDENT');
+        $res = HacosOpsMemoryService::executeWorkflow($this->db, $ctx, $code, $inputs, $mode, $request);
+        Response::success($res, 'Deterministic workflow executed');
+    }
+
+    public function workflowExecutions(Request $request): void
+    {
+        $ctx = $this->boot($request);
+        HacosPermissionService::requirePermission($ctx, 'hacos.developer.view', $this->db, $request);
+        HacosOpsMemoryService::ensureSchema($this->db);
+        $limit = max(1, min(100, (int)$request->query('limit', 30)));
+        $rows = $this->db->fetchAll(
+            'SELECT id, workflow_code, workflow_title, execution_mode, actor_name, department_code, status, ai_provider_called, external_paid_api_called, exit_summary, duration_ms, created_at
+             FROM hacos_workflow_executions ORDER BY created_at DESC LIMIT ' . $limit
+        );
+        Response::success(['executions' => $rows, 'count' => count($rows)], 'Workflow execution log loaded');
+    }
+
+    public function opsMemoryStalenessScan(Request $request): void
+    {
+        $ctx = $this->boot($request);
+        HacosPermissionService::requirePermission($ctx, 'hacos.knowledge.read', $this->db, $request);
+        Response::success(HacosOpsMemoryService::scanKnowledgeStaleness($this->db), 'Knowledge staleness scan completed');
+    }
+
+    public function opsMemorySync(Request $request): void
+    {
+        $ctx = $this->boot($request);
+        HacosPermissionService::requirePermission($ctx, 'hacos.knowledge.approve', $this->db, $request);
+        $actorId = (string)($ctx['user_id'] ?? $ctx['actor_id'] ?? '');
+        Response::success(HacosOpsMemoryService::syncAuthoritativeKnowledge($this->db, $actorId ?: null), 'Authoritative HOCOS knowledge & runbooks synced');
     }
 }

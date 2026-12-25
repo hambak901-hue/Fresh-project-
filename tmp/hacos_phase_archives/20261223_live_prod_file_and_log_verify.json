@@ -1,0 +1,468 @@
+{
+  "verified_at_utc": "2026-12-24T07:34:24.401153Z",
+  "production_writes": 0,
+  "files": [
+    {
+      "file": "config/database.php",
+      "manifest_v4_sha256": "f4c7e1d1a6534fa488a11a044185864702d5d3214f10c229bfdba229d69cc0c3",
+      "local_sha256": "f4c7e1d1a6534fa488a11a044185864702d5d3214f10c229bfdba229d69cc0c3",
+      "staging_api_sha256": "f4c7e1d1a6534fa488a11a044185864702d5d3214f10c229bfdba229d69cc0c3",
+      "staging_backend_sha256": "f4c7e1d1a6534fa488a11a044185864702d5d3214f10c229bfdba229d69cc0c3",
+      "prod_api_sha256": "f6ec1e8c4f37f5addec20e18c1a525de09dc178d04e108768b28b458587bd8f8",
+      "prod_backend_sha256": "f6ec1e8c4f37f5addec20e18c1a525de09dc178d04e108768b28b458587bd8f8",
+      "prod_api_bytes": 1716,
+      "prod_be_bytes": 1716,
+      "stg_bytes": 2525,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": true,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {
+        "mysql_1040_1203_retry": {
+          "prod_api": false,
+          "prod_be": false,
+          "staging": true
+        }
+      }
+    },
+    {
+      "file": "cron/hacos_worker.php",
+      "manifest_v4_sha256": "252e2bf3a66607adcd5ddcf80082a6c7311f8d3eeb77293c033a6d93fb461368",
+      "local_sha256": "252e2bf3a66607adcd5ddcf80082a6c7311f8d3eeb77293c033a6d93fb461368",
+      "staging_api_sha256": "252e2bf3a66607adcd5ddcf80082a6c7311f8d3eeb77293c033a6d93fb461368",
+      "staging_backend_sha256": "252e2bf3a66607adcd5ddcf80082a6c7311f8d3eeb77293c033a6d93fb461368",
+      "prod_api_sha256": "f49b170dfb8f822c5e89bacdf6876bb885579cb897da1341fb4a1ef44eb8400a",
+      "prod_backend_sha256": "3eaf68e17b0911ee2114363187b6cbfe170e5cc8922c36e8eb80267b9776f102",
+      "prod_api_bytes": 17702,
+      "prod_be_bytes": 16715,
+      "stg_bytes": 19852,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": false,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {
+        "worker_history_ring_buffer": {
+          "prod_api": false,
+          "prod_be": false,
+          "staging": true
+        }
+      }
+    },
+    {
+      "file": "services/Hacos/AiProviderGateway.php",
+      "manifest_v4_sha256": "b7777d66dc6c4a8aa24698593247dc1872c3dc02f66e5f1a31a41283b9f20165",
+      "local_sha256": "b7777d66dc6c4a8aa24698593247dc1872c3dc02f66e5f1a31a41283b9f20165",
+      "staging_api_sha256": "b7777d66dc6c4a8aa24698593247dc1872c3dc02f66e5f1a31a41283b9f20165",
+      "staging_backend_sha256": "b7777d66dc6c4a8aa24698593247dc1872c3dc02f66e5f1a31a41283b9f20165",
+      "prod_api_sha256": "3984118401dbaf216b0d2bc7d399769f02a4a2e4c5093564ae53596b64a59b72",
+      "prod_backend_sha256": "0225dcaf5f9f27faefcb2ae583d1ce66a4614625fa1a224c54328e39383f95b6",
+      "prod_api_bytes": 61358,
+      "prod_be_bytes": 60917,
+      "stg_bytes": 66413,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": false,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {
+        "billing_1800s_cooldown_and_project_err": {
+          "prod_api": false,
+          "prod_be": false,
+          "staging": true
+        }
+      }
+    },
+    {
+      "file": "services/Hacos/Adapters/OpenAiCompatibleAdapter.php",
+      "manifest_v4_sha256": "663d3371f6d937d34ffb5c0c45aa9f86f127db22587a29c31a4fd7e480aeadc5",
+      "local_sha256": "663d3371f6d937d34ffb5c0c45aa9f86f127db22587a29c31a4fd7e480aeadc5",
+      "staging_api_sha256": "663d3371f6d937d34ffb5c0c45aa9f86f127db22587a29c31a4fd7e480aeadc5",
+      "staging_backend_sha256": "663d3371f6d937d34ffb5c0c45aa9f86f127db22587a29c31a4fd7e480aeadc5",
+      "prod_api_sha256": "08758eef3e534bfccf34454c3ba152299ea014531e66e888994925041371e665",
+      "prod_backend_sha256": "08758eef3e534bfccf34454c3ba152299ea014531e66e888994925041371e665",
+      "prod_api_bytes": 23290,
+      "prod_be_bytes": 23290,
+      "stg_bytes": 25129,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": true,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {
+        "invalid_project_classification": {
+          "prod_api": false,
+          "prod_be": false,
+          "staging": true
+        }
+      }
+    },
+    {
+      "file": "services/CustomerSupportAssistantService.php",
+      "manifest_v4_sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "local_sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "staging_api_sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "staging_backend_sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "prod_api_sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "prod_backend_sha256": "7418b30075c416a4e6f0a1d91cdd019a0d49ff065e7100a6d121873c13ff78bd",
+      "prod_api_bytes": 57427,
+      "prod_be_bytes": 57427,
+      "stg_bytes": 57427,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": true,
+      "prod_matches_manifest_v4": true,
+      "remediation_markers": {}
+    },
+    {
+      "file": "services/Hacos/HacosAgentOrchestratorService.php",
+      "manifest_v4_sha256": "5459e13b582760ac4c3a633889f6d2183b6c33a94dd15fbabcb5fa1e94012e67",
+      "local_sha256": "5459e13b582760ac4c3a633889f6d2183b6c33a94dd15fbabcb5fa1e94012e67",
+      "staging_api_sha256": "5459e13b582760ac4c3a633889f6d2183b6c33a94dd15fbabcb5fa1e94012e67",
+      "staging_backend_sha256": "5459e13b582760ac4c3a633889f6d2183b6c33a94dd15fbabcb5fa1e94012e67",
+      "prod_api_sha256": "05e7a0bf177005e14779ddc8fbe36b03100c60025ff8f5d3f9d573e20ad0e432",
+      "prod_backend_sha256": "05e7a0bf177005e14779ddc8fbe36b03100c60025ff8f5d3f9d573e20ad0e432",
+      "prod_api_bytes": 76987,
+      "prod_be_bytes": 76987,
+      "stg_bytes": 91108,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": true,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {
+        "category_col_fix": {
+          "prod_api": false,
+          "prod_be": false,
+          "staging": true
+        },
+        "unhealthy_half_open_gate": {
+          "prod_api": false,
+          "prod_be": false,
+          "staging": true
+        },
+        "bundle_crash_fixed": {
+          "prod_api": true,
+          "prod_be": true,
+          "staging": true
+        }
+      }
+    },
+    {
+      "file": "services/Hacos/HacosAgentToolExecutor.php",
+      "manifest_v4_sha256": "81336e4a5e3878fa341554f17ec49bbbbad962194ec8d120faa7ab5e98a67453",
+      "local_sha256": "81336e4a5e3878fa341554f17ec49bbbbad962194ec8d120faa7ab5e98a67453",
+      "staging_api_sha256": "81336e4a5e3878fa341554f17ec49bbbbad962194ec8d120faa7ab5e98a67453",
+      "staging_backend_sha256": "81336e4a5e3878fa341554f17ec49bbbbad962194ec8d120faa7ab5e98a67453",
+      "prod_api_sha256": "d838a5c1df81e3c12a37ac90a2135c863379a85ea27d9486cefe4cb2c87e091d",
+      "prod_backend_sha256": null,
+      "prod_api_bytes": 76800,
+      "prod_be_bytes": null,
+      "stg_bytes": 80712,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": false,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {}
+    },
+    {
+      "file": "services/Hacos/HacosAiEmployeeService.php",
+      "manifest_v4_sha256": "1ce8711f8143db9d76fd0c9e926cb88741f693249c5a4034e73d25e3fce642f5",
+      "local_sha256": "1ce8711f8143db9d76fd0c9e926cb88741f693249c5a4034e73d25e3fce642f5",
+      "staging_api_sha256": "1ce8711f8143db9d76fd0c9e926cb88741f693249c5a4034e73d25e3fce642f5",
+      "staging_backend_sha256": "1ce8711f8143db9d76fd0c9e926cb88741f693249c5a4034e73d25e3fce642f5",
+      "prod_api_sha256": "339791520b26cd03d9a07d577fd66fa6ea30ea134ba1141bb54b68c3e31cb4ad",
+      "prod_backend_sha256": "1ce8711f8143db9d76fd0c9e926cb88741f693249c5a4034e73d25e3fce642f5",
+      "prod_api_bytes": 53627,
+      "prod_be_bytes": 50756,
+      "stg_bytes": 50756,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": false,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {}
+    },
+    {
+      "file": "services/Hacos/HacosBudgetUsageService.php",
+      "manifest_v4_sha256": "a5dfa79e1cab2ace42a99ac9b4e53c87815c1b6b89e05e535a6c72805b62c718",
+      "local_sha256": "a5dfa79e1cab2ace42a99ac9b4e53c87815c1b6b89e05e535a6c72805b62c718",
+      "staging_api_sha256": "a5dfa79e1cab2ace42a99ac9b4e53c87815c1b6b89e05e535a6c72805b62c718",
+      "staging_backend_sha256": "a5dfa79e1cab2ace42a99ac9b4e53c87815c1b6b89e05e535a6c72805b62c718",
+      "prod_api_sha256": "95b6e8dbf9f70fac0533313189d5f8a14113acff58bcc479b6cdb51ce2b255a0",
+      "prod_backend_sha256": "95b6e8dbf9f70fac0533313189d5f8a14113acff58bcc479b6cdb51ce2b255a0",
+      "prod_api_bytes": 86472,
+      "prod_be_bytes": 86472,
+      "stg_bytes": 86882,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": true,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {
+        "run_id_varchar36_truncation": {
+          "prod_api": true,
+          "prod_be": true,
+          "staging": true
+        }
+      }
+    },
+    {
+      "file": "services/Hacos/HacosCommandCentreService.php",
+      "manifest_v4_sha256": "a7f2f766a33a6cfa733fdaf39ae9f8aba3f94969b5594564ae1c3c56454c542d",
+      "local_sha256": "a7f2f766a33a6cfa733fdaf39ae9f8aba3f94969b5594564ae1c3c56454c542d",
+      "staging_api_sha256": "a7f2f766a33a6cfa733fdaf39ae9f8aba3f94969b5594564ae1c3c56454c542d",
+      "staging_backend_sha256": "a7f2f766a33a6cfa733fdaf39ae9f8aba3f94969b5594564ae1c3c56454c542d",
+      "prod_api_sha256": "66e2e3b6cd6d28ad95021dedaf8012d489efcd4cd7e04bd2d0117dfef26f2398",
+      "prod_backend_sha256": "66e2e3b6cd6d28ad95021dedaf8012d489efcd4cd7e04bd2d0117dfef26f2398",
+      "prod_api_bytes": 221871,
+      "prod_be_bytes": 221871,
+      "stg_bytes": 228746,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": true,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {}
+    },
+    {
+      "file": "services/Hacos/HacosCosExecutionEngine.php",
+      "manifest_v4_sha256": "4492756d58237f394a184a00ec083166077fdc0414154a6df9fcd3662d62c96c",
+      "local_sha256": "4492756d58237f394a184a00ec083166077fdc0414154a6df9fcd3662d62c96c",
+      "staging_api_sha256": "4492756d58237f394a184a00ec083166077fdc0414154a6df9fcd3662d62c96c",
+      "staging_backend_sha256": "4492756d58237f394a184a00ec083166077fdc0414154a6df9fcd3662d62c96c",
+      "prod_api_sha256": "4492756d58237f394a184a00ec083166077fdc0414154a6df9fcd3662d62c96c",
+      "prod_backend_sha256": null,
+      "prod_api_bytes": 72438,
+      "prod_be_bytes": null,
+      "stg_bytes": 72438,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": false,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {}
+    },
+    {
+      "file": "services/Hacos/HacosCosResponseEngine.php",
+      "manifest_v4_sha256": "ca7ae9759e53b90361cdcd68e8bb08a25c3d3b5973c46e3147aef0c460736559",
+      "local_sha256": "ca7ae9759e53b90361cdcd68e8bb08a25c3d3b5973c46e3147aef0c460736559",
+      "staging_api_sha256": "ca7ae9759e53b90361cdcd68e8bb08a25c3d3b5973c46e3147aef0c460736559",
+      "staging_backend_sha256": "ca7ae9759e53b90361cdcd68e8bb08a25c3d3b5973c46e3147aef0c460736559",
+      "prod_api_sha256": "7a1e311803c27159f18f5bd07efb506e47827b1bf89410d85acbb0bcb4ed89a2",
+      "prod_backend_sha256": "e3ba250095598f3c76cefad11c6259eedbf0fb0569f42a2787c58cf1d9c65201",
+      "prod_api_bytes": 183696,
+      "prod_be_bytes": 182305,
+      "stg_bytes": 184394,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": false,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {}
+    },
+    {
+      "file": "services/Hacos/HacosDevWorkspaceService.php",
+      "manifest_v4_sha256": "6a35c19aa500214839650f1f890b03b03abd0635953706777702c74c6333cfa6",
+      "local_sha256": "6a35c19aa500214839650f1f890b03b03abd0635953706777702c74c6333cfa6",
+      "staging_api_sha256": "6a35c19aa500214839650f1f890b03b03abd0635953706777702c74c6333cfa6",
+      "staging_backend_sha256": "6a35c19aa500214839650f1f890b03b03abd0635953706777702c74c6333cfa6",
+      "prod_api_sha256": null,
+      "prod_backend_sha256": null,
+      "prod_api_bytes": null,
+      "prod_be_bytes": null,
+      "stg_bytes": 28778,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": true,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {}
+    },
+    {
+      "file": "services/Hacos/HacosGovernanceOpsService.php",
+      "manifest_v4_sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "local_sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "staging_api_sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "staging_backend_sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "prod_api_sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "prod_backend_sha256": "55d75136ddc6b0c2d2c5393148843b78598526ea497519107e7fe21d7159795f",
+      "prod_api_bytes": 18149,
+      "prod_be_bytes": 18149,
+      "stg_bytes": 18149,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": true,
+      "prod_matches_manifest_v4": true,
+      "remediation_markers": {}
+    },
+    {
+      "file": "services/Hacos/HacosKnowledgeService.php",
+      "manifest_v4_sha256": "b9654e0bb182d79b27c305f267d0e3fd39e32c452e2dbeb2a2669f14aaca475d",
+      "local_sha256": "b9654e0bb182d79b27c305f267d0e3fd39e32c452e2dbeb2a2669f14aaca475d",
+      "staging_api_sha256": "b9654e0bb182d79b27c305f267d0e3fd39e32c452e2dbeb2a2669f14aaca475d",
+      "staging_backend_sha256": "b9654e0bb182d79b27c305f267d0e3fd39e32c452e2dbeb2a2669f14aaca475d",
+      "prod_api_sha256": "b28dba1c7791acbec002d5ba96a9d31a928666ce92f06886ccc1f43a267cf35b",
+      "prod_backend_sha256": "b28dba1c7791acbec002d5ba96a9d31a928666ce92f06886ccc1f43a267cf35b",
+      "prod_api_bytes": 100729,
+      "prod_be_bytes": 100729,
+      "stg_bytes": 103912,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": true,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {
+        "pii_redaction_15_patterns": {
+          "prod_api": false,
+          "prod_be": false,
+          "staging": true
+        },
+        "adjacent_prohibition_guard": {
+          "prod_api": false,
+          "prod_be": false,
+          "staging": true
+        }
+      }
+    },
+    {
+      "file": "services/Hacos/HacosPermissionService.php",
+      "manifest_v4_sha256": "b6317e966af6f24e147facf8342a50d88597749df3dad0f672d131922cc1eb8c",
+      "local_sha256": "b6317e966af6f24e147facf8342a50d88597749df3dad0f672d131922cc1eb8c",
+      "staging_api_sha256": "b6317e966af6f24e147facf8342a50d88597749df3dad0f672d131922cc1eb8c",
+      "staging_backend_sha256": "b6317e966af6f24e147facf8342a50d88597749df3dad0f672d131922cc1eb8c",
+      "prod_api_sha256": "05cc47e9fc583cd4fa97a8faaf6fd3da484694536961f3a342194e3c3cc8f37d",
+      "prod_backend_sha256": "05cc47e9fc583cd4fa97a8faaf6fd3da484694536961f3a342194e3c3cc8f37d",
+      "prod_api_bytes": 42295,
+      "prod_be_bytes": 42295,
+      "stg_bytes": 42303,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": true,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {
+        "null_safe_rbac": {
+          "prod_api": true,
+          "prod_be": true,
+          "staging": true
+        }
+      }
+    },
+    {
+      "file": "services/Hacos/HacosProactiveMonitorService.php",
+      "manifest_v4_sha256": "71382a218819e3a62459ba450f1b4f30a6b65dcd1b8ab4c77d70c399910340da",
+      "local_sha256": "71382a218819e3a62459ba450f1b4f30a6b65dcd1b8ab4c77d70c399910340da",
+      "staging_api_sha256": "71382a218819e3a62459ba450f1b4f30a6b65dcd1b8ab4c77d70c399910340da",
+      "staging_backend_sha256": "71382a218819e3a62459ba450f1b4f30a6b65dcd1b8ab4c77d70c399910340da",
+      "prod_api_sha256": "007a3339baf0da1258c5ac8e13677b094f03ead3deabee3aab72d4489bdda355",
+      "prod_backend_sha256": null,
+      "prod_api_bytes": 47910,
+      "prod_be_bytes": null,
+      "stg_bytes": 49698,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": false,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {}
+    },
+    {
+      "file": "services/Hacos/HacosReportingAutomationService.php",
+      "manifest_v4_sha256": "d167ede32f12ed78932c95068a08b39545791b8155180e2a13eb1efa1d770a04",
+      "local_sha256": "d167ede32f12ed78932c95068a08b39545791b8155180e2a13eb1efa1d770a04",
+      "staging_api_sha256": "d167ede32f12ed78932c95068a08b39545791b8155180e2a13eb1efa1d770a04",
+      "staging_backend_sha256": "d167ede32f12ed78932c95068a08b39545791b8155180e2a13eb1efa1d770a04",
+      "prod_api_sha256": "86118501483f5124961355fa12c1f1e2d853959d096425a6569c6fe7e5b8105b",
+      "prod_backend_sha256": "9c07620a77098c947b289cf26e9fc2a4c9fcfac7d32db7ab07e027e7709df8f6",
+      "prod_api_bytes": 84199,
+      "prod_be_bytes": 77277,
+      "stg_bytes": 98207,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": false,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {
+        "canonical_7_status_mapping": {
+          "prod_api": false,
+          "prod_be": false,
+          "staging": true
+        }
+      }
+    },
+    {
+      "file": "services/Hacos/HacosToolRegistryService.php",
+      "manifest_v4_sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "local_sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "staging_api_sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "staging_backend_sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "prod_api_sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "prod_backend_sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "prod_api_bytes": 39169,
+      "prod_be_bytes": 39169,
+      "stg_bytes": 39169,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": true,
+      "prod_matches_manifest_v4": true,
+      "remediation_markers": {}
+    },
+    {
+      "file": "services/Hacos/HacosWorkforceProvisioningService.php",
+      "manifest_v4_sha256": "a01942ac036cffef31d6d8720fc89b1eec0a6e4ad27be6b7ddc5538afc30a3d0",
+      "local_sha256": "a01942ac036cffef31d6d8720fc89b1eec0a6e4ad27be6b7ddc5538afc30a3d0",
+      "staging_api_sha256": "a01942ac036cffef31d6d8720fc89b1eec0a6e4ad27be6b7ddc5538afc30a3d0",
+      "staging_backend_sha256": "a01942ac036cffef31d6d8720fc89b1eec0a6e4ad27be6b7ddc5538afc30a3d0",
+      "prod_api_sha256": "d32ab062aecc34405826986f4d96797a4b5d038e6314e2c3237c1f2d33473e60",
+      "prod_backend_sha256": "d32ab062aecc34405826986f4d96797a4b5d038e6314e2c3237c1f2d33473e60",
+      "prod_api_bytes": 29010,
+      "prod_be_bytes": 29010,
+      "stg_bytes": 29293,
+      "matches_manifest_v4_staging": true,
+      "prod_api_eq_be": true,
+      "prod_matches_manifest_v4": false,
+      "remediation_markers": {
+        "circuit_aware_availability": {
+          "prod_api": false,
+          "prod_be": false,
+          "staging": true
+        }
+      }
+    }
+  ],
+  "prod_error_logs": {
+    "error_log": {
+      "exists": true,
+      "total_lines": 413,
+      "latest_line_prefix": "  thrown in /home/qfqzpeqx/publi",
+      "recent_hits_last_200": {
+        "1040": {
+          "count_in_last_200": 2,
+          "latest_prefix": "[23-Dec-2026 06:34:46 UTC] PHP Fatal error:  "
+        },
+        "Fatal error": {
+          "count_in_last_200": 25,
+          "latest_prefix": "[23-Dec-2026 06:34:46 UTC] PHP Fatal error:  "
+        },
+        "Undefined": {
+          "count_in_last_200": 28,
+          "latest_prefix": "[21-Dec-2026 09:13:35 UTC] PHP Warning:  Unde"
+        }
+      }
+    },
+    "api/error_log": {
+      "exists": true,
+      "total_lines": 1217,
+      "latest_line_prefix": "[23-Dec-2026 17:37:54 UTC] [Hamb",
+      "recent_hits_last_200": {
+        "1040": {
+          "count_in_last_200": 2,
+          "latest_prefix": "[23-Dec-2026 06:31:32 UTC] [HambakTech DB Con"
+        },
+        "1203": {
+          "count_in_last_200": 20,
+          "latest_prefix": "[22-Dec-2026 14:45:58 UTC] [HambakTech DB Con"
+        },
+        "22001": {
+          "count_in_last_200": 6,
+          "latest_prefix": "[23-Dec-2026 14:08:26 UTC] [HambakTech HacosR"
+        },
+        "bundle": {
+          "count_in_last_200": 18,
+          "latest_prefix": "[23-Dec-2026 17:21:28 UTC] PHP Warning:  Unde"
+        },
+        "Fatal error": {
+          "count_in_last_200": 20,
+          "latest_prefix": "[23-Dec-2026 15:07:58 UTC] PHP Fatal error:  "
+        },
+        "Undefined": {
+          "count_in_last_200": 22,
+          "latest_prefix": "[23-Dec-2026 17:21:28 UTC] PHP Warning:  Unde"
+        },
+        "TheGreenDome": {
+          "count_in_last_200": 1,
+          "latest_prefix": "[23-Dec-2026 06:48:31 UTC] [HambakTech TheGre"
+        }
+      }
+    },
+    "api/cron/error_log": {
+      "exists": false
+    },
+    "backend/error_log": {
+      "exists": false
+    },
+    "backend/cron/error_log": {
+      "exists": false
+    }
+  },
+  "prod_leftover_probes": [],
+  "prod_root_envs": []
+}

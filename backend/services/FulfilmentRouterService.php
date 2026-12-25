@@ -76,8 +76,6 @@ class FulfilmentRouterService
             'nin_personalization',
             'personalization_2',
             'nin_personalization_2',
-            'express_personalization',
-            'nin_express_personalization',
         ];
         return in_array($sk, $allowedKeys, true);
     }
@@ -1094,7 +1092,8 @@ class FulfilmentRouterService
                     ['pid' => strtolower($targetProvider), 'sk' => $sk]
                 );
                 if (!array_key_exists('provider_schema_verified', $payload)) {
-                    $targetSchemaVerified = $psmRow ? !empty($psmRow['schema_verified']) : (strtolower($targetProvider) === 'thegreendome');
+                    $isExpressKey = in_array(strtolower($sk), ['express_personalization', 'nin_express_personalization', 'expresspersonalization'], true);
+                    $targetSchemaVerified = $psmRow ? !empty($psmRow['schema_verified']) : (strtolower($targetProvider) === 'thegreendome' && !$isExpressKey);
                 }
                 if ($psmRow) {
                     if (!empty($psmRow['provider_endpoint'])) {

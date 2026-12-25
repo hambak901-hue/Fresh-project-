@@ -1051,6 +1051,22 @@ class VerificationController
         return $record;
     }
 
+    /**
+     * GET /api/verification/service-options
+     * Customer-safe dynamic service option matrix derived from provider_service_option_prices.
+     * Exposes ZERO wholesale costs, provider names, endpoints, or failed fees.
+     */
+    public function serviceOptions(Request $request): void
+    {
+        \HambakTech\Services\ServiceAvailabilityService::sendNoCacheHeaders();
+        $serviceKey = trim((string)$request->query('service_key', ''));
+        $data = \HambakTech\Services\IntelligentRoutingService::getCustomerServiceOptions(
+            $this->db,
+            $serviceKey !== '' ? $serviceKey : null
+        );
+        Response::success($data);
+    }
+
     public function services(Request $request): void
     {
         self::ensureSlipSchemaAndDefaults($this->db);
@@ -1641,8 +1657,25 @@ class VerificationController
         }
 
         $orderMeta = $routerService->buildOrderRoutingMetadata($route);
+        $assignedProvId = (string)($orderMeta['provider_id'] ?? $usedProvider ?? '');
+        $optionWholesale = null;
+        if (!$isManualRoute && $assignedProvId !== '') {
+            $optionInputs = is_array($allInputs) ? $allInputs : [];
+            if ($resolvedSlipCode !== '') {
+                $optionInputs['slip_code'] = $resolvedSlipCode;
+            }
+            $optionWholesale = \HambakTech\Services\ProviderOptionPriceService::resolveOptionWholesaleCost(
+                $this->db,
+                $assignedProvId,
+                (string)$serviceKey,
+                $optionInputs
+            );
+        }
+        $resolvedProviderCost = $optionWholesale !== null
+            ? (float)$optionWholesale['wholesale_cost']
+            : (float)($route['wholesale_cost'] ?? $orderMeta['wholesale_cost'] ?? $service['wholesale_cost'] ?? 0);
         $wholesaleCost = \HambakTech\Services\AdminOpsContext::isActive()
-            ? (float)($route['wholesale_cost'] ?? $service['wholesale_cost'])
+            ? $resolvedProviderCost
             : (float)$service['wholesale_cost'];
         $endpoint = trim((string)($route['endpoint'] ?? $service['endpoint'] ?? $serviceKey));
 
@@ -1715,16 +1748,72 @@ class VerificationController
             'customer_price' => (float)$cost,
         ], (string)$user['id']);
 
+        $routingDecision = null;
+        if (!$isManualRoute) {
+            $optInputsForRoute = is_array($allInputs) ? $allInputs : [];
+            if ($resolvedSlipCode !== '') {
+                $optInputsForRoute['slip_code'] = $resolvedSlipCode;
+            }
+            $requirePdfForRoute = ($isNinVerification || ($isBvnVerification && $serviceKey !== 'bvn_retrieval')) && ($resolvedSlipCode !== '');
+            $routingDecision = \HambakTech\Services\IntelligentRoutingService::evaluateOptionRouting(
+                $this->db,
+                (string)$serviceKey,
+                (string)$categoryKey,
+                $optInputsForRoute,
+                (float)$cost,
+                $requirePdfForRoute,
+                $assignedProvId !== '' ? $assignedProvId : null,
+                true
+            );
+            if (empty($routingDecision['ok'])) {
+                \HambakTech\Services\IntelligentRoutingService::recordDecision(
+                    $this->db,
+                    $routingDecision,
+                    $reference,
+                    'blocked_pre_debit',
+                    (string)($routingDecision['error_code'] ?? 'NO_ELIGIBLE_PROVIDER'),
+                    'Pre-debit intelligent routing blocked request before charging wallet.'
+                );
+                \HambakTech\Services\IntelligentRoutingService::notifyAdminRoutingIssue(
+                    $this->db,
+                    $routingDecision,
+                    'Pre-debit routing blocked for ' . $serviceKey,
+                    json_encode($routingDecision['rejected'] ?? [], JSON_UNESCAPED_SLASHES) ?: 'No eligible provider.'
+                );
+                Response::error(
+                    (string)($routingDecision['customer_message'] ?? \HambakTech\Services\IntelligentRoutingService::SAFE_MSG_NOT_CHARGED),
+                    503,
+                    ['code' => (string)($routingDecision['error_code'] ?? 'NO_ELIGIBLE_PROVIDER')]
+                );
+                return;
+            }
+            // Narrow dispatch chain strictly to eligible, margin-safe, funded/policy-approved providers
+            if (!empty($routingDecision['chain'])) {
+                $safeChain = array_values(array_filter(
+                    $routingDecision['chain'],
+                    static fn (string $pid): bool => isset($adapters[$pid])
+                ));
+                if (!empty($safeChain)) {
+                    $providerChain = $safeChain;
+                    $usedProvider = $providerChain[0];
+                    $assignedProvId = $usedProvider;
+                }
+            }
+            if ($routingDecision['resolved_wholesale_cost'] !== null) {
+                $resolvedProviderCost = (float)$routingDecision['resolved_wholesale_cost'];
+            }
+        }
+
         $pricingSafeguard = new \HambakTech\Services\PricingSafeguardService($this->db);
         $sgEval = $pricingSafeguard->enforceOrRespond([
             'service_domain' => 'service_catalogue',
             'service_key' => (string)$serviceKey,
             'service_name' => (string)($service['name'] ?? $serviceKey),
-            'provider_id' => (string)($orderMeta['provider_id'] ?? $usedProvider ?? ''),
+            'provider_id' => $assignedProvId,
             'fulfilment_mode' => $isManualRoute ? 'internal_manual' : (string)($orderMeta['fulfilment_mode'] ?? 'provider_instant'),
             'is_active' => true,
             'customer_price' => (float)$cost,
-            'provider_cost' => (float)($service['wholesale_cost'] ?? $orderMeta['wholesale_cost'] ?? 0),
+            'provider_cost' => $resolvedProviderCost,
             'internal_fulfilment_cost' => (float)($orderMeta['internal_fulfilment_cost'] ?? $service['internal_fulfilment_cost'] ?? 0),
             'user_id' => (string)$user['id'],
             'include_referral_commission' => true,
@@ -2082,6 +2171,39 @@ class VerificationController
                 $attemptPayload = $payload;
                 $attemptRef = $idx > 0 ? ($reference . '_FB' . $idx) : $reference;
                 $attemptPayload['reference'] = $attemptRef;
+                if ($idx > 0) {
+                    // Re-check fallback provider's exact option wholesale cost & margin safeguard before submitting!
+                    $fbOptCost = \HambakTech\Services\ProviderOptionPriceService::resolveOptionWholesaleCost(
+                        $this->db,
+                        $candidateProv,
+                        (string)$serviceKey,
+                        $attemptPayload
+                    );
+                    if ($fbOptCost !== null && (float)$cost > 0 && (float)$cost < (float)$fbOptCost['wholesale_cost']) {
+                        $failoverTrace[] = [
+                            'original_provider' => $origProviderId,
+                            'selected_provider' => $candidateProv,
+                            'attempt_reference' => $attemptRef,
+                            'attempt_status' => 'blocked_negative_margin',
+                            'reason' => "Fallback skipped: retail ₦{$cost} < wholesale ₦{$fbOptCost['wholesale_cost']} on {$candidateProv}",
+                            'final_provider' => null,
+                        ];
+                        if ($routingDecision !== null) {
+                            \HambakTech\Services\IntelligentRoutingService::recordDecision(
+                                $this->db,
+                                array_merge($routingDecision, ['selected_provider' => $candidateProv, 'resolved_wholesale_cost' => (float)$fbOptCost['wholesale_cost'], 'decision_status' => 'fallback_blocked_margin']),
+                                $attemptRef,
+                                'blocked_negative_margin',
+                                'MARGIN_SAFEGUARD_BLOCKED',
+                                'Fallback provider blocked because switching would create a negative margin.'
+                            );
+                        }
+                        continue;
+                    }
+                    if ($fbOptCost !== null) {
+                        $wholesaleCost = (float)$fbOptCost['wholesale_cost'];
+                    }
+                }
                 $attemptRes = $candidateAdapter->verify($candEndpoint, $attemptPayload);
                 $candStatusLower = strtolower((string)($attemptRes['status'] ?? ''));
                 $candUncertain = !empty($attemptRes['uncertain_outcome'])
@@ -2108,10 +2230,20 @@ class VerificationController
                         'final_provider' => $candidateProv,
                         'api_cost' => 0.0,
                     ];
+                    if ($routingDecision !== null) {
+                        \HambakTech\Services\IntelligentRoutingService::recordDecision(
+                            $this->db,
+                            array_merge($routingDecision, ['selected_provider' => $candidateProv, 'decision_status' => 'uncertain_pending']),
+                            $attemptRef,
+                            'uncertain_pending_reconciliation',
+                            'TIMEOUT_UNKNOWN',
+                            'Upstream outcome unknown; halted failover to prevent duplicate fulfilment.'
+                        );
+                    }
                     $attemptRes['pending'] = true;
                     $attemptRes['uncertain_outcome'] = true;
                     $attemptRes['provider_status'] = 'unknown_pending_reconciliation';
-                    $attemptRes['message'] = Security::ERR_COMM_UNKNOWN;
+                    $attemptRes['message'] = \HambakTech\Services\IntelligentRoutingService::SAFE_MSG_UNKNOWN_PENDING;
                     $providerPending = $attemptRes;
                     break;
                 }
@@ -2147,6 +2279,16 @@ class VerificationController
                         'reason' => $idx > 0 ? 'Previous provider pre-acceptance failure' : 'Primary dispatch',
                         'final_provider' => $candidateProv,
                     ];
+                    if ($routingDecision !== null) {
+                        \HambakTech\Services\IntelligentRoutingService::recordDecision(
+                            $this->db,
+                            array_merge($routingDecision, ['selected_provider' => $candidateProv, 'decision_status' => $idx > 0 ? 'fallback_completed' : 'primary_completed']),
+                            $attemptRef,
+                            'completed',
+                            null,
+                            $idx > 0 ? 'Completed via eligible fallback provider after confirmed pre-acceptance failure.' : 'Completed via primary provider.'
+                        );
+                    }
                     $providerResult = $attemptRes;
                     break;
                 }

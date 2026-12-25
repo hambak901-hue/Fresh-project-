@@ -4013,13 +4013,43 @@ export interface ManualCostAuditLogItem {
   created_at: string;
 }
 
+export interface ProviderServiceOptionPriceItem {
+  id: string;
+  provider_id: string;
+  service_key: string;
+  main_category: string;
+  subcategory?: string | null;
+  option_group: string;
+  option_key: string;
+  option_label: string;
+  provider_endpoint?: string | null;
+  provider_service_id?: string | null;
+  provider_api_price: number | null;
+  documented_price: number | null;
+  wholesale_cost: number | null;
+  customer_selling_price: number | null;
+  has_customer_override?: boolean;
+  failed_charge?: number;
+  expected_profit?: number | null;
+  margin_percent?: number | null;
+  is_loss_making?: boolean;
+  is_refundable?: boolean;
+  is_active?: boolean;
+  price_source: string;
+  sync_status: string;
+  notes?: string | null;
+  last_verified_at?: string | null;
+}
+
 export interface ProviderPriceAuditItem {
   id: string;
   provider_id: string;
   provider_name: string;
   service_key: string;
   service_name: string;
+  main_category?: string | null;
   provider_endpoint?: string | null;
+  provider_service_id?: string | null;
   provider_cost: number | null;
   selling_price?: number | null;
   expected_profit?: number | null;
@@ -4028,6 +4058,8 @@ export interface ProviderPriceAuditItem {
   failed_charge?: number;
   price_verification_status?: string | null;
   price_verification_source?: string | null;
+  price_source?: string | null;
+  sync_status?: string | null;
   last_verified_at?: string | null;
   currency: string;
   availability_status: 'AVAILABLE' | 'NOT AVAILABLE' | 'ERROR' | string;
@@ -4035,6 +4067,9 @@ export interface ProviderPriceAuditItem {
   last_checked_at?: string | null;
   retrieval_error?: string | null;
   raw_summary?: Record<string, any> | null;
+  option_prices?: ProviderServiceOptionPriceItem[];
+  option_count?: number;
+  loss_option_count?: number;
   updated_at?: string | null;
 }
 
@@ -4044,6 +4079,12 @@ export interface ProviderPriceAuditSummary {
   not_available_count: number;
   error_count: number;
   loss_making_count?: number;
+  total_options?: number;
+  verified_options?: number;
+  doc_only_options?: number;
+  unverified_options?: number;
+  mismatch_options?: number;
+  loss_making_options?: number;
   last_checked_at?: string | null;
 }
 
@@ -4051,6 +4092,103 @@ export interface ProviderPriceAuditResponse {
   success?: boolean;
   snapshots: ProviderPriceAuditItem[];
   summary: ProviderPriceAuditSummary;
+}
+
+export interface CustomerServiceOptionEntry {
+  option_group: string;
+  option_key: string;
+  option_label: string;
+  price: number;
+  is_refundable: boolean;
+}
+
+export interface CustomerServiceOptionsGroup {
+  service_key: string;
+  service_name: string;
+  category: string;
+  base_price: number;
+  fulfilment_type: 'instant' | 'standard' | string;
+  options: CustomerServiceOptionEntry[];
+}
+
+export interface ProviderHealthSnapshotItem {
+  provider_id: string;
+  is_active: boolean;
+  is_configured: boolean;
+  is_online: boolean;
+  balance_endpoint_supported: boolean;
+  balance_status: 'sufficient' | 'insufficient' | 'unknown' | string;
+  wallet_balance: number | null;
+  health_status: string;
+  http_status: number | null;
+  latency_ms: number | null;
+  last_error: string | null;
+  last_checked_at: string | null;
+}
+
+export interface RoutingCapabilityRow {
+  service_key: string;
+  service_name: string;
+  category_code: string;
+  is_active: boolean;
+  fulfilment_mode: string;
+  primary_provider: string;
+  primary_balance_status: string;
+  primary_online: boolean;
+  primary_option_stats?: {
+    option_count: number;
+    active_option_count: number;
+    min_wholesale: number | null;
+    max_wholesale: number | null;
+  } | null;
+  eligible_alternatives: Array<{
+    provider_id: string;
+    balance_status: string;
+    is_online: boolean;
+    is_configured: boolean;
+  }>;
+  fallback_eligible: boolean;
+  customer_price: number;
+  base_wholesale_cost: number;
+  expected_margin: number | null;
+}
+
+export interface RoutingDecisionItem {
+  id: string;
+  reference: string | null;
+  service_key: string;
+  option_group: string | null;
+  option_key: string | null;
+  primary_provider: string | null;
+  selected_provider: string | null;
+  eligible_providers: string[];
+  rejected_providers: Array<{ provider_id: string; code: string; reason: string }>;
+  wholesale_cost: number | null;
+  customer_price: number | null;
+  expected_margin: number | null;
+  balance_status: string;
+  decision_status: string;
+  attempt_status: string | null;
+  failure_classification: string | null;
+  reason: string | null;
+  created_at: string;
+}
+
+export interface RoutingIntelligenceResponse {
+  success?: boolean;
+  message?: string;
+  providers: ProviderHealthSnapshotItem[];
+  capability_matrix: RoutingCapabilityRow[];
+  recent_decisions: RoutingDecisionItem[];
+  summary: {
+    total_services: number;
+    fallback_ready_services: number;
+    manual_services: number;
+    unknown_balance_providers: number;
+    insufficient_balance_providers: number;
+    recent_decision_count: number;
+  };
+  checked_at: string;
 }
 
 export interface ManualCostsOverviewResponse {

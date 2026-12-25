@@ -7215,6 +7215,39 @@ export const api = {
     });
   },
 
+  async updateProviderOptionPrice(
+    id: string,
+    payload: {
+      customer_selling_price?: number | null;
+      wholesale_cost?: number | null;
+      notes?: string;
+    }
+  ): Promise<import('../types').ProviderPriceAuditResponse & { message?: string }> {
+    return request(`/api/admin/provider-price-audit/options/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getVerificationServiceOptions(
+    serviceKey?: string
+  ): Promise<{ services: import('../types').CustomerServiceOptionsGroup[]; updated_at: string }> {
+    const q = serviceKey ? `?service_key=${encodeURIComponent(serviceKey)}` : '';
+    return request(`/api/verification/service-options${q}`);
+  },
+
+  async getRoutingIntelligence(): Promise<import('../types').RoutingIntelligenceResponse> {
+    return request('/api/admin/routing/intelligence');
+  },
+
+  async refreshRoutingIntelligence(): Promise<
+    import('../types').RoutingIntelligenceResponse & { message?: string }
+  > {
+    return request('/api/admin/routing/intelligence/refresh', {
+      method: 'POST',
+    });
+  },
+
   // ===========================================================================
   // Financial Loss Prevention & Pricing Safeguard Governance (Admin Only)
   // ===========================================================================

@@ -1077,7 +1077,33 @@ class TwoSureVerifyAdapter extends BaseProviderAdapter implements ServiceProvide
 
     public function verifyWebhookSignature(string $rawBody, array $headers, string $secret): bool
     {
-        return true;
+        $cleanSecret = trim($secret);
+        if ($cleanSecret === '') {
+            return false;
+        }
+
+        $sigHeader = '';
+        foreach ($headers as $k => $v) {
+            $lk = strtolower(trim((string)$k));
+            if (in_array($lk, ['x-2sureverify-signature', 'x-webhook-signature', 'x-signature', 'http_x_2sureverify_signature'], true)) {
+                $sigHeader = is_array($v) ? (string)($v[0] ?? '') : (string)$v;
+                break;
+            }
+        }
+
+        $sigHex = trim($sigHeader);
+        if ($sigHex === '') {
+            return false;
+        }
+        if (str_starts_with(strtolower($sigHex), 'sha256=')) {
+            $sigHex = trim(substr($sigHex, 7));
+        }
+        if ($sigHex === '') {
+            return false;
+        }
+
+        $expectedHmac = hash_hmac('sha256', $rawBody, $cleanSecret);
+        return hash_equals($expectedHmac, strtolower($sigHex));
     }
 
     public function handleWebhook(array $headers, array $payload): array

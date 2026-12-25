@@ -5996,6 +5996,9 @@ class SchemaSync
             $id = $idMap[$sk] ?? ('psm_tgd_' . $sk);
             $ep = (string)$spec['endpoint'];
             $cost = (float)$spec['wholesale_cost'];
+            $isUnconfirmed = !empty($spec['unconfirmed']) || $cost <= 0;
+            $targetActive = $isUnconfirmed ? 0 : 1;
+            $targetSchemaVerified = $isUnconfirmed ? 0 : 1;
             $supportedKeys[] = $sk;
             try {
                 $exists = $db->fetchOne(
@@ -6005,8 +6008,8 @@ class SchemaSync
                 if (!$exists) {
                     $db->execute(
                         'INSERT IGNORE INTO provider_service_mappings (id, provider_id, service_key, provider_endpoint, provider_plan_code, wholesale_cost, is_active, schema_verified)
-                         VALUES (:id, "thegreendome", :sk, :ep, NULL, :wc, 1, 1)',
-                        ['id' => $id, 'sk' => $sk, 'ep' => $ep, 'wc' => $cost]
+                         VALUES (:id, "thegreendome", :sk, :ep, NULL, :wc, :act, :sv)',
+                        ['id' => $id, 'sk' => $sk, 'ep' => $ep, 'wc' => $cost, 'act' => $targetActive, 'sv' => $targetSchemaVerified]
                     );
                     $updatedCount++;
                 } else {
@@ -6014,17 +6017,19 @@ class SchemaSync
                     $curWc = (float)($exists['wholesale_cost'] ?? 0);
                     $curAct = (int)($exists['is_active'] ?? 1);
                     $curSv = (int)($exists['schema_verified'] ?? 0);
-                    if ($curEp !== $ep || abs($curWc - $cost) >= 0.01 || $curAct !== 1 || $curSv !== 1) {
+                    if ($curEp !== $ep || abs($curWc - $cost) >= 0.01 || $curAct !== $targetActive || $curSv !== $targetSchemaVerified) {
                         $db->execute(
                             'UPDATE provider_service_mappings
                              SET provider_endpoint = :ep,
                                  wholesale_cost = :wc,
-                                 is_active = 1,
-                                 schema_verified = 1
+                                 is_active = :act,
+                                 schema_verified = :sv
                              WHERE id = :id',
                             [
                                 'ep' => $ep,
                                 'wc' => $cost,
+                                'act' => $targetActive,
+                                'sv' => $targetSchemaVerified,
                                 'id' => $exists['id'],
                             ]
                         );
@@ -6034,7 +6039,7 @@ class SchemaSync
 
                 // Repair matching service_catalogue rows currently assigned to thegreendome with stale endpoints or drifted wholesale_cost
                 $catRow = $db->fetchOne(
-                    'SELECT id, endpoint, wholesale_cost, selling_price, provider_schema_verified
+                    'SELECT id, endpoint, wholesale_cost, selling_price, is_active, provider_schema_verified
                      FROM service_catalogue
                      WHERE LOWER(COALESCE(provider_id, "")) = "thegreendome"
                        AND COALESCE(fulfilment_mode, "provider_instant") <> "internal_manual"
@@ -6046,21 +6051,26 @@ class SchemaSync
                     $catEp = trim((string)($catRow['endpoint'] ?? ''));
                     $catWc = (float)($catRow['wholesale_cost'] ?? 0);
                     $catSp = (float)($catRow['selling_price'] ?? 0);
+                    $catAct = (int)($catRow['is_active'] ?? 0);
                     $catSv = (int)($catRow['provider_schema_verified'] ?? 0);
-                    $nextSp = $catSp < $cost ? $cost : $catSp;
-                    if ($catEp !== $ep || abs($catWc - $cost) >= 0.01 || $nextSp !== $catSp || $catSv !== 1) {
+                    $nextSp = (!$isUnconfirmed && $catSp < $cost) ? $cost : $catSp;
+                    $nextCatAct = $isUnconfirmed ? 0 : $catAct;
+                    if ($catEp !== $ep || abs($catWc - $cost) >= 0.01 || $nextSp !== $catSp || $catAct !== $nextCatAct || $catSv !== $targetSchemaVerified) {
                         $db->execute(
                             'UPDATE service_catalogue
                              SET endpoint = :ep,
                                  wholesale_cost = :wc,
                                  selling_price = :sp,
-                                 provider_schema_verified = 1,
+                                 is_active = :act,
+                                 provider_schema_verified = :sv,
                                  updated_at = NOW()
                              WHERE id = :id',
                             [
                                 'ep' => $ep,
                                 'wc' => $cost,
                                 'sp' => $nextSp,
+                                'act' => $nextCatAct,
+                                'sv' => $targetSchemaVerified,
                                 'id' => $catRow['id'],
                             ]
                         );
@@ -13788,6 +13798,12 @@ class SchemaSync
             }
         } catch (Throwable $e) {
             $errors[] = 'provider_service_mappings => ' . $e->getMessage();
+        }
+        try {
+            \HambakTech\Services\ProviderOptionPriceService::ensureSchema($db);
+            $applied[] = 'table:provider_service_option_prices';
+        } catch (Throwable $e) {
+            $errors[] = 'provider_service_option_prices => ' . $e->getMessage();
         }
         if (empty($errors)) {
             self::markStampFresh('schemasync_syncWholesalePricingAuditSchema');

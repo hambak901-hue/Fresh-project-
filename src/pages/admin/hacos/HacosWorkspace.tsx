@@ -45,6 +45,7 @@ import { HacosSecurityCompliancePage } from './HacosSecurityCompliancePage';
 import { HacosPerformanceResiliencePage } from './HacosPerformanceResiliencePage';
 import { HacosOperationsPage } from './HacosOperationsPage';
 import { HacosScaleMultiTenantPage } from './HacosScaleMultiTenantPage';
+import { HacosOpsMemoryPanel } from '../../../components/hacos/HacosOpsMemoryPanel';
 
 interface HacosWorkspaceProps {
   section?: HacosSectionKey;
@@ -315,11 +316,18 @@ export function HacosWorkspace({
             <HacosBudgetsUsagePage actor={actor} refreshSignal={refreshSignal} />
           )}
           {activeSection === 'knowledge' && (
-            <HacosKnowledgeRepositoryPage
-              actor={actor}
-              capabilities={capabilities}
-              refreshSignal={refreshSignal}
-            />
+            <div className="space-y-5">
+              <HacosOpsMemoryPanel
+                actor={actor}
+                refreshSignal={refreshSignal}
+                initialTab="index"
+              />
+              <HacosKnowledgeRepositoryPage
+                actor={actor}
+                capabilities={capabilities}
+                refreshSignal={refreshSignal}
+              />
+            </div>
           )}
           {activeSection === 'commercial_admin' && (
             <HacosCommercialPage
@@ -329,11 +337,18 @@ export function HacosWorkspace({
             />
           )}
           {activeSection === 'developer_workforce' && (
-            <HacosDeveloperWorkforcePage
-              actor={actor}
-              capabilities={capabilities}
-              refreshSignal={refreshSignal}
-            />
+            <div className="space-y-5">
+              <HacosOpsMemoryPanel
+                actor={actor}
+                refreshSignal={refreshSignal}
+                initialTab="workflows"
+              />
+              <HacosDeveloperWorkforcePage
+                actor={actor}
+                capabilities={capabilities}
+                refreshSignal={refreshSignal}
+              />
+            </div>
           )}
           {activeSection === 'settings' && (
             <HacosSettingsPage

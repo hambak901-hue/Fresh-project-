@@ -18,6 +18,8 @@ import {
   ArrowUpDown,
   Banknote,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Edit3,
   EyeOff,
@@ -41,11 +43,13 @@ import {
   ManualCostTierItem,
   ProviderPriceAuditItem,
   ProviderPriceAuditSummary,
+  ProviderServiceOptionPriceItem,
+  RoutingIntelligenceResponse,
 } from '../../types';
 
 import { PricingSafeguardPanel } from './PricingSafeguardPanel';
 
-type SubTabKey = 'safeguard' | 'costs' | 'provider_audit' | 'audit';
+type SubTabKey = 'safeguard' | 'costs' | 'provider_audit' | 'routing_health' | 'audit';
 type RouteFilterKey = 'all' | 'priority' | 'internal_manual' | 'external' | 'instant_locked';
 
 const PRIORITY_KEY_SET = new Set([
@@ -145,6 +149,84 @@ export function ManualProviderCostManagement() {
   const [routeReason, setRouteReason] = useState<string>('');
   const [savingRoute, setSavingRoute] = useState<boolean>(false);
   const [routeModalError, setRouteModalError] = useState<string | null>(null);
+
+  // Expandable option-level price audit & inline Edit Option Price modal
+  const [expandedAuditIds, setExpandedAuditIds] = useState<Record<string, boolean>>({});
+  const [auditStatusFilter, setAuditStatusFilter] = useState<
+    'all' | 'with_options' | 'loss_only' | 'mismatch' | 'unverified' | 'doc_only'
+  >('all');
+  const [editingOption, setEditingOption] = useState<ProviderServiceOptionPriceItem | null>(null);
+  const [optSellInput, setOptSellInput] = useState<string>('');
+  const [optWholesaleInput, setOptWholesaleInput] = useState<string>('');
+  const [optNotesInput, setOptNotesInput] = useState<string>('');
+  const [savingOpt, setSavingOpt] = useState<boolean>(false);
+  const [optModalError, setOptModalError] = useState<string | null>(null);
+
+  // Tab: Routing & Health Intelligence
+  const [routingIntel, setRoutingIntel] = useState<RoutingIntelligenceResponse | null>(null);
+  const [loadingIntel, setLoadingIntel] = useState<boolean>(false);
+  const [refreshingIntel, setRefreshingIntel] = useState<boolean>(false);
+
+  const loadRoutingIntel = async (refresh = false) => {
+    if (refresh) setRefreshingIntel(true);
+    else setLoadingIntel(true);
+    try {
+      const res = refresh
+        ? await api.refreshRoutingIntelligence()
+        : await api.getRoutingIntelligence();
+      setRoutingIntel(res);
+      if (refresh) setSuccessMsg(res.message || 'Provider health and balance statuses refreshed.');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Unable to load routing health intelligence.');
+    } finally {
+      setLoadingIntel(false);
+      setRefreshingIntel(false);
+    }
+  };
+
+  const toggleExpandAuditRow = (id: string) => {
+    setExpandedAuditIds(prev => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const expandAllWithOptions = () => {
+    const next: Record<string, boolean> = {};
+    for (const r of providerAuditRows) {
+      if ((r.option_prices?.length ?? 0) > 0) next[r.id] = true;
+    }
+    setExpandedAuditIds(next);
+  };
+
+  const collapseAllAuditRows = () => setExpandedAuditIds({});
+
+  const openEditOptionModal = (opt: ProviderServiceOptionPriceItem) => {
+    setEditingOption(opt);
+    setOptSellInput(opt.customer_selling_price !== null ? String(opt.customer_selling_price) : '');
+    setOptWholesaleInput(opt.wholesale_cost !== null ? String(opt.wholesale_cost) : '');
+    setOptNotesInput(opt.notes || '');
+    setOptModalError(null);
+  };
+
+  const handleSaveOptionPrice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingOption) return;
+    setSavingOpt(true);
+    setOptModalError(null);
+    try {
+      const res = await api.updateProviderOptionPrice(editingOption.id, {
+        customer_selling_price: optSellInput.trim() === '' ? null : Number(optSellInput),
+        wholesale_cost: optWholesaleInput.trim() === '' ? null : Number(optWholesaleInput),
+        notes: optNotesInput,
+      });
+      setProviderAuditRows(res.snapshots || []);
+      if (res.summary) setProviderAuditSummary(res.summary);
+      setSuccessMsg(res.message || 'Option price updated.');
+      setEditingOption(null);
+    } catch (err: any) {
+      setOptModalError(err?.message || 'Failed to update option price.');
+    } finally {
+      setSavingOpt(false);
+    }
+  };
 
   const loadData = async () => {
     setLoading(true);
@@ -642,6 +724,21 @@ export function ManualProviderCostManagement() {
         </button>
         <button
           type="button"
+          onClick={() => {
+            setSubTab('routing_health');
+            if (!routingIntel) void loadRoutingIntel(false);
+          }}
+          className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition ${
+            subTab === 'routing_health'
+              ? 'bg-indigo-700 text-white shadow-sm'
+              : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+          }`}
+        >
+          <ArrowUpDown className="w-3.5 h-3.5" />
+          <span>Routing &amp; Health</span>
+        </button>
+        <button
+          type="button"
           onClick={() => setSubTab('audit')}
           className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition ${
             subTab === 'audit'
@@ -667,6 +764,261 @@ export function ManualProviderCostManagement() {
       </div>
 
       {subTab === 'safeguard' && <PricingSafeguardPanel />}
+
+      {/* =================================================================== */}
+      {/* TAB: INTELLIGENT ROUTING, CAPABILITY MATRIX & PROVIDER HEALTH       */}
+      {/* =================================================================== */}
+      {subTab === 'routing_health' && (
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-4 shadow-sm">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Provider Operational Health &amp; Balance Readiness
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Providers without a live balance endpoint are explicitly marked{' '}
+                  <strong>UNKNOWN</strong> (never assumed sufficient).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadRoutingIntel(true)}
+                disabled={refreshingIntel}
+                className="px-3.5 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-600 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 transition"
+              >
+                {refreshingIntel ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                <span>Refresh Health &amp; Balances</span>
+              </button>
+            </div>
+
+            {loadingIntel && !routingIntel ? (
+              <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Checking provider readiness and routing matrix...</span>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {(routingIntel?.providers || []).map(p => {
+                  const balBadge =
+                    p.balance_status === 'sufficient'
+                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                      : p.balance_status === 'insufficient'
+                      ? 'bg-red-500/10 text-red-700 dark:text-red-300 border-red-500/30'
+                      : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30';
+                  return (
+                    <div
+                      key={p.provider_id}
+                      className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-900 dark:text-white uppercase font-mono">
+                          {p.provider_id}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold border ${balBadge}`}
+                        >
+                          BAL: {p.balance_status.toUpperCase()}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                        <span>
+                          Status: <strong>{p.is_online ? 'ONLINE' : p.health_status.toUpperCase()}</strong>
+                        </span>
+                        <span>
+                          Configured: <strong>{p.is_configured ? 'Yes' : 'No'}</strong>
+                        </span>
+                        {p.latency_ms !== null && <span>Latency: {p.latency_ms}ms</span>}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {p.balance_endpoint_supported ? (
+                          <span>
+                            Live Balance:{' '}
+                            <strong className="text-slate-900 dark:text-white">
+                              {p.wallet_balance !== null ? formatCurrency(p.wallet_balance) : 'N/A'}
+                            </strong>
+                          </span>
+                        ) : (
+                          <span>No balance API exposed (policy-controlled)</span>
+                        )}
+                      </div>
+                      {p.last_error && (
+                        <p className="text-[10px] text-red-600 dark:text-red-400 line-clamp-2">
+                          {p.last_error}
+                        </p>
+                      )}
+                      <p className="text-[10px] text-slate-400">
+                        Checked: {formatDateTime(p.last_checked_at)}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Service-by-Service Capability Matrix */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Service-by-Service Provider Capability Matrix
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  {routingIntel?.summary.total_services ?? 0} services &bull;{' '}
+                  {routingIntel?.summary.fallback_ready_services ?? 0} fallback-ready &bull;{' '}
+                  {routingIntel?.summary.manual_services ?? 0} manual desk
+                </p>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-950/70 border-b border-slate-200 dark:border-slate-800 text-[10px] uppercase tracking-wider text-slate-500">
+                    <th className="py-2.5 px-4 font-semibold">Service</th>
+                    <th className="py-2.5 px-3 font-semibold">Primary</th>
+                    <th className="py-2.5 px-3 font-semibold">Eligible Alternatives</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">Options</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">Customer Price</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">Base Margin</th>
+                    <th className="py-2.5 px-4 font-semibold">Fallback</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  {(routingIntel?.capability_matrix || []).map(row => (
+                    <tr key={row.service_key} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
+                      <td className="py-2.5 px-4">
+                        <p className="font-semibold text-slate-900 dark:text-white">{row.service_name}</p>
+                        <p className="text-[10px] font-mono text-slate-500">
+                          {row.service_key} &bull; {row.category_code}
+                          {!row.is_active ? ' (inactive)' : ''}
+                        </p>
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-[11px]">
+                        <span className="font-bold text-slate-900 dark:text-white">{row.primary_provider}</span>
+                        <span className="block text-[9px] text-slate-500">
+                          bal: {row.primary_balance_status}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                        {row.eligible_alternatives.length > 0
+                          ? row.eligible_alternatives.map(a => `${a.provider_id} (${a.balance_status})`).join(', ')
+                          : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">
+                        {row.primary_option_stats?.active_option_count ?? 0}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-blue-700 dark:text-blue-300">
+                        {row.customer_price > 0 ? formatCurrency(row.customer_price) : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">
+                        {row.expected_margin !== null ? (
+                          <span
+                            className={
+                              row.expected_margin < 0
+                                ? 'font-bold text-red-600 dark:text-red-400'
+                                : 'font-semibold text-emerald-700 dark:text-emerald-300'
+                            }
+                          >
+                            {row.expected_margin > 0 ? '+' : ''}
+                            {formatCurrency(row.expected_margin)}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[9px] font-bold border ${
+                            row.primary_provider === 'hambak_manual'
+                              ? 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                              : row.fallback_eligible
+                              ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700'
+                          }`}
+                        >
+                          {row.primary_provider === 'hambak_manual'
+                            ? 'MANUAL DESK'
+                            : row.fallback_eligible
+                            ? 'READY'
+                            : 'SINGLE PROVIDER'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Recent Routing Decisions */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm">
+            <div className="p-4 border-b border-slate-200 dark:border-slate-800">
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                Recent Routing Decisions &amp; Fallback Events
+              </h4>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-950/70 border-b border-slate-200 dark:border-slate-800 text-[10px] uppercase tracking-wider text-slate-500">
+                    <th className="py-2.5 px-4 font-semibold">Timestamp</th>
+                    <th className="py-2.5 px-3 font-semibold">Reference / Service</th>
+                    <th className="py-2.5 px-3 font-semibold">Option</th>
+                    <th className="py-2.5 px-3 font-semibold">Primary &rarr; Selected</th>
+                    <th className="py-2.5 px-3 font-semibold text-right">Margin</th>
+                    <th className="py-2.5 px-3 font-semibold">Decision</th>
+                    <th className="py-2.5 px-4 font-semibold">Reason</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  {(routingIntel?.recent_decisions || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-slate-500">
+                        No routing decisions recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    (routingIntel?.recent_decisions || []).map(d => (
+                      <tr key={d.id}>
+                        <td className="py-2.5 px-4 whitespace-nowrap text-[11px] text-slate-500">
+                          {formatDateTime(d.created_at)}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-[11px]">
+                          <p className="font-bold text-slate-900 dark:text-white">{d.service_key}</p>
+                          <p className="text-[10px] text-slate-500">{d.reference || '—'}</p>
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-[10px] text-slate-600 dark:text-slate-300">
+                          {d.option_group ? `${d.option_group}=${d.option_key}` : 'default'}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-[11px]">
+                          {d.primary_provider || '—'} &rarr;{' '}
+                          <strong>{d.selected_provider || 'BLOCKED'}</strong>
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">
+                          {d.expected_margin !== null ? formatCurrency(d.expected_margin) : '—'}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold">
+                            {d.decision_status}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 text-[11px] text-slate-500 max-w-xs truncate">
+                          {d.reason || d.failure_classification || '—'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* =================================================================== */}
       {/* TAB 1: HAMBAK MANUAL INTERNAL COSTS & MARGIN MATRIX                 */}
@@ -959,51 +1311,120 @@ export function ManualProviderCostManagement() {
       )}
 
       {/* =================================================================== */}
-      {/* TAB 2: EXTERNAL PROVIDER PRICE AUDIT (STRICTLY READ-ONLY)           */}
+      {/* TAB 2: EXTERNAL PROVIDER PRICE AUDIT (EXPANDABLE OPTION MATRIX)     */}
       {/* =================================================================== */}
       {subTab === 'provider_audit' && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm">
-          <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <ShieldAlert className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  Read-Only External Provider Wholesale Price Audit
-                </h3>
+          <div className="p-4 border-b border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    External Provider &amp; Option-Level Wholesale Price Audit
+                  </h3>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Audits live API prices (2SureVerify catalog, versions, modification banks, enrollment banks)
+                  and documented-only schedules (TheGreenDome, Veripine). Healthy retail prices are never overwritten.
+                </p>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Queries existing provider adapters (2SureVerify, Veripine, TheGreenDome, UlamaData, VTpass) without
-                modifying credentials, endpoints, mappings, or customer/telecom prices. Missing prices
-                always display <strong>NOT AVAILABLE</strong>.
-              </p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={providerFilter}
+                  onChange={e => setProviderFilter(e.target.value)}
+                  className="px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200"
+                >
+                  <option value="all">All Providers</option>
+                  <option value="2sureverify">2SureVerify</option>
+                  <option value="veripine">Veripine</option>
+                  <option value="thegreendome">TheGreenDome</option>
+                  <option value="ulamadata">UlamaData</option>
+                  <option value="vtpass">VTpass</option>
+                </select>
+                <select
+                  value={auditStatusFilter}
+                  onChange={e => setAuditStatusFilter(e.target.value as any)}
+                  className="px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200"
+                >
+                  <option value="all">All Rows</option>
+                  <option value="with_options">With Nested Options</option>
+                  <option value="loss_only">Loss Alerts Only</option>
+                  <option value="mismatch">Mismatches Only</option>
+                  <option value="unverified">Unverified Only</option>
+                  <option value="doc_only">Documentation Only</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={expandAllWithOptions}
+                  className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
+                >
+                  Expand All
+                </button>
+                <button
+                  type="button"
+                  onClick={collapseAllAuditRows}
+                  className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
+                >
+                  Collapse
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRunProviderAudit()}
+                  disabled={refreshingAudit}
+                  className="px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-2 transition"
+                >
+                  {refreshingAudit ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  <span>Run Live Audit Check</span>
+                </button>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={providerFilter}
-                onChange={e => setProviderFilter(e.target.value)}
-                className="px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200"
-              >
-                <option value="all">All Providers</option>
-                <option value="2sureverify">2SureVerify</option>
-                <option value="veripine">Veripine</option>
-                <option value="thegreendome">TheGreenDome</option>
-                <option value="ulamadata">UlamaData</option>
-                <option value="vtpass">VTpass</option>
-              </select>
-              <button
-                type="button"
-                onClick={() => void handleRunProviderAudit()}
-                disabled={refreshingAudit}
-                className="px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-2 transition"
-              >
-                {refreshingAudit ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="w-3.5 h-3.5" />
-                )}
-                <span>Run Live Audit Check</span>
-              </button>
+            {/* Option-Level Summary KPI Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800">
+                <p className="text-[10px] uppercase tracking-wider text-slate-500">Total Options</p>
+                <p className="text-base font-bold text-slate-900 dark:text-white tabular-nums">
+                  {providerAuditSummary.total_options ?? 0}
+                </p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/70 dark:border-emerald-900/60">
+                <p className="text-[10px] uppercase tracking-wider text-emerald-700 dark:text-emerald-300">
+                  Live Verified
+                </p>
+                <p className="text-base font-bold text-emerald-800 dark:text-emerald-200 tabular-nums">
+                  {providerAuditSummary.verified_options ?? 0}
+                </p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200/70 dark:border-blue-900/60">
+                <p className="text-[10px] uppercase tracking-wider text-blue-700 dark:text-blue-300">
+                  Doc Only
+                </p>
+                <p className="text-base font-bold text-blue-800 dark:text-blue-200 tabular-nums">
+                  {providerAuditSummary.doc_only_options ?? 0}
+                </p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-900/60">
+                <p className="text-[10px] uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                  Unverified
+                </p>
+                <p className="text-base font-bold text-amber-800 dark:text-amber-200 tabular-nums">
+                  {providerAuditSummary.unverified_options ?? 0}
+                </p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-red-50/60 dark:bg-red-950/20 border border-red-200/70 dark:border-red-900/60">
+                <p className="text-[10px] uppercase tracking-wider text-red-700 dark:text-red-300">
+                  Loss Alerts
+                </p>
+                <p className="text-base font-bold text-red-700 dark:text-red-300 tabular-nums">
+                  {providerAuditSummary.loss_making_options ?? 0}
+                </p>
+              </div>
             </div>
           </div>
 
@@ -1011,131 +1432,318 @@ export function ManualProviderCostManagement() {
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 dark:bg-slate-950/70 border-b border-slate-200 dark:border-slate-800 text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  <th className="py-3 px-4 font-semibold">Provider &amp; Endpoint</th>
+                  <th className="py-3 px-4 font-semibold">Provider, Category &amp; Endpoint</th>
                   <th className="py-3 px-3 font-semibold text-right">Wholesale / API Cost</th>
                   <th className="py-3 px-3 font-semibold text-right">Customer Price</th>
                   <th className="py-3 px-3 font-semibold text-right">Expected Profit</th>
-                  <th className="py-3 px-3 font-semibold">Verification Status</th>
+                  <th className="py-3 px-3 font-semibold">Source &amp; Sync Status</th>
                   <th className="py-3 px-3 font-semibold">Last Verified</th>
                   <th className="py-3 px-4 font-semibold">Notes / Source</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-xs">
-                {filteredAuditSnapshots.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-12 text-center text-slate-500">
-                      No provider price audit records yet. Click &ldquo;Run Live Audit Check&rdquo; to
-                      query configured adapters safely.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredAuditSnapshots.map(row => {
-                    const vStatus = String(row.price_verification_status || '').toLowerCase();
-                    const profit = row.expected_profit ?? null;
-                    const isLoss = Boolean(row.is_loss_making) || (profit !== null && profit < 0);
-                    const failedChg = Number(row.failed_charge || 0);
+                {(() => {
+                  const rowsToShow = filteredAuditSnapshots.filter(r => {
+                    if (auditStatusFilter === 'with_options') return (r.option_prices?.length ?? 0) > 0;
+                    if (auditStatusFilter === 'loss_only')
+                      return Boolean(r.is_loss_making) || (r.loss_option_count ?? 0) > 0;
+                    if (auditStatusFilter === 'mismatch') return r.sync_status === 'mismatch';
+                    if (auditStatusFilter === 'unverified') return r.sync_status === 'unverified';
+                    if (auditStatusFilter === 'doc_only')
+                      return r.price_source === 'documentation_only';
+                    return true;
+                  });
+                  if (rowsToShow.length === 0) {
                     return (
-                      <tr
-                        key={row.id}
-                        className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/30 transition align-top ${
-                          isLoss ? 'bg-red-50/40 dark:bg-red-950/15' : ''
-                        }`}
-                      >
-                        <td className="py-3 px-4">
-                          <p className="font-bold text-slate-900 dark:text-white">{row.service_name}</p>
-                          <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                            {row.provider_name} &bull; {row.service_key}
-                          </p>
-                          <p className="text-[10px] font-mono text-slate-400 dark:text-slate-500 mt-0.5 break-all">
-                            {row.provider_endpoint || '—'}
-                          </p>
-                        </td>
-                        <td className="py-3 px-3 text-right whitespace-nowrap tabular-nums">
-                          {row.provider_cost !== null ? (
-                            <span className="font-bold text-slate-900 dark:text-white">
-                              {formatCurrency(row.provider_cost)}
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-mono font-semibold">
-                              NOT AVAILABLE
-                            </span>
-                          )}
-                          {failedChg > 0 && (
-                            <p className="text-[10px] font-mono text-amber-700 dark:text-amber-300 mt-0.5">
-                              Fail fee: {formatCurrency(failedChg)}
-                            </p>
-                          )}
-                        </td>
-                        <td className="py-3 px-3 text-right whitespace-nowrap tabular-nums">
-                          {row.selling_price !== null && row.selling_price !== undefined ? (
-                            <span className="font-semibold text-blue-700 dark:text-blue-300">
-                              {formatCurrency(row.selling_price)}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400">—</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-3 text-right whitespace-nowrap tabular-nums">
-                          {profit !== null ? (
-                            <div>
-                              <span
-                                className={`font-bold ${
-                                  isLoss
-                                    ? 'text-red-600 dark:text-red-400'
-                                    : profit > 0
-                                    ? 'text-emerald-700 dark:text-emerald-300'
-                                    : 'text-slate-500'
-                                }`}
-                              >
-                                {isLoss ? '' : profit > 0 ? '+' : ''}
-                                {formatCurrency(profit)}
-                              </span>
-                              {row.margin_percent !== null && row.margin_percent !== undefined && (
-                                <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                                  {Number(row.margin_percent).toFixed(1)}%
-                                </p>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-slate-400">—</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-3 whitespace-nowrap">
-                          <div className="flex flex-col gap-1 items-start">
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border ${
-                                vStatus === 'live_api_verified' || row.availability_status === 'AVAILABLE'
-                                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
-                                  : vStatus === 'official_docs_verified'
-                                  ? 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30'
-                                  : row.availability_status === 'ERROR'
-                                  ? 'bg-red-500/10 text-red-700 dark:text-red-300 border-red-500/30'
-                                  : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
-                              }`}
-                            >
-                              {vStatus ? vStatus.replace(/_/g, ' ').toUpperCase() : row.availability_status}
-                            </span>
-                            {isLoss && (
-                              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-red-600 text-white">
-                                LOSS ALERT
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 whitespace-nowrap text-[11px] text-slate-600 dark:text-slate-300">
-                          {row.last_verified_at || row.last_successful_check_at
-                            ? formatDateTime(row.last_verified_at || row.last_successful_check_at)
-                            : 'Never verified'}
-                        </td>
-                        <td className="py-3 px-4 text-[11px] text-slate-600 dark:text-slate-400 max-w-xs">
-                          {row.retrieval_error ||
-                            row.price_verification_source ||
-                            (row.raw_summary ? JSON.stringify(row.raw_summary) : 'Verified from provider')}
+                      <tr>
+                        <td colSpan={7} className="py-12 text-center text-slate-500">
+                          No provider price audit records match the selected filter.
                         </td>
                       </tr>
                     );
-                  })
-                )}
+                  }
+                  return rowsToShow.map(row => {
+                    const opts = row.option_prices || [];
+                    const hasOpts = opts.length > 0;
+                    const isExpanded = Boolean(expandedAuditIds[row.id]);
+                    const pSource = String(row.price_source || '').toLowerCase();
+                    const sStatus = String(row.sync_status || '').toLowerCase();
+                    const profit = row.expected_profit ?? null;
+                    const isLoss = Boolean(row.is_loss_making) || (profit !== null && profit < 0);
+                    const hasLossOpt = (row.loss_option_count ?? 0) > 0;
+                    const failedChg = Number(row.failed_charge || 0);
+                    return (
+                      <React.Fragment key={row.id}>
+                        <tr
+                          className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/30 transition align-top ${
+                            isLoss || hasLossOpt ? 'bg-red-50/40 dark:bg-red-950/15' : ''
+                          }`}
+                        >
+                          <td className="py-3 px-4">
+                            <div className="flex items-start gap-2">
+                              {hasOpts ? (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleExpandAuditRow(row.id)}
+                                  className="mt-0.5 p-0.5 rounded hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
+                                  aria-label={isExpanded ? 'Collapse options' : 'Expand options'}
+                                >
+                                  {isExpanded ? (
+                                    <ChevronDown className="w-4 h-4" />
+                                  ) : (
+                                    <ChevronRight className="w-4 h-4" />
+                                  )}
+                                </button>
+                              ) : (
+                                <span className="w-5 shrink-0" />
+                              )}
+                              <div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <p className="font-bold text-slate-900 dark:text-white">
+                                    {row.service_name}
+                                  </p>
+                                  {hasOpts && (
+                                    <button
+                                      type="button"
+                                      onClick={() => toggleExpandAuditRow(row.id)}
+                                      className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[9px] font-bold hover:bg-blue-100 dark:hover:bg-blue-900/40"
+                                    >
+                                      {opts.length} {opts.length === 1 ? 'option' : 'options'}
+                                    </button>
+                                  )}
+                                  {hasLossOpt && (
+                                    <span className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-bold">
+                                      {row.loss_option_count} LOSS
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                                  {row.provider_name}
+                                  {row.main_category ? ` • ${row.main_category}` : ''} &bull; {row.service_key}
+                                </p>
+                                <p className="text-[10px] font-mono text-slate-400 dark:text-slate-500 mt-0.5 break-all">
+                                  {row.provider_endpoint || '—'}
+                                </p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-right whitespace-nowrap tabular-nums">
+                            {row.provider_cost !== null ? (
+                              <span className="font-bold text-slate-900 dark:text-white">
+                                {formatCurrency(row.provider_cost)}
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-mono font-semibold">
+                                NOT AVAILABLE
+                              </span>
+                            )}
+                            {failedChg > 0 && (
+                              <p className="text-[10px] font-mono text-amber-700 dark:text-amber-300 mt-0.5">
+                                Fail fee: {formatCurrency(failedChg)}
+                              </p>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-right whitespace-nowrap tabular-nums">
+                            {row.selling_price !== null && row.selling_price !== undefined ? (
+                              <span className="font-semibold text-blue-700 dark:text-blue-300">
+                                {formatCurrency(row.selling_price)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-right whitespace-nowrap tabular-nums">
+                            {profit !== null ? (
+                              <div>
+                                <span
+                                  className={`font-bold ${
+                                    isLoss
+                                      ? 'text-red-600 dark:text-red-400'
+                                      : profit > 0
+                                      ? 'text-emerald-700 dark:text-emerald-300'
+                                      : 'text-slate-500'
+                                  }`}
+                                >
+                                  {isLoss ? '' : profit > 0 ? '+' : ''}
+                                  {formatCurrency(profit)}
+                                </span>
+                                {row.margin_percent !== null && row.margin_percent !== undefined && (
+                                  <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                                    {Number(row.margin_percent).toFixed(1)}%
+                                  </p>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <div className="flex flex-col gap-1 items-start">
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                  sStatus === 'verified'
+                                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                                    : sStatus === 'documentation_only' || pSource === 'documentation_only'
+                                    ? 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30'
+                                    : sStatus === 'mismatch'
+                                    ? 'bg-red-500/10 text-red-700 dark:text-red-300 border-red-500/30'
+                                    : sStatus === 'not_supported'
+                                    ? 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700'
+                                    : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                                }`}
+                              >
+                                {(sStatus || row.availability_status).replace(/_/g, ' ').toUpperCase()}
+                              </span>
+                              <span className="text-[9px] font-mono text-slate-500 dark:text-slate-400">
+                                src: {(pSource || 'unknown').replace(/_/g, ' ')}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 whitespace-nowrap text-[11px] text-slate-600 dark:text-slate-300">
+                            {row.last_verified_at || row.last_successful_check_at
+                              ? formatDateTime(row.last_verified_at || row.last_successful_check_at)
+                              : 'Never verified'}
+                          </td>
+                          <td className="py-3 px-4 text-[11px] text-slate-600 dark:text-slate-400 max-w-xs">
+                            {row.retrieval_error ||
+                              row.price_verification_source ||
+                              'Verified from provider'}
+                          </td>
+                        </tr>
+
+                        {hasOpts && isExpanded && (
+                          <tr className="bg-slate-50/90 dark:bg-slate-950/70">
+                            <td colSpan={7} className="px-6 py-3">
+                              <div className="rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto bg-white dark:bg-slate-900">
+                                <table className="w-full text-left border-collapse text-[11px]">
+                                  <thead>
+                                    <tr className="bg-slate-100/80 dark:bg-slate-950 text-[9px] uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                                      <th className="py-2 px-3 font-semibold">Type / Option</th>
+                                      <th className="py-2 px-2 font-semibold">Provider Option ID</th>
+                                      <th className="py-2 px-2 font-semibold text-right">Live API Price</th>
+                                      <th className="py-2 px-2 font-semibold text-right">Doc Price</th>
+                                      <th className="py-2 px-2 font-semibold text-right">Wholesale Cost</th>
+                                      <th className="py-2 px-2 font-semibold text-right">Customer Price</th>
+                                      <th className="py-2 px-2 font-semibold text-right">Fail Fee</th>
+                                      <th className="py-2 px-2 font-semibold text-right">Margin</th>
+                                      <th className="py-2 px-2 font-semibold">Source / Sync</th>
+                                      <th className="py-2 px-3 font-semibold text-right">Action</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                                    {opts.map(opt => {
+                                      const optLoss = Boolean(opt.is_loss_making);
+                                      return (
+                                        <tr
+                                          key={opt.id}
+                                          className={optLoss ? 'bg-red-50/70 dark:bg-red-950/25' : ''}
+                                        >
+                                          <td className="py-2 px-3">
+                                            <p className="font-semibold text-slate-900 dark:text-white">
+                                              {opt.option_label}
+                                              {!opt.is_active && (
+                                                <span className="ml-1.5 text-[9px] text-slate-400">
+                                                  (inactive)
+                                                </span>
+                                              )}
+                                            </p>
+                                            <p className="text-[10px] font-mono text-slate-500">
+                                              {opt.option_group}: {opt.option_key}
+                                              {opt.subcategory ? ` • ${opt.subcategory}` : ''}
+                                            </p>
+                                          </td>
+                                          <td className="py-2 px-2 font-mono text-[10px] text-slate-500 break-all max-w-[160px]">
+                                            {opt.provider_service_id || '—'}
+                                          </td>
+                                          <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap">
+                                            {opt.provider_api_price !== null
+                                              ? formatCurrency(opt.provider_api_price)
+                                              : <span className="text-slate-400">—</span>}
+                                          </td>
+                                          <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">
+                                            {opt.documented_price !== null
+                                              ? formatCurrency(opt.documented_price)
+                                              : <span className="text-slate-400">—</span>}
+                                          </td>
+                                          <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap font-semibold text-slate-900 dark:text-white">
+                                            {opt.wholesale_cost !== null
+                                              ? formatCurrency(opt.wholesale_cost)
+                                              : <span className="text-slate-400">N/A</span>}
+                                          </td>
+                                          <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap font-semibold text-blue-700 dark:text-blue-300">
+                                            {opt.customer_selling_price !== null
+                                              ? formatCurrency(opt.customer_selling_price)
+                                              : <span className="text-slate-400">—</span>}
+                                            {opt.has_customer_override && (
+                                              <span className="block text-[9px] text-indigo-500">override</span>
+                                            )}
+                                          </td>
+                                          <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap text-amber-700 dark:text-amber-300">
+                                            {(opt.failed_charge ?? 0) > 0
+                                              ? formatCurrency(opt.failed_charge)
+                                              : '₦0.00'}
+                                          </td>
+                                          <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap">
+                                            {opt.expected_profit !== null && opt.expected_profit !== undefined ? (
+                                              <span
+                                                className={`font-bold ${
+                                                  optLoss
+                                                    ? 'text-red-600 dark:text-red-400'
+                                                    : opt.expected_profit > 0
+                                                    ? 'text-emerald-700 dark:text-emerald-300'
+                                                    : 'text-slate-500'
+                                                }`}
+                                              >
+                                                {opt.expected_profit > 0 ? '+' : ''}
+                                                {formatCurrency(opt.expected_profit)}
+                                              </span>
+                                            ) : (
+                                              <span className="text-slate-400">—</span>
+                                            )}
+                                          </td>
+                                          <td className="py-2 px-2 whitespace-nowrap">
+                                            <span
+                                              className={`inline-flex px-1.5 py-0.5 rounded text-[9px] font-bold border ${
+                                                opt.sync_status === 'verified'
+                                                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                                                  : opt.sync_status === 'mismatch'
+                                                  ? 'bg-red-600 text-white border-red-700'
+                                                  : opt.sync_status === 'documentation_only'
+                                                  ? 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30'
+                                                  : opt.sync_status === 'not_supported'
+                                                  ? 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700'
+                                                  : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                                              }`}
+                                            >
+                                              {opt.sync_status.replace(/_/g, ' ').toUpperCase()}
+                                            </span>
+                                            <span className="block text-[9px] text-slate-400 mt-0.5">
+                                              {opt.price_source.replace(/_/g, ' ')}
+                                            </span>
+                                          </td>
+                                          <td className="py-2 px-3 text-right whitespace-nowrap">
+                                            <button
+                                              type="button"
+                                              onClick={() => openEditOptionModal(opt)}
+                                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-blue-100 dark:bg-slate-800 dark:hover:bg-blue-900/40 text-slate-700 dark:text-slate-200 text-[10px] font-semibold transition"
+                                            >
+                                              <Edit3 className="w-3 h-3" />
+                                              Edit
+                                            </button>
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  });
+                })()}
               </tbody>
             </table>
           </div>
@@ -1648,6 +2256,116 @@ export function ManualProviderCostManagement() {
                     <ArrowUpDown className="w-3.5 h-3.5" />
                   )}
                   <span>Confirm Route Switch</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 3: Edit Individual Option Price */}
+      {editingOption && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+              <div>
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Edit Option Price
+                </h4>
+                <p className="text-[11px] font-mono text-slate-500">
+                  {editingOption.provider_id} &bull; {editingOption.service_key} &bull;{' '}
+                  {editingOption.option_group}={editingOption.option_key}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingOption(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={e => void handleSaveOptionPrice(e)} className="p-5 space-y-4">
+              {optModalError && (
+                <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-700 dark:text-red-300">
+                  {optModalError}
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-3 text-[11px]">
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <p className="text-slate-500">Live API Price</p>
+                  <p className="font-bold text-slate-900 dark:text-white">
+                    {formatCurrency(editingOption.provider_api_price)}
+                  </p>
+                </div>
+                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <p className="text-slate-500">Documented Price</p>
+                  <p className="font-bold text-slate-900 dark:text-white">
+                    {formatCurrency(editingOption.documented_price)}
+                  </p>
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Wholesale Cost (NGN)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={optWholesaleInput}
+                  onChange={e => setOptWholesaleInput(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white"
+                  placeholder="Leave blank if unavailable"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Customer Price Override (NGN)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={optSellInput}
+                  onChange={e => setOptSellInput(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white"
+                  placeholder="Blank clears override"
+                />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Setting an override preserves this retail price across future automated price syncs.
+                </p>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Audit Notes
+                </label>
+                <textarea
+                  rows={2}
+                  value={optNotesInput}
+                  onChange={e => setOptNotesInput(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setEditingOption(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingOpt}
+                  className="px-4 py-2 rounded-xl bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-2 transition"
+                >
+                  {savingOpt ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5" />
+                  )}
+                  <span>Save Option Price</span>
                 </button>
               </div>
             </form>

@@ -1733,6 +1733,74 @@ export const hacosApi = {
     return hacosRequest(`/api/v1/knowledge/public${qs ? `?${qs}` : ''}`);
   },
 
+  // ---- HOCOS OPERATIONAL MEMORY, RUNBOOKS & AI-INDEPENDENT WORKFLOWS ----
+  getOpsMemoryOverview(): Promise<any> {
+    return hacosRequest('/api/v1/hacos/knowledge/ops-memory/overview');
+  },
+
+  searchOpsMemory(payload: {
+    q?: string;
+    department?: string;
+    category?: string;
+    status?: string;
+    limit?: number;
+  }): Promise<any> {
+    return hacosRequest('/api/v1/hacos/knowledge/ops-memory/search', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    });
+  },
+
+  listOpsRunbooks(filters?: {
+    department?: string;
+    category?: string;
+    q?: string;
+  }): Promise<any> {
+    const p = new URLSearchParams();
+    if (filters?.department?.trim()) p.set('department', filters.department.trim());
+    if (filters?.category?.trim()) p.set('category', filters.category.trim());
+    if (filters?.q?.trim()) p.set('q', filters.q.trim());
+    const qs = p.toString();
+    return hacosRequest(`/api/v1/hacos/knowledge/runbooks${qs ? `?${qs}` : ''}`);
+  },
+
+  getOpsRunbook(code: string): Promise<any> {
+    return hacosRequest(`/api/v1/hacos/knowledge/runbooks/${encodeURIComponent(code)}`);
+  },
+
+  listOpsWorkflows(): Promise<any> {
+    return hacosRequest('/api/v1/hacos/knowledge/workflows');
+  },
+
+  executeOpsWorkflow(
+    code: string,
+    payload?: {
+      mode?: 'AI_INDEPENDENT' | 'AI_ASSISTED';
+      inputs?: Record<string, any>;
+    }
+  ): Promise<any> {
+    return hacosRequest(`/api/v1/hacos/knowledge/workflows/${encodeURIComponent(code)}/execute`, {
+      method: 'POST',
+      body: JSON.stringify(payload || { mode: 'AI_INDEPENDENT', inputs: {} }),
+    });
+  },
+
+  getOpsWorkflowExecutions(limit = 30): Promise<any> {
+    return hacosRequest(`/api/v1/hacos/knowledge/workflows/executions?limit=${encodeURIComponent(String(limit))}`);
+  },
+
+  scanOpsMemoryStaleness(): Promise<any> {
+    return hacosRequest('/api/v1/hacos/knowledge/ops-memory/staleness-scan', {
+      method: 'POST',
+    });
+  },
+
+  syncOpsMemory(): Promise<any> {
+    return hacosRequest('/api/v1/hacos/knowledge/ops-memory/sync', {
+      method: 'POST',
+    });
+  },
+
   // ---- PHASE I — CHIEF OF STAFF & CEO COMMAND CENTRE ----
   getCommandCentreOverview(): Promise<HacosCommandCentreOverviewResponse> {
     return hacosRequest<HacosCommandCentreOverviewResponse>('/api/v1/hacos/command-centre/overview');

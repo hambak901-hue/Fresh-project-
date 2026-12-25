@@ -341,6 +341,50 @@ class HambakManualController
         Response::success($result, 'External provider price audit completed (read-only).');
     }
 
+    /**
+     * PUT /api/admin/provider-price-audit/options/:id
+     */
+    public function updateProviderOptionPrice(Request $request, array $params): void
+    {
+        $actor = Auth::requirePermission($request, 'routing_config');
+        $id = trim((string)($params['id'] ?? ''));
+        $body = $request->getBody();
+        $res = \HambakTech\Services\ProviderOptionPriceService::updateOptionPrice(
+            $this->db,
+            $id,
+            is_array($body) ? $body : [],
+            $actor,
+            Security::resolveClientIp()
+        );
+        if (empty($res['ok'])) {
+            Response::error((string)($res['message'] ?? 'Unable to update option price.'), (int)($res['code'] ?? 422));
+            return;
+        }
+        $audit = new ManualCostAndAuditService($this->db);
+        Response::success($audit->getProviderPriceAudit(), (string)($res['message'] ?? 'Option price updated.'));
+    }
+
+    /**
+     * GET /api/admin/routing/intelligence
+     */
+    public function routingIntelligence(Request $request): void
+    {
+        Auth::requirePermission($request, 'routing_config');
+        Response::success(\HambakTech\Services\IntelligentRoutingService::getAdminRoutingOverview($this->db, false));
+    }
+
+    /**
+     * POST /api/admin/routing/intelligence/refresh
+     */
+    public function refreshRoutingIntelligence(Request $request): void
+    {
+        Auth::requirePermission($request, 'routing_config');
+        Response::success(
+            \HambakTech\Services\IntelligentRoutingService::getAdminRoutingOverview($this->db, true),
+            'Provider health and balance statuses refreshed.'
+        );
+    }
+
     // =========================================================================
     // B. HAMBAK MANUAL FULFILMENT DESK (PHASE 5B GRANULAR RBAC)
     // =========================================================================

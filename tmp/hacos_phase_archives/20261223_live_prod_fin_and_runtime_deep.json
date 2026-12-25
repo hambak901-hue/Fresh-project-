@@ -1,0 +1,729 @@
+{
+  "Wallet_cols": [
+    "id",
+    "userId",
+    "currency",
+    "availableBalanceKobo",
+    "ledgerBalanceKobo",
+    "isSuspended",
+    "dailySpendLimitKobo",
+    "createdAt",
+    "updatedAt",
+    "balanceKobo",
+    "isLocked"
+  ],
+  "Wallet_summary": {
+    "rows_cnt": 142
+  },
+  "LedgerEntry_cols": [
+    "id",
+    "walletId",
+    "amountKobo",
+    "balanceBeforeKobo",
+    "balanceAfterKobo",
+    "entryType",
+    "category",
+    "reference",
+    "idempotencyKey",
+    "narration",
+    "authorizedBy",
+    "status",
+    "createdAt"
+  ],
+  "LedgerEntry_summary": {
+    "__err": "SQLSTATE[42S22]: Column not found: 1054 Unknown column 'type' in 'field list'"
+  },
+  "wallet_ledger_cols": [
+    "id",
+    "wallet_id",
+    "user_id",
+    "entry_type",
+    "amount",
+    "balance_before",
+    "balance_after",
+    "reference",
+    "category",
+    "description",
+    "created_at"
+  ],
+  "wallet_ledger_summary": [
+    {
+      "entry_type": "CREDIT",
+      "c": 86,
+      "sum_amt": "38394.70",
+      "min_dt": "2026-11-10 19:27:07",
+      "max_dt": "2026-12-22 13:44:03"
+    },
+    {
+      "entry_type": "DEBIT",
+      "c": 143,
+      "sum_amt": "113370.55",
+      "min_dt": "2026-11-10 19:27:07",
+      "max_dt": "2026-12-22 16:52:44"
+    }
+  ],
+  "wallet_ledger_recon": {
+    "__err": "SQLSTATE[42S22]: Column not found: 1054 Unknown column 'direction' in 'field list'"
+  },
+  "wallet_ledger_per_wallet_mismatch": {
+    "wallets_checked": 15,
+    "mismatch_cnt": "0",
+    "total_diff": "0.00"
+  },
+  "wallets_with_zero_ledger_rows": {
+    "c": 40,
+    "sum_bal": "0.00"
+  },
+  "wallets_with_ledger_rows": {
+    "c": 15,
+    "sum_bal": "438377.65"
+  },
+  "wallets_positive_breakdown": [
+    {
+      "role": "superadmin",
+      "cnt": 2,
+      "total_ngn": "424191.95"
+    },
+    {
+      "role": "student",
+      "cnt": 1,
+      "total_ngn": "8620.50"
+    },
+    {
+      "role": "admin",
+      "cnt": 1,
+      "total_ngn": "3150.00"
+    },
+    {
+      "role": "customer",
+      "cnt": 9,
+      "total_ngn": "1310.20"
+    },
+    {
+      "role": "manager",
+      "cnt": 1,
+      "total_ngn": "1105.00"
+    }
+  ],
+  "admin_ops_wallets_cols": [
+    "id",
+    "user_id",
+    "wallet_code",
+    "balance",
+    "total_approved_funding",
+    "total_expenditure",
+    "total_refunded",
+    "currency",
+    "status",
+    "ledger_version",
+    "created_at",
+    "updated_at"
+  ],
+  "admin_ops_wallets_summary": [
+    {
+      "id": "26be8d76-d32f-478f-91f5-88b3d3a108f7",
+      "user_id": "usr_superadmin",
+      "wallet_code": "OPS-AEF7C35C",
+      "balance": "0.00",
+      "total_approved_funding": "0.00",
+      "total_expenditure": "0.00",
+      "total_refunded": "0.00",
+      "currency": "NGN",
+      "status": "active",
+      "ledger_version": 0,
+      "created_at": "2026-12-13 23:14:09",
+      "updated_at": "2026-12-13 23:14:09"
+    },
+    {
+      "id": "4567602b-b927-4ccd-99f1-4050e34da646",
+      "user_id": "61fde57f-9cbb-4533-a5ea-095599f38231",
+      "wallet_code": "OPS-751FBF69",
+      "balance": "3202.50",
+      "total_approved_funding": "55967.00",
+      "total_expenditure": "64749.50",
+      "total_refunded": "11985.00",
+      "currency": "NGN",
+      "status": "active",
+      "ledger_version": 139,
+      "created_at": "2026-12-14 10:59:20",
+      "updated_at": "2026-12-23 17:37:53"
+    },
+    {
+      "id": "4a18a73a-8220-414c-b10d-217460911b92",
+      "user_id": "usr-4165d21d74adc6f334addfa4787a183e",
+      "wallet_code": "OPS-7FDE894B",
+      "balance": "4900.00",
+      "total_approved_funding": "5550.00",
+      "total_expenditure": "735.00",
+      "total_refunded": "85.00",
+      "currency": "NGN",
+      "status": "active",
+      "ledger_version": 7,
+      "created_at": "2026-12-13 23:01:41",
+      "updated_at": "2026-12-18 22:33:34"
+    }
+  ],
+  "admin_ops_ledger_cols": [
+    "id",
+    "wallet_id",
+    "user_id",
+    "entry_type",
+    "amount",
+    "balance_before",
+    "balance_after",
+    "reference",
+    "idempotency_key",
+    "category",
+    "execution_context",
+    "provider_id",
+    "service_key",
+    "actor_user_id",
+    "funding_request_id",
+    "ops_tx_id",
+    "description",
+    "metadata",
+    "created_at"
+  ],
+  "admin_ops_ledger_summary": [
+    {
+      "entry_type": "CREDIT",
+      "c": 15,
+      "sum_amt": "61517.00",
+      "min_dt": "2026-12-13 23:16:23",
+      "max_dt": "2026-12-20 10:12:27"
+    },
+    {
+      "entry_type": "DEBIT",
+      "c": 95,
+      "sum_amt": "65484.50",
+      "min_dt": "2026-12-14 20:48:16",
+      "max_dt": "2026-12-23 17:37:43"
+    },
+    {
+      "entry_type": "REFUND",
+      "c": 36,
+      "sum_amt": "12070.00",
+      "min_dt": "2026-12-14 20:49:28",
+      "max_dt": "2026-12-23 17:37:54"
+    }
+  ],
+  "sched_cols": [
+    "id",
+    "schedule_code",
+    "name",
+    "schedule_kind",
+    "target_id",
+    "department_code",
+    "country_code",
+    "cadence",
+    "cron_expression",
+    "timezone",
+    "run_hour",
+    "run_minute",
+    "day_of_week",
+    "day_of_month",
+    "interval_minutes",
+    "missed_job_policy",
+    "missed_runs_recovered",
+    "last_period_window_key",
+    "last_run_at_utc",
+    "next_run_at_utc",
+    "status",
+    "created_by_user_id",
+    "created_at",
+    "updated_at"
+  ],
+  "schedules": [
+    {
+      "id": "has_exec_0800",
+      "schedule_code": "SCHED_EXEC_0800_WAT",
+      "name": "08:00 WAT Executive Daily Digest",
+      "schedule_kind": "report_generation",
+      "target_id": "hrd_exec_daily",
+      "department_code": "EXEC",
+      "country_code": "NG",
+      "cadence": "daily",
+      "cron_expression": "0 8 * * *",
+      "timezone": "Africa/Lagos",
+      "run_hour": 8,
+      "run_minute": 0,
+      "day_of_week": null,
+      "day_of_month": null,
+      "interval_minutes": null,
+      "missed_job_policy": "run_once_catchup",
+      "missed_runs_recovered": 7,
+      "last_period_window_key": "2026-12-24",
+      "last_run_at_utc": "2026-12-24 07:00:26",
+      "next_run_at_utc": "2026-12-25 07:00:00",
+      "status": "active",
+      "created_by_user_id": null,
+      "created_at": "2026-12-14 03:19:42",
+      "updated_at": "2026-12-24 07:00:26"
+    },
+    {
+      "id": "has_fin_mon",
+      "schedule_code": "SCHED_FIN_MON_0800",
+      "name": "Monday 08:00 WAT Finance Audit Snapshot",
+      "schedule_kind": "report_generation",
+      "target_id": "hrd_fin_weekly",
+      "department_code": "FIN",
+      "country_code": "NG",
+      "cadence": "weekly",
+      "cron_expression": "0 8 * * 1",
+      "timezone": "Africa/Lagos",
+      "run_hour": 8,
+      "run_minute": 0,
+      "day_of_week": 1,
+      "day_of_month": null,
+      "interval_minutes": null,
+      "missed_job_policy": "run_once_catchup",
+      "missed_runs_recovered": 1,
+      "last_period_window_key": "2026-W52",
+      "last_run_at_utc": "2026-12-21 07:00:06",
+      "next_run_at_utc": "2026-12-28 07:00:00",
+      "status": "active",
+      "created_by_user_id": null,
+      "created_at": "2026-12-14 03:19:42",
+      "updated_at": "2026-12-21 07:00:06"
+    },
+    {
+      "id": "has_ops_monthly",
+      "schedule_code": "SCHED_OPS_MONTHLY_SLA",
+      "name": "Monthly 08:00 WAT Operations SLA Report",
+      "schedule_kind": "report_generation",
+      "target_id": "hrd_ops_monthly",
+      "department_code": "OPS",
+      "country_code": "NG",
+      "cadence": "monthly",
+      "cron_expression": "0 8 1 * *",
+      "timezone": "Africa/Lagos",
+      "run_hour": 8,
+      "run_minute": 0,
+      "day_of_week": null,
+      "day_of_month": 1,
+      "interval_minutes": null,
+      "missed_job_policy": "run_once_catchup",
+      "missed_runs_recovered": 0,
+      "last_period_window_key": null,
+      "last_run_at_utc": null,
+      "next_run_at_utc": "2027-01-01 07:00:00",
+      "status": "active",
+      "created_by_user_id": null,
+      "created_at": "2026-12-23 06:33:46",
+      "updated_at": "2026-12-23 06:33:46"
+    }
+  ],
+  "ai_runs_cols": [
+    "id",
+    "run_code",
+    "ai_employee_id",
+    "department_code",
+    "country_code",
+    "initiated_by_user_id",
+    "provider_id",
+    "model_id",
+    "approval_id",
+    "task_title",
+    "input_summary",
+    "output_summary",
+    "status",
+    "steps_taken",
+    "tool_calls_count",
+    "tokens_used",
+    "estimated_cost_usd",
+    "actual_cost_usd",
+    "duration_ms",
+    "error_code",
+    "error_message",
+    "started_at",
+    "finished_at",
+    "created_at"
+  ],
+  "ai_runs_running": {
+    "c": 10,
+    "oldest": "2026-12-23 13:18:57",
+    "newest": "2026-12-23 15:36:44"
+  },
+  "providers_keys_present": [
+    {
+      "Field": "id",
+      "Type": "varchar(36)",
+      "Null": "NO",
+      "Key": "PRI",
+      "Default": null,
+      "Extra": ""
+    },
+    {
+      "Field": "provider_code",
+      "Type": "varchar(48)",
+      "Null": "NO",
+      "Key": "UNI",
+      "Default": null,
+      "Extra": ""
+    },
+    {
+      "Field": "display_name",
+      "Type": "varchar(120)",
+      "Null": "NO",
+      "Key": "",
+      "Default": null,
+      "Extra": ""
+    },
+    {
+      "Field": "vendor_type",
+      "Type": "varchar(48)",
+      "Null": "NO",
+      "Key": "",
+      "Default": "custom_http",
+      "Extra": ""
+    },
+    {
+      "Field": "base_url",
+      "Type": "varchar(255)",
+      "Null": "NO",
+      "Key": "",
+      "Default": null,
+      "Extra": ""
+    },
+    {
+      "Field": "auth_mode",
+      "Type": "enum('bearer','header_key','query_key','none')",
+      "Null": "NO",
+      "Key": "",
+      "Default": "bearer",
+      "Extra": ""
+    },
+    {
+      "Field": "auth_header_name",
+      "Type": "varchar(64)",
+      "Null": "YES",
+      "Key": "",
+      "Default": null,
+      "Extra": ""
+    },
+    {
+      "Field": "api_key_encrypted",
+      "Type": "text",
+      "Null": "YES",
+      "Key": "",
+      "Default": null,
+      "Extra": ""
+    },
+    {
+      "Field": "key_version",
+      "Type": "int",
+      "Null": "NO",
+      "Key": "",
+      "Default": "1",
+      "Extra": ""
+    },
+    {
+      "Field": "key_fingerprint",
+      "Type": "char(64)",
+      "Null": "YES",
+      "Key": "",
+      "Default": null,
+      "Extra": ""
+    },
+    {
+      "Field": "secret_masked",
+      "Type": "varchar(64)",
+      "Null": "YES",
+      "Key": "",
+      "Default": null,
+      "Extra": ""
+    },
+    {
+      "Field": "modalities_json",
+      "Type": "json",
+      "Null": "NO",
+      "Key": "",
+      "Default": null,
+      "Extra": ""
+    },
+    {
+      "Field": "rpm_limit",
+      "Type": "int",
+      "Null": "NO",
+      "Key": "",
+      "Default": "60",
+      "Extra": ""
+    },
+    {
+      "Field": "tpm_limit",
+      "Type": "int",
+      "Null": "NO",
+      "Key": "",
+      "Default": "120000",
+      "Extra": ""
+    },
+    {
+      "Field": "timeout_sec",
+      "Type": "int",
+      "Null": "NO",
+      "Key": "",
+      "Default": "30",
+      "Extra": ""
+    },
+    {
+      "Field": "data_retention_policy",
+      "Type": "varchar(160)",
+      "Null": "NO",
+      "Key": "",
+      "Default": "Zero training retention",
+      "Extra": ""
+    },
+    {
+      "Field": "health_status",
+      "Type": "enum('unknown','healthy','degraded','unhealthy')",
+      "Null": "NO",
+      "Key": "",
+      "Default": "unknown",
+      "Extra": ""
+    },
+    {
+      "Field": "last_health_check_at",
+      "Type": "datetime",
+      "Null": "YES",
+      "Key": "",
+      "Default": null,
+      "Extra": ""
+    },
+    {
+      "Field": "last_health_message",
+      "Type": "varchar(255)",
+      "Null": "YES",
+      "Key": "",
+      "Default": null,
+      "Extra": ""
+    },
+    {
+      "Field": "status",
+      "Type": "enum('active','paused','disabled')",
+      "Null": "NO",
+      "Key": "MUL",
+      "Default": "active",
+      "Extra": ""
+    },
+    {
+      "Field": "created_by_user_id",
+      "Type": "varchar(36)",
+      "Null": "YES",
+      "Key": "",
+      "Default": null,
+      "Extra": ""
+    },
+    {
+      "Field": "created_at",
+      "Type": "timestamp",
+      "Null": "NO",
+      "Key": "",
+      "Default": "CURRENT_TIMESTAMP",
+      "Extra": "DEFAULT_GENERATED"
+    },
+    {
+      "Field": "updated_at",
+      "Type": "timestamp",
+      "Null": "NO",
+      "Key": "",
+      "Default": "CURRENT_TIMESTAMP",
+      "Extra": "DEFAULT_GENERATED on update CURRENT_TIMESTAMP"
+    }
+  ],
+  "ai_heads_list": [
+    {
+      "department_code": "ACAD",
+      "employee_code": "AIE-ACAD-MGR",
+      "display_name": "Academy Manager AI",
+      "status": "active"
+    },
+    {
+      "department_code": "API",
+      "employee_code": "AIE-API-MGR",
+      "display_name": "API Operations Manager AI",
+      "status": "active"
+    },
+    {
+      "department_code": "COMP",
+      "employee_code": "AIE-COMP-MGR",
+      "display_name": "Compliance Manager AI",
+      "status": "active"
+    },
+    {
+      "department_code": "CS",
+      "employee_code": "AIE-CS-MGR",
+      "display_name": "Customer Service Manager AI",
+      "status": "active"
+    },
+    {
+      "department_code": "DES",
+      "employee_code": "AIE-DES-DIR",
+      "display_name": "Creative Director AI",
+      "status": "active"
+    },
+    {
+      "department_code": "DEV",
+      "employee_code": "AIDEV",
+      "display_name": "MR CRIS",
+      "status": "active"
+    },
+    {
+      "department_code": "EXEC",
+      "employee_code": "AIE-EXEC-COS",
+      "display_name": "Hambak AI Chief of Staff",
+      "status": "active"
+    },
+    {
+      "department_code": "FIN",
+      "employee_code": "AIE-FIN-MGR",
+      "display_name": "Finance Manager AI",
+      "status": "active"
+    },
+    {
+      "department_code": "HR",
+      "employee_code": "AIE-HR-MGR",
+      "display_name": "HR Manager AI",
+      "status": "active"
+    },
+    {
+      "department_code": "MKT",
+      "employee_code": "AIE-MKT-MGR",
+      "display_name": "Marketing Manager AI",
+      "status": "active"
+    },
+    {
+      "department_code": "OPS",
+      "employee_code": "AIE-OPS-MGR",
+      "display_name": "Operations Manager AI",
+      "status": "active"
+    },
+    {
+      "department_code": "SALES",
+      "employee_code": "AIE-SALES-MGR",
+      "display_name": "Sales Manager AI",
+      "status": "active"
+    },
+    {
+      "department_code": "TECH",
+      "employee_code": "AIE-TECH-MGR",
+      "display_name": "Infrastructure Manager AI",
+      "status": "active"
+    }
+  ],
+  "dept_tasks_stale_breakdown": [
+    {
+      "department_code": "OPS",
+      "stale_cnt": 1,
+      "oldest": "2026-12-19 06:58:04"
+    },
+    {
+      "department_code": "ACAD",
+      "stale_cnt": 1,
+      "oldest": "2026-12-19 06:58:22"
+    },
+    {
+      "department_code": "CS",
+      "stale_cnt": 1,
+      "oldest": "2026-12-19 06:58:04"
+    },
+    {
+      "department_code": "DES",
+      "stale_cnt": 1,
+      "oldest": "2026-12-19 06:58:22"
+    },
+    {
+      "department_code": "DEV",
+      "stale_cnt": 1,
+      "oldest": "2026-12-19 06:58:04"
+    },
+    {
+      "department_code": "SALES",
+      "stale_cnt": 1,
+      "oldest": "2026-12-19 06:58:22"
+    },
+    {
+      "department_code": "COMP",
+      "stale_cnt": 1,
+      "oldest": "2026-12-19 06:58:04"
+    },
+    {
+      "department_code": "API",
+      "stale_cnt": 1,
+      "oldest": "2026-12-19 06:58:22"
+    },
+    {
+      "department_code": "HR",
+      "stale_cnt": 1,
+      "oldest": "2026-12-19 06:58:22"
+    },
+    {
+      "department_code": "FIN",
+      "stale_cnt": 1,
+      "oldest": "2026-12-19 06:58:05"
+    },
+    {
+      "department_code": "MKT",
+      "stale_cnt": 1,
+      "oldest": "2026-12-19 06:58:22"
+    },
+    {
+      "department_code": "TECH",
+      "stale_cnt": 1,
+      "oldest": "2026-12-19 06:58:21"
+    }
+  ],
+  "dept_tasks_sample_open_blocked": [
+    {
+      "status": "open",
+      "c": 18,
+      "credit_note_hits": null,
+      "gov_note_hits": null
+    },
+    {
+      "status": "in_progress",
+      "c": 12,
+      "credit_note_hits": "0",
+      "gov_note_hits": "0"
+    },
+    {
+      "status": "blocked",
+      "c": 15,
+      "credit_note_hits": "1",
+      "gov_note_hits": "0"
+    },
+    {
+      "status": "awaiting_approval",
+      "c": 14,
+      "credit_note_hits": "2",
+      "gov_note_hits": "0"
+    },
+    {
+      "status": "completed",
+      "c": 39,
+      "credit_note_hits": "5",
+      "gov_note_hits": "0"
+    }
+  ],
+  "operational_readiness_audit": [
+    {
+      "setting_key": "hacos_cron_worker_heartbeat",
+      "updated_at": "2026-12-24 07:30:26",
+      "val": "{\"last_tick_at_utc\":\"2026-12-24T07:30:26+00:00\",\"last_tick_epoch\":1798097426,\"sapi\":\"cli\",\"cron_worker_enabled\":true,\"worker_script\":\"hacos_worker.php\"}"
+    },
+    {
+      "setting_key": "hacos_feature_flags",
+      "updated_at": "2026-12-17 15:10:11",
+      "val": "{\"hacos_master_enabled\":true,\"phase\":\"Phases C\u2013N \u2014 Complete HACOS Executive Operating System & Operations Suite\",\"subsections\":{\"overview\":true,\"organization\":true,\"identity\":true,\"ai_employees\":true,\"ai_providers\":true,\"ai_tools\":true,\"approvals\":true,\"budgets_usage\":true,\"commercial_admin\":true,\"developer_workforce\":true,\"knowledge\":true,\"command_centre\":true,\"tasks_projects\":true,\"department_wo"
+    },
+    {
+      "setting_key": "hacos_kb_autosync_state",
+      "updated_at": "2026-12-24 07:30:30",
+      "val": "{\"last_run_at_utc\":\"2026-12-24T07:30:30+00:00\",\"docs_dir_found\":true,\"files_scanned\":40,\"combined_checksum\":\"dfa3b4a85f454f8c4c9a2b2dcbc5037010cdb801a32fe6f912608b8cd160650c\",\"live_fingerprint\":\"908a8ffcb48dec7fe742b19b438e976382d53cd3c51a9703bbe4157a5c090f84\",\"status\":\"unchanged_skipped\",\"created\":0,\"updated\":0,\"dept_realigned\":0,\"skipped\":40,\"chunks_written\":0,\"duration_ms\":3025,\"dept_coverage\":"
+    },
+    {
+      "setting_key": "hacos_schema_sync_version",
+      "updated_at": "2026-12-19 03:19:53",
+      "val": "2026_12_phase_5a_api_ops_v1"
+    }
+  ]
+}

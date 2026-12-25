@@ -473,6 +473,19 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         }
 
         $resolvedEndpoint = $this->resolveEndpoint($endpoint, $payload);
+        if ($resolvedEndpoint === '/expresspersonalization/' && (float)(self::SERVICE_COSTS['/expresspersonalization/'] ?? 0.0) <= 0.0) {
+            return [
+                'status' => 'failed',
+                'success' => false,
+                'accepted' => false,
+                'pending' => false,
+                'pre_acceptance_failure' => true,
+                'confirmed_no_charge' => true,
+                'code' => 503,
+                'message' => 'Express Personalisation is not in the supplied OpenAPI docs and remains inactive until endpoint and wholesale cost are confirmed.',
+                'reference' => $reference,
+            ];
+        }
         $requestBody = $this->buildPayload($resolvedEndpoint, $payload);
 
         $validationError = $this->validateRequestPayload($resolvedEndpoint, $requestBody);
@@ -858,6 +871,19 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         }
 
         $resolvedEndpoint = $this->resolveEndpoint((string)($endpointOverride ?: $spec['endpoint']), array_merge($fields, ['service_key' => $sk]));
+        if ((!empty($spec['unconfirmed']) || $resolvedEndpoint === '/expresspersonalization/') && (float)($spec['wholesale_cost'] ?? 0.0) <= 0.0) {
+            return [
+                'success' => false,
+                'accepted' => false,
+                'pending' => false,
+                'pre_acceptance_failure' => true,
+                'confirmed_no_charge' => true,
+                'status' => 'failed',
+                'code' => 503,
+                'message' => 'Express Personalisation is not in the supplied OpenAPI docs and remains inactive until endpoint and wholesale cost are confirmed.',
+                'reference' => $ref,
+            ];
+        }
         $requestBody = $this->buildPayload($resolvedEndpoint, $fields);
 
         $validationError = $this->validateRequestPayload($resolvedEndpoint, $requestBody);
@@ -1575,7 +1601,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             '/ipe/', '/ipe/ipe-webhook.php', '/personalization/', '/expresspersonalization/', '/personalization/personalization_check.php' => [
                 'tracking_id' => trim((string)($payload['tracking_id'] ?? $payload['ticket_id'] ?? $payload['reference'] ?? '')),
             ],
-            '/validation/', '/validation/check.php', '/validation/val-webhook.php' => [
+            '/validation/', '/validation/check.php' => [
                 'nin' => $cleanDigits($payload['nin'] ?? $payload['number'] ?? $payload['search_value'] ?? ''),
             ],
             default => [
@@ -1602,7 +1628,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             )
                 ? null
                 : 'A single valid tracking ID (1–20 alphanumeric characters) is required per upstream request.',
-            '/validation/', '/validation/check.php', '/validation/val-webhook.php' => strlen((string)($body['nin'] ?? '')) === 11
+            '/validation/', '/validation/check.php' => strlen((string)($body['nin'] ?? '')) === 11
                 ? null
                 : 'A valid 11-digit NIN is required.',
             default => null,
