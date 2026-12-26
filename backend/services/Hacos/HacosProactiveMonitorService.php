@@ -457,30 +457,50 @@ class HacosProactiveMonitorService
             if (is_file($errLogPath) && is_readable($errLogPath)) {
                 $tail = self::readFileTail($errLogPath, 200);
                 $conn1203 = 0;
+                $conn1040 = 0;
                 $phpFatals = 0;
+                $latestConnTs = 0;
+                $latestFatalTs = 0;
                 $cutoff = time() - (48 * 3600);
                 foreach ($tail as $line) {
+                    $entryTs = null;
                     if (preg_match('/^\[([^\]]+)\]/', $line, $m)) {
                         $ts = strtotime($m[1]);
-                        if ($ts !== false && $ts < $cutoff) {
-                            continue;
+                        if ($ts !== false) {
+                            $entryTs = $ts;
+                            if ($ts < $cutoff) {
+                                continue;
+                            }
                         }
                     }
-                    if (stripos($line, 'max_user_connections') !== false) {
+                    if (stripos($line, 'max_user_connections') !== false || stripos($line, '[1203]') !== false) {
                         $conn1203++;
+                        if ($entryTs !== null && $entryTs > $latestConnTs) {
+                            $latestConnTs = $entryTs;
+                        }
+                    }
+                    if (stripos($line, 'too many connections') !== false || stripos($line, '[1040]') !== false) {
+                        $conn1040++;
+                        if ($entryTs !== null && $entryTs > $latestConnTs) {
+                            $latestConnTs = $entryTs;
+                        }
                     }
                     if (stripos($line, 'PHP Fatal error') !== false && stripos($line, '_tmp_') === false && stripos($line, '_cos_probe') === false) {
                         $phpFatals++;
+                        if ($entryTs !== null && $entryTs > $latestFatalTs) {
+                            $latestFatalTs = $entryTs;
+                        }
                     }
                 }
-                if ($conn1203 > 0) {
+                if ($conn1203 > 0 || $conn1040 > 0) {
+                    $latestConnStr = $latestConnTs > 0 ? (gmdate('Y-m-d H:i:s', $latestConnTs) . ' UTC') : 'unknown';
                     $findings[] = [
                         'code' => 'MON-TECH-MYSQL-1203',
                         'source' => 'proactive_infra_monitor',
                         'dept' => 'TECH',
                         'severity' => 'critical',
-                        'title' => sprintf('MySQL max_user_connections (1203): %d occurrences in last 48h', $conn1203),
-                        'details' => 'Shared hosting connection ceiling (15 user connections) was hit repeatedly. Review cron overlap, persistent connections, and hosting limit upgrade.',
+                        'title' => sprintf('MySQL connection exhaustion in last 48h (1203: %d, 1040: %d)', $conn1203, $conn1040),
+                        'details' => sprintf('Latest match: %s (snapshot: %s UTC). Review cron overlap, retry/backoff deployment in config/database.php, and hosting connection ceiling.', $latestConnStr, gmdate('Y-m-d H:i:s')),
                         'incident_component' => 'mysql_pool',
                         'security_event' => 'infra_availability',
                     ];
@@ -488,13 +508,14 @@ class HacosProactiveMonitorService
                     self::resolveStaleAlert($db, 'MON-TECH-MYSQL-1203');
                 }
                 if ($phpFatals > 0) {
+                    $latestFatalStr = $latestFatalTs > 0 ? (gmdate('Y-m-d H:i:s', $latestFatalTs) . ' UTC') : 'unknown';
                     $findings[] = [
                         'code' => 'MON-DEV-PHP-FATALS',
                         'source' => 'proactive_infra_monitor',
                         'dept' => 'DEV',
                         'severity' => 'high',
                         'title' => sprintf('%d PHP Fatal error(s) logged in last 48h', $phpFatals),
-                        'details' => 'Inspect api/error_log tail for production fatal signatures and verify deployed patches.',
+                        'details' => sprintf('Latest fatal: %s (snapshot: %s UTC). Inspect api/error_log tail via HacosForensicLogAnalyzer and verify deployed patches.', $latestFatalStr, gmdate('Y-m-d H:i:s')),
                         'incident_component' => 'php_runtime',
                     ];
                 } else {

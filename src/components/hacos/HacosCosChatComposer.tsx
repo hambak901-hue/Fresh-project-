@@ -13,6 +13,7 @@ import {
   AlertCircle,
   Archive,
   ArrowUp,
+  AudioLines,
   Camera,
   CheckCircle2,
   ChevronDown,
@@ -1229,13 +1230,152 @@ export function HacosCosChatComposer({
         </div>
       )}
 
-      {/* Main Executive Pill Composer — Hardened Against Accidental Page Refresh */}
+      {/* Minimal Single-Row Pill Composer — Hardened Against Accidental Page Refresh */}
       <form
         noValidate
         action="javascript:void(0)"
         onSubmit={e => void handleSubmit(e)}
-        className="rounded-[28px] bg-white dark:bg-[#1e1f22] border border-slate-200 dark:border-[#34363c] shadow-sm transition focus-within:border-slate-400 dark:focus-within:border-[#4c4f57] focus-within:ring-2 focus-within:ring-indigo-500/15"
+        className="rounded-[28px] bg-slate-100 dark:bg-[#1e1f22] border border-slate-200 dark:border-white/10 px-2 py-1.5 flex items-end gap-1.5 shadow-sm transition focus-within:border-slate-400 dark:focus-within:border-white/25"
       >
+        {/* Left: + Attachments & Tools Menu */}
+        <div ref={plusMenuRef} className="relative shrink-0">
+          <button
+            type="button"
+            disabled={sendingChat || isUploading}
+            onClick={() => setShowPlusMenu(v => !v)}
+            aria-label="Open attachments and tools menu"
+            aria-expanded={showPlusMenu}
+            title="Attach photos, documents, video, audio, or link"
+            className={`w-10 h-10 rounded-full flex items-center justify-center transition disabled:opacity-40 ${
+              showPlusMenu || showLinkInput || isRecordingAudio
+                ? 'bg-slate-200 dark:bg-[#34363c] text-slate-900 dark:text-white'
+                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-[#2c2e34]'
+            }`}
+          >
+            <Plus className={`w-5 h-5 transition-transform duration-150 ${showPlusMenu ? 'rotate-45' : ''}`} />
+          </button>
+
+          {showPlusMenu && (
+            <div
+              role="menu"
+              className="absolute bottom-13 left-0 z-30 w-60 rounded-2xl bg-white dark:bg-[#1e1f22] border border-slate-200 dark:border-white/10 shadow-2xl p-1.5 space-y-0.5"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setShowPlusMenu(false);
+                  imageInputRef.current?.click();
+                }}
+                className="w-full min-h-[42px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 text-left text-sm text-slate-800 dark:text-slate-100 flex items-center gap-3"
+              >
+                <ImageIcon className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
+                <span>Photos &amp; Gallery</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setShowPlusMenu(false);
+                  setCameraModalOpen(true);
+                }}
+                className="w-full min-h-[42px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 text-left text-sm text-slate-800 dark:text-slate-100 flex items-center gap-3"
+              >
+                <Camera className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
+                <span>Take Photo</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setShowPlusMenu(false);
+                  docInputRef.current?.click();
+                }}
+                className="w-full min-h-[42px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 text-left text-sm text-slate-800 dark:text-slate-100 flex items-center gap-3"
+              >
+                <Paperclip className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
+                <span>Upload Document</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setShowPlusMenu(false);
+                  videoInputRef.current?.click();
+                }}
+                className="w-full min-h-[42px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 text-left text-sm text-slate-800 dark:text-slate-100 flex items-center gap-3"
+              >
+                <FileVideo className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
+                <span>Attach Video</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setShowPlusMenu(false);
+                  audioInputRef.current?.click();
+                }}
+                className="w-full min-h-[42px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 text-left text-sm text-slate-800 dark:text-slate-100 flex items-center gap-3"
+              >
+                <FileAudio className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
+                <span>Attach Audio File</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setShowPlusMenu(false);
+                  if (isRecordingAudio) {
+                    stopAudioRecording();
+                  } else {
+                    void startAudioRecording();
+                  }
+                }}
+                className="w-full min-h-[42px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 text-left text-sm text-slate-800 dark:text-slate-100 flex items-center gap-3"
+              >
+                <Mic className={`w-4 h-4 shrink-0 ${isRecordingAudio ? 'text-red-500' : 'text-slate-500 dark:text-slate-300'}`} />
+                <span>{isRecordingAudio ? 'Stop Voice Recording' : 'Record Voice Note'}</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setShowPlusMenu(false);
+                  setShowLinkInput(true);
+                }}
+                className="w-full min-h-[42px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 text-left text-sm text-slate-800 dark:text-slate-100 flex items-center gap-3"
+              >
+                <Link2 className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
+                <span>Add Web Link</span>
+              </button>
+              <div className="my-1 border-t border-slate-200 dark:border-white/10" />
+              <div className="px-3 py-1.5 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Language</span>
+                <div className="relative flex items-center">
+                  <select
+                    value={preferredLanguage}
+                    onChange={e => setPreferredLanguage(e.target.value)}
+                    aria-label="Conversation and dictation language"
+                    className="appearance-none bg-slate-100 dark:bg-[#2c2e34] rounded-lg pl-2.5 pr-6 py-1 text-xs font-medium text-slate-800 dark:text-slate-100 focus:outline-none cursor-pointer"
+                  >
+                    {COS_LANGUAGE_OPTIONS.map(opt => (
+                      <option
+                        key={opt.value}
+                        value={opt.value}
+                        className="bg-white dark:bg-[#1e1f22] text-slate-900 dark:text-slate-100"
+                      >
+                        {opt.value === 'auto' ? 'Auto' : opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-3 h-3 text-slate-400 pointer-events-none -ml-4 shrink-0" />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Center: Clean Expanding Input */}
         <textarea
           ref={textareaRef}
           rows={1}
@@ -1243,213 +1383,80 @@ export function HacosCosChatComposer({
           onChange={e => setChatInput(e.target.value)}
           onKeyDown={handleKeyDown}
           disabled={sendingChat}
-          placeholder="Message Chief of Staff..."
-          aria-label="Message Chief of Staff"
-          className="w-full px-5 pt-4 pb-2 bg-transparent border-0 text-[15px] leading-relaxed text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-[#8b8e97] resize-none focus:outline-none min-h-[52px] max-h-[180px]"
+          placeholder="Ask Chief of Staff"
+          aria-label="Ask Chief of Staff"
+          className="flex-1 min-w-0 py-2.5 px-1 bg-transparent border-0 text-[15px] leading-5 text-slate-900 dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-[#8b8e97] resize-none focus:outline-none min-h-[40px] max-h-[160px]"
         />
 
-        <div className="px-2.5 pb-2.5 pt-0.5 flex items-center justify-between gap-2">
-          {/* Left: + Tools & Camera */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <div ref={plusMenuRef} className="relative">
-              <button
-                type="button"
-                disabled={sendingChat || isUploading}
-                onClick={() => setShowPlusMenu(v => !v)}
-                aria-label="Open attachments and tools menu"
-                aria-expanded={showPlusMenu}
-                title="Attach photos, documents, video, audio, or link"
-                className={`w-11 h-11 rounded-full flex items-center justify-center transition disabled:opacity-40 ${
-                  showPlusMenu || showLinkInput || isRecordingAudio
-                    ? 'bg-slate-200 dark:bg-[#3a3d45] text-slate-900 dark:text-white'
-                    : 'bg-slate-100 dark:bg-[#2c2e34] hover:bg-slate-200 dark:hover:bg-[#383b42] text-slate-700 dark:text-slate-200'
-                }`}
-              >
-                <Plus className={`w-5 h-5 transition-transform duration-150 ${showPlusMenu ? 'rotate-45' : ''}`} />
-              </button>
+        {/* Right: Mic Dictation + Blue Circular Action Button */}
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            disabled={sendingChat || requestingMic}
+            onClick={() => (isDictating ? stopDictation() : void startDictation())}
+            aria-label={isDictating ? 'Stop voice dictation' : 'Start voice dictation'}
+            title={
+              speechApiAvailable
+                ? isDictating
+                  ? 'Stop voice dictation'
+                  : `Voice dictation (${currentLangMeta.label})`
+                : 'Dictation unavailable — use voice note'
+            }
+            className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition disabled:opacity-40 ${
+              isDictating
+                ? 'bg-red-600 text-white'
+                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-[#2c2e34]'
+            }`}
+          >
+            {requestingMic ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : isDictating ? (
+              <MicOff className="w-4 h-4" />
+            ) : (
+              <Mic className="w-5 h-5" />
+            )}
+          </button>
 
-              {showPlusMenu && (
-                <div
-                  role="menu"
-                  className="absolute bottom-14 left-0 z-30 w-60 rounded-2xl bg-white dark:bg-[#25272d] border border-slate-200 dark:border-[#3c3f48] shadow-xl p-1.5 space-y-0.5"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setShowPlusMenu(false);
-                      imageInputRef.current?.click();
-                    }}
-                    className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-[#32353d] text-left text-sm text-slate-800 dark:text-slate-100 flex items-center gap-3"
-                  >
-                    <ImageIcon className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
-                    <span>Photos &amp; Gallery</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setShowPlusMenu(false);
-                      setCameraModalOpen(true);
-                    }}
-                    className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-[#32353d] text-left text-sm text-slate-800 dark:text-slate-100 flex items-center gap-3"
-                  >
-                    <Camera className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
-                    <span>Take Photo</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setShowPlusMenu(false);
-                      docInputRef.current?.click();
-                    }}
-                    className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-[#32353d] text-left text-sm text-slate-800 dark:text-slate-100 flex items-center gap-3"
-                  >
-                    <Paperclip className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
-                    <span>Upload Document</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setShowPlusMenu(false);
-                      videoInputRef.current?.click();
-                    }}
-                    className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-[#32353d] text-left text-sm text-slate-800 dark:text-slate-100 flex items-center gap-3"
-                  >
-                    <FileVideo className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
-                    <span>Attach Video</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setShowPlusMenu(false);
-                      audioInputRef.current?.click();
-                    }}
-                    className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-[#32353d] text-left text-sm text-slate-800 dark:text-slate-100 flex items-center gap-3"
-                  >
-                    <FileAudio className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
-                    <span>Attach Audio File</span>
-                  </button>
-                  <div className="my-1 border-t border-slate-100 dark:border-slate-700/70" />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setShowPlusMenu(false);
-                      if (isRecordingAudio) {
-                        stopAudioRecording();
-                      } else {
-                        void startAudioRecording();
-                      }
-                    }}
-                    className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-[#32353d] text-left text-sm text-slate-800 dark:text-slate-100 flex items-center gap-3"
-                  >
-                    <Mic className={`w-4 h-4 shrink-0 ${isRecordingAudio ? 'text-red-500' : 'text-slate-500 dark:text-slate-300'}`} />
-                    <span>{isRecordingAudio ? 'Stop Voice Recording' : 'Record Voice Note'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setShowPlusMenu(false);
-                      setShowLinkInput(true);
-                    }}
-                    className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 dark:hover:bg-[#32353d] text-left text-sm text-slate-800 dark:text-slate-100 flex items-center gap-3"
-                  >
-                    <Link2 className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
-                    <span>Add Web Link</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
+          {sendingChat ? (
             <button
               type="button"
-              disabled={sendingChat || isUploading}
-              onClick={() => setCameraModalOpen(true)}
-              aria-label="Open camera"
-              title="Take photo"
-              className="hidden sm:flex w-11 h-11 rounded-full items-center justify-center bg-slate-100 dark:bg-[#2c2e34] hover:bg-slate-200 dark:hover:bg-[#383b42] text-slate-700 dark:text-slate-200 transition disabled:opacity-40"
+              onClick={onStopGenerating}
+              aria-label="Stop generating"
+              title="Stop generating"
+              className="w-10 h-10 rounded-full bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center shrink-0 transition shadow-sm"
             >
-              <Camera className="w-4 h-4" />
+              <CircleStop className="w-5 h-5" />
             </button>
-          </div>
-
-          {/* Right: Language + Mic + Send/Stop */}
-          <div className="flex items-center gap-1.5 min-w-0">
-            <div className="relative flex items-center min-w-0">
-              <select
-                value={preferredLanguage}
-                onChange={e => setPreferredLanguage(e.target.value)}
-                aria-label="Conversation and dictation language"
-                className="appearance-none bg-transparent hover:bg-slate-100 dark:hover:bg-[#2c2e34] rounded-full min-h-[44px] pl-3 pr-6 py-1.5 text-xs sm:text-[13px] font-medium text-slate-600 dark:text-[#a6a9b3] focus:outline-none focus:ring-2 focus:ring-indigo-500/30 cursor-pointer max-w-[116px] sm:max-w-[140px] truncate"
-              >
-                {COS_LANGUAGE_OPTIONS.map(opt => (
-                  <option
-                    key={opt.value}
-                    value={opt.value}
-                    className="bg-white dark:bg-[#25272d] text-slate-900 dark:text-slate-100"
-                  >
-                    {opt.value === 'auto' ? 'Auto' : opt.label}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 pointer-events-none -ml-5 shrink-0" />
-            </div>
-
+          ) : canSubmit ? (
             <button
               type="button"
-              disabled={sendingChat || requestingMic}
-              onClick={() => (isDictating ? stopDictation() : void startDictation())}
-              aria-label={isDictating ? 'Stop voice dictation' : 'Start voice dictation'}
-              title={
-                speechApiAvailable
-                  ? isDictating
-                    ? 'Stop voice dictation'
-                    : `Voice dictation (${currentLangMeta.label})`
-                  : 'Dictation unavailable — use + → Record Voice Note'
-              }
-              className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 transition disabled:opacity-40 ${
-                isDictating
-                  ? 'bg-red-600 text-white'
-                  : 'bg-slate-100 dark:bg-[#2c2e34] hover:bg-slate-200 dark:hover:bg-[#383b42] text-slate-700 dark:text-slate-200'
+              onClick={e => void handleSubmit(e)}
+              aria-label="Send message"
+              title="Send message"
+              className="w-10 h-10 rounded-full bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center shrink-0 transition shadow-sm"
+            >
+              <ArrowUp className="w-5 h-5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isUploading || requestingMic}
+              onClick={() => (isRecordingAudio ? stopAudioRecording() : void startAudioRecording())}
+              aria-label={isRecordingAudio ? 'Stop voice recording' : 'Record voice note'}
+              title={isRecordingAudio ? 'Stop voice recording' : 'Record voice note'}
+              className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition shadow-sm disabled:opacity-40 ${
+                isRecordingAudio
+                  ? 'bg-red-600 hover:bg-red-500 text-white animate-pulse'
+                  : 'bg-blue-600 hover:bg-blue-500 text-white'
               }`}
             >
-              {requestingMic ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : isDictating ? (
-                <MicOff className="w-4 h-4" />
+              {isRecordingAudio ? (
+                <Square className="w-4 h-4" />
               ) : (
-                <Mic className="w-4 h-4" />
+                <AudioLines className="w-5 h-5" />
               )}
             </button>
-
-            {sendingChat ? (
-              <button
-                type="button"
-                onClick={onStopGenerating}
-                aria-label="Stop generating"
-                title="Stop generating"
-                className="w-11 h-11 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-950 hover:opacity-90 flex items-center justify-center shrink-0 transition shadow-sm"
-              >
-                <CircleStop className="w-5 h-5" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={!canSubmit}
-                onClick={e => void handleSubmit(e)}
-                aria-label="Send message"
-                title="Send message"
-                className="w-11 h-11 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-950 hover:opacity-90 disabled:opacity-30 flex items-center justify-center shrink-0 transition shadow-sm"
-              >
-                <ArrowUp className="w-5 h-5" />
-              </button>
-            )}
-          </div>
+          )}
         </div>
       </form>
     </div>

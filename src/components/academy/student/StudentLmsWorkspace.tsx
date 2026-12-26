@@ -34,6 +34,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../../../lib/api';
+import { navHistory } from '../../../lib/navigationHistory';
 import { useAuth } from '../../../context/AuthContext';
 import {
   AcademyAnnouncement,
@@ -260,7 +261,7 @@ export const StudentLmsWorkspace: React.FC<StudentLmsWorkspaceProps> = ({
         .then((res) => {
           setFeedback({ type: 'success', message: res.message || 'Paystack tuition payment confirmed.' });
           const cleanUrl = window.location.pathname + window.location.hash;
-          window.history.replaceState(null, '', cleanUrl);
+          navHistory.replaceRoute({}, cleanUrl);
           loadWorkspace();
         })
         .catch((err: any) => {
@@ -1813,13 +1814,19 @@ export const StudentLmsWorkspace: React.FC<StudentLmsWorkspaceProps> = ({
                           <span>Download Certificate PDF</span>
                         </button>
                       )}
-                      <a
-                        href={`#verify-student/${encodeURIComponent(cert.certificate_no)}`}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navHistory.pushRoute(
+                            { phase: '02', publicPage: 'verify-student' },
+                            `/#verify-student/${encodeURIComponent(cert.certificate_no)}`
+                          )
+                        }
                         className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold inline-flex items-center gap-1.5"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                         <span>Verify Publicly</span>
-                      </a>
+                      </button>
                     </div>
                   </div>
                 ))}

@@ -544,19 +544,21 @@ class ResultDocumentService
 
         $inferBase64Mime = static function (string $key, string $val, array $pool): string {
             $kl = strtolower($key);
-            $candidates = [
-                preg_replace('/_base64$/', '_mime', $key),
-                preg_replace('/_base64$/', '_mime_type', $key),
-                $key . '_mime',
-                'mime_type',
-            ];
+            $candidates = [];
+            if (str_ends_with($key, '_base64')) {
+                $candidates[] = preg_replace('/_base64$/', '_mime', $key);
+                $candidates[] = preg_replace('/_base64$/', '_mime_type', $key);
+            }
+            $candidates[] = $key . '_mime';
+            $candidates[] = $key . '_mime_type';
+            $candidates[] = 'mime_type';
             foreach ($candidates as $mk) {
-                if (is_string($mk) && !empty($pool[$mk]) && is_string($pool[$mk])) {
+                if (is_string($mk) && $mk !== $key && !empty($pool[$mk]) && is_string($pool[$mk])) {
                     $m = strtolower(trim((string)$pool[$mk]));
                     if ($m === 'image/jpg') {
                         $m = 'image/jpeg';
                     }
-                    if ($m !== '') {
+                    if ($m !== '' && strlen($m) <= 64 && str_contains($m, '/')) {
                         return $m;
                     }
                 }
@@ -800,10 +802,69 @@ class ResultDocumentService
             }
         }
 
+        // 3b. Collect genuine subject portrait photos separately (never mixed with downloadable PDF slips)
+        $extractedPhotos = [];
+        $seenPhotoKeys = [];
+        $photoBase64Keys = [
+            'photo',
+            'base64Image',
+            'base64_image',
+            'photo_base64',
+            'passport',
+            'passport_photo',
+            'picture',
+            'image',
+            'avatar',
+            'face',
+            'img',
+        ];
+        foreach ($photoBase64Keys as $pk) {
+            foreach ($allPools as $pool) {
+                if (isset($pool[$pk]) && is_string($pool[$pk])) {
+                    $trimP = trim($pool[$pk]);
+                    if ($trimP !== '' && strlen($trimP) >= 120 && !preg_match('/^https?:\/\//i', $trimP)) {
+                        $hashKey = sha1(substr($trimP, 0, 200) . ':' . strlen($trimP));
+                        if (!isset($seenPhotoKeys[$hashKey])) {
+                            $seenPhotoKeys[$hashKey] = true;
+                            $explicitDataMime = '';
+                            if (preg_match('/^data:([^;]+);base64,/i', ltrim($trimP), $dmP)) {
+                                $explicitDataMime = strtolower(trim($dmP[1]));
+                                if ($explicitDataMime === 'image/jpg') {
+                                    $explicitDataMime = 'image/jpeg';
+                                }
+                            }
+                            $extractedPhotos[] = [
+                                'key' => $pk,
+                                'base64' => $trimP,
+                                'mime' => $explicitDataMime,
+                            ];
+                        }
+                        break 2;
+                    }
+                }
+            }
+        }
+
+        $photoUrls = [];
+        $seenPhotoUrls = [];
+        foreach (['photo_url', 'passport_url', 'picture_url', 'avatar_url', 'photo', 'image', 'picture', 'passport'] as $puk) {
+            foreach ($allPools as $pool) {
+                if (isset($pool[$puk]) && is_string($pool[$puk])) {
+                    $trimU = trim($pool[$puk]);
+                    if ($trimU !== '' && preg_match('/^https?:\/\//i', $trimU) === 1 && !isset($seenPhotoUrls[$trimU])) {
+                        $seenPhotoUrls[$trimU] = true;
+                        $photoUrls[] = $trimU;
+                    }
+                }
+            }
+        }
+
         return [
             'tracking_id' => $trackingId !== '' ? $trackingId : null,
             'extracted_files' => $extractedFiles,
             'result_urls' => $resultUrls,
+            'extracted_photos' => $extractedPhotos,
+            'photo_urls' => $photoUrls,
             'result_details' => $resultDetails,
         ];
     }
@@ -1966,6 +2027,87 @@ class ResultDocumentService
             }
         }
 
+        // Persist genuine provider subject photograph separately (NEVER overwrites result_document_id PDF slip)
+        $existingPhotoDocId = trim((string)($mergedDetails['photo_document_id'] ?? ''));
+        $hasValidPhotoDoc = false;
+        if ($existingPhotoDocId !== '') {
+            $existingPhotoRow = $db->fetchOne(
+                'SELECT * FROM identity_result_documents WHERE id = :id AND domain = :dom AND record_id = :rid AND retrieval_status = "ready" LIMIT 1',
+                ['id' => $existingPhotoDocId, 'dom' => $domain, 'rid' => $recordId]
+            );
+            if ($existingPhotoRow && self::resolveStoredFilePath($existingPhotoRow) !== null) {
+                $hasValidPhotoDoc = true;
+                if ($forceRelease && !empty($existingPhotoRow['is_provider_issued']) && self::hasResultDocsPhase6BColumns($db) && ($existingPhotoRow['release_status'] ?? 'locked') !== 'released') {
+                    self::setDocumentReleaseState($db, $existingPhotoDocId, 'released');
+                }
+            }
+        }
+
+        if (!$hasValidPhotoDoc && (!empty($extracted['extracted_photos']) || !empty($extracted['photo_urls']))) {
+            $photoDoc = null;
+            foreach ((array)($extracted['extracted_photos'] ?? []) as $ep) {
+                $decodedPhoto = self::decodeAndValidateProviderImageBase64((string)($ep['base64'] ?? ''), (string)($ep['mime'] ?? ''));
+                if (!empty($decodedPhoto['ok']) && is_string($decodedPhoto['bytes'])) {
+                    $photoMime = (string)($decodedPhoto['mime'] ?? 'image/jpeg');
+                    $photoExt = (string)($decodedPhoto['ext'] ?? 'jpg');
+                    try {
+                        $photoDoc = self::persistProviderResultBytes(
+                            $db,
+                            $domain,
+                            $recordId,
+                            $userId,
+                            $decodedPhoto['bytes'],
+                            'provider_base64',
+                            true,
+                            self::sanitizeResultFilename($refNum . '_photo.' . $photoExt, $photoExt),
+                            'provider_photo',
+                            $provRef !== '' ? $provRef : null,
+                            $trackingId ? (string)$trackingId : null,
+                            null,
+                            $forceRelease,
+                            $photoMime
+                        );
+                        break;
+                    } catch (Throwable) {
+                        $photoDoc = null;
+                    }
+                }
+            }
+            if ($photoDoc === null && !empty($extracted['photo_urls'])) {
+                foreach ((array)$extracted['photo_urls'] as $pUrl) {
+                    $remotePhoto = self::downloadRemoteDocumentSafely((string)$pUrl, $downloadHeaders, true);
+                    $remMime = strtolower(trim((string)($remotePhoto['mime'] ?? '')));
+                    if (!empty($remotePhoto['ok']) && is_string($remotePhoto['bytes']) && str_starts_with($remMime, 'image/')) {
+                        $photoExt = (string)($remotePhoto['ext'] ?? 'jpg');
+                        try {
+                            $photoDoc = self::persistProviderResultBytes(
+                                $db,
+                                $domain,
+                                $recordId,
+                                $userId,
+                                $remotePhoto['bytes'],
+                                'provider_url',
+                                true,
+                                self::sanitizeResultFilename($refNum . '_photo.' . $photoExt, $photoExt),
+                                'provider_photo',
+                                $provRef !== '' ? $provRef : null,
+                                $trackingId ? (string)$trackingId : null,
+                                null,
+                                $forceRelease,
+                                $remMime
+                            );
+                            break;
+                        } catch (Throwable) {
+                            $photoDoc = null;
+                        }
+                    }
+                }
+            }
+            if ($photoDoc !== null && !empty($photoDoc['id'])) {
+                $mergedDetails['photo_document_id'] = (string)$photoDoc['id'];
+            }
+        }
+
         $updateSets = [
             'provider_tracking_id = :trk',
             'result_payload = :rp',
@@ -2563,13 +2705,18 @@ class ResultDocumentService
                     $prevPrimaryDocId = null;
                     $secondaryDocId = null;
 
+                    $photoDocId = null;
                     if ($parentRow && !empty($parentRow['result_payload'])) {
                         $rpDecoded = json_decode((string)$parentRow['result_payload'], true);
                         if (is_array($rpDecoded) && !empty($rpDecoded['secondary_document_id'])) {
                             $secondaryDocId = (string)$rpDecoded['secondary_document_id'];
                         }
+                        if (is_array($rpDecoded) && !empty($rpDecoded['photo_document_id'])) {
+                            $photoDocId = (string)$rpDecoded['photo_document_id'];
+                        }
                     }
 
+                    $isPhotoAsset = ($providerDocRef === 'provider_photo');
                     $parentResultDocId = trim((string)($parentRow['result_document_id'] ?? ''));
 
                     foreach ($lockedDocs as $ld) {
@@ -2580,7 +2727,8 @@ class ResultDocumentService
                         if ($v > $maxVer) {
                             $maxVer = $v;
                         }
-                        if ((int)($ld['is_current'] ?? 0) === 1 && (string)$ld['id'] !== $secondaryDocId) {
+                        $ldIsPhoto = ((string)($ld['provider_document_ref'] ?? '') === 'provider_photo') || ($photoDocId !== null && (string)$ld['id'] === $photoDocId);
+                        if ((int)($ld['is_current'] ?? 0) === 1 && (string)$ld['id'] !== $secondaryDocId && !$ldIsPhoto) {
                             $prevPrimaryDocId = (string)$ld['id'];
                         }
                     }
@@ -2588,13 +2736,13 @@ class ResultDocumentService
                         $prevPrimaryDocId = $parentResultDocId;
                     }
 
-                    $isDistinctSecondaryProviderSlip = $isProviderIssued
+                    $isDistinctSecondaryProviderSlip = $isPhotoAsset || ($isProviderIssued
                         && $prevPrimaryDocId !== null
                         && $providerDocRef !== null
                         && $providerDocRef !== ''
                         && $providerDocRef !== 'provider_url'
                         && $secondaryDocId === null
-                        && self::primaryHasDifferentProviderRef($lockedDocs, $prevPrimaryDocId, $providerDocRef);
+                        && self::primaryHasDifferentProviderRef($lockedDocs, $prevPrimaryDocId, $providerDocRef));
 
                     $nextVersion = $maxVer + 1;
                     $supersedesId = $isDistinctSecondaryProviderSlip ? null : $prevPrimaryDocId;
@@ -2602,7 +2750,8 @@ class ResultDocumentService
                     if (!$isDistinctSecondaryProviderSlip) {
                         foreach ($lockedDocs as $ld) {
                             $ldId = (string)$ld['id'];
-                            if ($ldId === $docId || ($secondaryDocId !== null && $ldId === $secondaryDocId)) {
+                            $ldIsPhoto = ((string)($ld['provider_document_ref'] ?? '') === 'provider_photo') || ($photoDocId !== null && $ldId === $photoDocId);
+                            if ($ldId === $docId || ($secondaryDocId !== null && $ldId === $secondaryDocId) || $ldIsPhoto) {
                                 continue;
                             }
                             if ((int)($ld['is_current'] ?? 0) === 1 || ($ld['release_status'] ?? 'locked') === 'released') {
@@ -3348,6 +3497,9 @@ class ResultDocumentService
                 'SELECT * FROM identity_result_documents WHERE id = :id AND domain = :dom AND record_id = :rid LIMIT 1',
                 ['id' => $reqDocClean, 'dom' => $domain, 'rid' => $record['id']]
             );
+            if (!$doc) {
+                Response::notFound('Requested document was not found for this request.');
+            }
         }
         $docId = trim((string)($record['result_document_id'] ?? ''));
         if (!$doc && $docId !== '') {
@@ -3358,8 +3510,8 @@ class ResultDocumentService
         }
         if (!$doc) {
             $fallbackSql = $hasPhase6B
-                ? 'SELECT * FROM identity_result_documents WHERE domain = :dom AND record_id = :rid AND retrieval_status = "ready" ORDER BY is_current DESC, version_number DESC, created_at DESC LIMIT 1'
-                : 'SELECT * FROM identity_result_documents WHERE domain = :dom AND record_id = :rid AND retrieval_status = "ready" ORDER BY created_at DESC LIMIT 1';
+                ? 'SELECT * FROM identity_result_documents WHERE domain = :dom AND record_id = :rid AND retrieval_status = "ready" AND COALESCE(provider_document_ref, "") <> "provider_photo" ORDER BY is_current DESC, version_number DESC, created_at DESC LIMIT 1'
+                : 'SELECT * FROM identity_result_documents WHERE domain = :dom AND record_id = :rid AND retrieval_status = "ready" AND COALESCE(provider_document_ref, "") <> "provider_photo" ORDER BY created_at DESC LIMIT 1';
             $doc = $db->fetchOne($fallbackSql, ['dom' => $domain, 'rid' => $record['id']]);
         }
         if (!$doc || ($doc['retrieval_status'] ?? '') !== 'ready') {
@@ -3439,7 +3591,7 @@ class ResultDocumentService
             if (!$doc) {
                 $orderBy = $hasPhase6B ? 'is_current DESC, version_number DESC, created_at DESC' : 'created_at DESC';
                 $doc = $db->fetchOne(
-                    "SELECT {$selectCols} FROM identity_result_documents WHERE domain = :dom AND record_id = :rid AND retrieval_status = 'ready' ORDER BY {$orderBy} LIMIT 1",
+                    "SELECT {$selectCols} FROM identity_result_documents WHERE domain = :dom AND record_id = :rid AND retrieval_status = 'ready' AND COALESCE(provider_document_ref, '') <> 'provider_photo' ORDER BY {$orderBy} LIMIT 1",
                     ['dom' => $domain, 'rid' => $row['id']]
                 );
             }
@@ -3629,12 +3781,53 @@ class ResultDocumentService
             $documentStatusMessage = $availabilityMessage;
         }
 
+        $photoDocPayload = null;
+        if (!$hideUnreleasedManual) {
+            $photoDoc = null;
+            $photoDocIdMeta = trim((string)($details['photo_document_id'] ?? ''));
+            if ($photoDocIdMeta !== '') {
+                $photoDoc = $db->fetchOne(
+                    "SELECT {$selectCols} FROM identity_result_documents WHERE id = :id AND domain = :dom AND record_id = :rid AND retrieval_status = 'ready' LIMIT 1",
+                    ['id' => $photoDocIdMeta, 'dom' => $domain, 'rid' => $row['id']]
+                );
+            }
+            if (!$photoDoc) {
+                $photoDoc = $db->fetchOne(
+                    "SELECT {$selectCols} FROM identity_result_documents WHERE domain = :dom AND record_id = :rid AND provider_document_ref = 'provider_photo' AND retrieval_status = 'ready' ORDER BY created_at DESC LIMIT 1",
+                    ['dom' => $domain, 'rid' => $row['id']]
+                );
+            }
+            if (
+                $photoDoc
+                && ($includeAdminFields || !$hasPhase6B || (($photoDoc['release_status'] ?? 'locked') === 'released' && ($photoDoc['verification_status'] ?? '') !== 'rejected'))
+                && self::resolveStoredFilePath($photoDoc) !== null
+            ) {
+                $photoDocPayload = [
+                    'id' => $photoDoc['id'],
+                    'document_source' => $photoDoc['document_source'],
+                    'is_provider_issued' => (bool)(int)($photoDoc['is_provider_issued'] ?? 0),
+                    'source_label' => 'Subject Photograph',
+                    'original_name' => $photoDoc['original_name'],
+                    'mime_type' => $photoDoc['mime_type'] ?? 'image/jpeg',
+                    'document_format' => 'image',
+                    'file_size' => (int)($photoDoc['file_size'] ?? 0),
+                    'sha256_hash' => $photoDoc['sha256_hash'] ?? null,
+                    'retrieved_at' => $photoDoc['retrieved_at'] ?? $photoDoc['created_at'] ?? null,
+                    'file_url' => $endpointBase . '?download=1&doc_id=' . urlencode((string)$photoDoc['id']),
+                    'preview_url' => $endpointBase . '?doc_id=' . urlencode((string)$photoDoc['id']),
+                    'download_url' => $endpointBase . '?download=1&doc_id=' . urlencode((string)$photoDoc['id']),
+                ];
+            }
+        }
+
         $out = [
             'has_result_document' => $hasDoc,
+            'has_photo' => ($photoDocPayload !== null),
             'result_document_id' => $hasDoc ? $doc['id'] : null,
             'result_source' => $hideUnreleasedManual ? null : ($hasDoc ? $doc['document_source'] : ($row['result_source'] ?? null)),
             'result_document' => $docPayload,
             'secondary_result_document' => $secondaryDocPayload,
+            'result_photo_document' => $photoDocPayload,
             'provider_tracking_id' => $trackingId !== '' ? $trackingId : null,
             'result_details' => $details,
             'result_retrieval_status' => $hasDoc ? 'ready' : ($hideUnreleasedManual ? 'unavailable' : ($row['result_retrieval_status'] ?? 'unavailable')),

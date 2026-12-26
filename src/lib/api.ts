@@ -2771,9 +2771,75 @@ export const api = {
     return request(`/api/admin/academy/course/${id}`, { method: 'DELETE' });
   },
 
-  async getAdminAuditLogs(params?: { action?: string; search?: string }): Promise<{ success: boolean; count: number; logs: import('../types').AuditLogItem[] }> {
-    const query = new URLSearchParams(params as any).toString();
-    return request(`/api/admin/audit-logs${query ? `?${query}` : ''}`);
+  async getAdminAuditLogs(params?: {
+    action?: string;
+    search?: string;
+    outcome?: string;
+    actor_role?: string;
+    start_date?: string;
+    end_date?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<{
+    success: boolean;
+    count: number;
+    total?: number;
+    overall_total?: number;
+    page?: number;
+    limit?: number;
+    pages?: number;
+    pagination?: { total: number; page: number; limit: number; pages: number };
+    actions?: string[];
+    logs: import('../types').AuditLogItem[];
+  }> {
+    const query = new URLSearchParams();
+    if (params?.action && params.action !== 'all') query.set('action', params.action);
+    if (params?.search) query.set('search', params.search);
+    if (params?.outcome && params.outcome !== 'all') query.set('outcome', params.outcome);
+    if (params?.actor_role && params.actor_role !== 'all') query.set('actor_role', params.actor_role);
+    if (params?.start_date) query.set('start_date', params.start_date);
+    if (params?.end_date) query.set('end_date', params.end_date);
+    if (params?.page) query.set('page', String(params.page));
+    if (params?.limit) query.set('limit', String(params.limit));
+    const qs = query.toString();
+    return request(`/api/admin/audit-logs${qs ? `?${qs}` : ''}`);
+  },
+
+  async downloadAuditLogsCsv(params?: {
+    action?: string;
+    search?: string;
+    outcome?: string;
+    actor_role?: string;
+    start_date?: string;
+    end_date?: string;
+  }): Promise<{ blob: Blob; filename: string }> {
+    const token = getStoredToken();
+    const query = new URLSearchParams();
+    if (params?.action && params.action !== 'all') query.set('action', params.action);
+    if (params?.search) query.set('search', params.search);
+    if (params?.outcome && params.outcome !== 'all') query.set('outcome', params.outcome);
+    if (params?.actor_role && params.actor_role !== 'all') query.set('actor_role', params.actor_role);
+    if (params?.start_date) query.set('start_date', params.start_date);
+    if (params?.end_date) query.set('end_date', params.end_date);
+    const qs = query.toString();
+    const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest' };
+    if (token && token !== 'undefined' && token !== 'null') {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const response = await fetch(`/api/admin/audit-logs/export${qs ? `?${qs}` : ''}`, { method: 'GET', headers });
+    if (!response.ok) {
+      let msg = `Failed to export audit logs (${response.status})`;
+      try {
+        const errJson = await response.json();
+        if (errJson?.message) msg = errJson.message;
+      } catch {
+      }
+      throw new ApiError(msg, { statusCode: response.status });
+    }
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename\*?=(?:UTF-8''|")?([^";\r\n"]+)/i);
+    const filename = match && match[1] ? decodeURIComponent(match[1].replace(/["']/g, '').trim()) : 'hambaktech_audit_logs.csv';
+    return { blob: await response.blob(), filename };
   },
 
   // Phase 5 Admin Provider & Identity Pricing Management
@@ -3675,6 +3741,8 @@ export const api = {
     status?: string;
     level?: string;
     search?: string;
+    page?: number;
+    limit?: number;
   } = {}): Promise<{
     success: boolean;
     submissions: KycSubmission[];
@@ -3685,11 +3753,18 @@ export const api = {
       rejected: number;
       info_requested: number;
     };
+    total?: number;
+    page?: number;
+    limit?: number;
+    pages?: number;
+    pagination?: { total: number; page: number; limit: number; pages: number };
   }> {
     const q = new URLSearchParams();
     if (params.status) q.append('status', params.status);
     if (params.level) q.append('level', params.level);
     if (params.search) q.append('search', params.search);
+    if (params.page) q.append('page', String(params.page));
+    if (params.limit) q.append('limit', String(params.limit));
     const queryString = q.toString() ? `?${q.toString()}` : '';
     return request(`/api/kyc/admin/submissions${queryString}`);
   },
@@ -3806,6 +3881,7 @@ export const api = {
   async getAdminServiceSecurityRules(): Promise<{
     success: boolean;
     rules: ServiceSecurityRule[];
+    can_edit?: boolean;
   }> {
     return request('/api/kyc/admin/service-rules');
   },
@@ -4305,7 +4381,11 @@ export const api = {
   } = {}): Promise<{
     success: boolean;
     footprints: ActivityFootprint[];
-    pagination: {
+    total?: number;
+    page?: number;
+    limit?: number;
+    pages?: number;
+    pagination?: {
       total: number;
       page: number;
       limit: number;
@@ -4327,18 +4407,22 @@ export const api = {
   async getFootprintStats(): Promise<{
     success: boolean;
     stats: FootprintStats;
-    recent_activities: ActivityFootprint[];
+    recent?: ActivityFootprint[];
+    recent_activities?: ActivityFootprint[];
   }> {
     return request('/api/admin/footprints/stats');
   },
 
-  getFootprintsExportUrl(params: {
+  /**
+   * Bearer-authenticated CSV download (never embeds JWT in URL query string).
+   */
+  async downloadFootprintsCsv(params: {
     category?: string;
     status?: string;
     search?: string;
     start_date?: string;
     end_date?: string;
-  } = {}): string {
+  } = {}): Promise<{ blob: Blob; filename: string }> {
     const token = getStoredToken();
     const query = new URLSearchParams();
     if (params.category && params.category !== 'all') query.set('category', params.category);
@@ -4346,9 +4430,25 @@ export const api = {
     if (params.search) query.set('search', params.search);
     if (params.start_date) query.set('start_date', params.start_date);
     if (params.end_date) query.set('end_date', params.end_date);
-    if (token) query.set('token', token);
     const qs = query.toString();
-    return `/api/admin/footprints/export${qs ? `?${qs}` : ''}`;
+    const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest' };
+    if (token && token !== 'undefined' && token !== 'null') {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const response = await fetch(`/api/admin/footprints/export${qs ? `?${qs}` : ''}`, { method: 'GET', headers });
+    if (!response.ok) {
+      let msg = `Failed to export footprints (${response.status})`;
+      try {
+        const errJson = await response.json();
+        if (errJson?.message) msg = errJson.message;
+      } catch {
+      }
+      throw new ApiError(msg, { statusCode: response.status });
+    }
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const match = disposition.match(/filename\*?=(?:UTF-8''|")?([^";\r\n"]+)/i);
+    const filename = match && match[1] ? decodeURIComponent(match[1].replace(/["']/g, '').trim()) : 'hambaktech_footprints.csv';
+    return { blob: await response.blob(), filename };
   },
 
   async createAdminCustomer(payload: AdminCreateCustomerPayload): Promise<{
@@ -5218,6 +5318,9 @@ export const api = {
       dob?: string | null;
       tracking_id?: string | null;
       reply?: string | null;
+      has_photo?: boolean;
+      photo?: string | null;
+      result_photo_document?: import('../types').ResultDocumentMeta | null;
     };
   }> {
     return request('/api/additional-services/validation/check-nin', {

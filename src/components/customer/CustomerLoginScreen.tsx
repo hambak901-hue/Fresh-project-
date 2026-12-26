@@ -8,6 +8,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth, MfaChallengeRequiredError } from '../../context/AuthContext';
 import { useCms } from '../../context/CmsContext';
 import { api } from '../../lib/api';
+import { navHistory } from '../../lib/navigationHistory';
 import { ThemeToggle } from '../ThemeToggle';
 import { BrandLogo } from '../common/BrandLogo';
 import {
@@ -321,7 +322,7 @@ export const CustomerLoginScreen: React.FC<CustomerLoginScreenProps> = ({
       if (typeof window !== 'undefined') {
         const hLower = (window.location.hash || '').toLowerCase();
         if (hLower.startsWith('#reset-password') || window.location.search.toLowerCase().includes('reset_password=')) {
-          window.history.replaceState(null, '', '/');
+          navHistory.replaceRoute({ phase: '02', publicPage: 'home' }, '/');
         }
       }
       await refreshUser();

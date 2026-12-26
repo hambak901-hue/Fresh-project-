@@ -29,6 +29,7 @@ import {
   Activity,
   ClipboardCheck,
   Globe2,
+  RefreshCw,
 } from 'lucide-react';
 import type { HacosActorContext, HacosCapabilities, HacosFeatureFlags, HacosSectionKey } from '../../types/hacos';
 
@@ -38,6 +39,8 @@ interface HacosSectionNavProps {
   capabilities: HacosCapabilities;
   flags: HacosFeatureFlags;
   onSelectSection: (sec: HacosSectionKey) => void;
+  onRefresh?: () => void;
+  refreshing?: boolean;
 }
 
 const NAV_ITEMS: Array<{
@@ -78,15 +81,17 @@ export function HacosSectionNav({
   capabilities,
   flags,
   onSelectSection,
+  onRefresh,
+  refreshing = false,
 }: HacosSectionNavProps) {
   const visibleItems = NAV_ITEMS.filter(item => Boolean(capabilities[item.capKey]));
   const activeItem = visibleItems.find(item => item.key === activeSection) || visibleItems[0];
   const ActiveIcon = activeItem?.icon || LayoutDashboard;
 
   return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-2">
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-2 flex items-center justify-between gap-2">
       {/* Compact mobile section switcher so Overview & content stay above the fold */}
-      <div className="sm:hidden flex items-center gap-2 p-1">
+      <div className="sm:hidden flex-1 min-w-0 flex items-center gap-2 p-0.5">
         <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0">
           <ActiveIcon className="w-4 h-4" />
         </div>
@@ -110,7 +115,7 @@ export function HacosSectionNav({
       </div>
 
       {/* Tablet & desktop full navigation */}
-      <div className="hidden sm:flex sm:flex-wrap items-center gap-1.5">
+      <div className="hidden sm:flex sm:flex-wrap items-center gap-1.5 flex-1 min-w-0">
         {visibleItems.map(item => {
           const Icon = item.icon;
           const subsectionEnabled = Boolean(flags.subsections[item.key]);
@@ -139,6 +144,20 @@ export function HacosSectionNav({
           );
         })}
       </div>
+
+      {onRefresh && (
+        <button
+          type="button"
+          onClick={onRefresh}
+          disabled={refreshing}
+          aria-label="Refresh"
+          title="Refresh"
+          className="px-2.5 sm:px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition whitespace-nowrap shrink-0 disabled:opacity-60"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          <span className="hidden sm:inline">Refresh</span>
+        </button>
+      )}
     </div>
   );
 }

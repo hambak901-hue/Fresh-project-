@@ -753,7 +753,7 @@ export function CustomerDashboard({
     } else {
       logout();
       if (typeof window !== 'undefined') {
-        window.history.replaceState(null, '', '/#login');
+        navHistory.replaceRoute({ phase: '06' }, '/#login');
       }
     }
   };
@@ -810,12 +810,17 @@ export function CustomerDashboard({
     }
     const pageKey = id as CustomerPageKey;
     const resolvedPage: CustomerPageKey = allowedPageIds.has(pageKey) ? pageKey : firstAllowedPage;
+    if (resolvedPage === 'nin') {
+      setInitialNinServiceView(null);
+    }
     setCurrentPage(resolvedPage);
     navHistory.pushRoute(
       {
         phase: '03',
         customerPage: resolvedPage,
         ninService: resolvedPage === 'nin' ? null : undefined,
+        ninCategory: resolvedPage === 'nin' ? 'overview' : undefined,
+        ninMode: resolvedPage === 'nin' ? null : undefined,
       },
       buildCustomerPageUrl(resolvedPage)
     );

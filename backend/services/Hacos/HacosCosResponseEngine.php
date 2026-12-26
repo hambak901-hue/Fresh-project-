@@ -1928,28 +1928,13 @@ class HacosCosResponseEngine
         // O. Live Error & Health Check ("Any errors?", "Check logs", "Diagnose production error")
         if ($followUpIntent === 'production_error_diagnosis' || preg_match('/(?<![\p{L}\p{N}])(any\s+errors?|are\s+there\s+(?:any\s+)?errors?|show\s+(?:me\s+)?(?:the\s+)?errors?|check\s+(?:for\s+)?errors?|errors?\s*\??$|diagnose\s+(?:a\s+)?(?:production\s+)?error|production\s+error|check\s+(?:the\s+)?error\s+log|recent\s+(?:server|php|production)\s+errors?|what\s+errors\s+are\s+in\s+(?:production|the\s+log)|any\s+(?:system|critical|active)\s+issues?)(?![\p{L}\p{N}])/iu', $prompt)) {
             $logPath = dirname(__DIR__, 2) . '/error_log';
-            $signatures = [];
-            $lineCount = 0;
-            if (is_file($logPath) && is_readable($logPath)) {
-                $lines = @file($logPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
-                $tail = array_slice($lines, -150);
-                $lineCount = count($tail);
-                foreach ($tail as $ln) {
-                    $sig = preg_replace('/^\[[^\]]+\]\s*/', '', $ln) ?? $ln;
-                    $trimSig = trim($sig);
-                    if ($trimSig === '' || preg_match('/^(Stack trace:|#\d+\s|thrown in\s)/i', $trimSig)) {
-                        continue;
-                    }
-                    $sig = preg_replace('/[A-Za-z0-9_\-]{24,}/', '[REDACTED]', $trimSig) ?? $trimSig;
-                    $sig = mb_substr($sig, 0, 140);
-                    if ($responseMode === 'executive') {
-                        $sig = self::scrubSensitiveInline($sig, 'executive');
-                    }
-                    $signatures[$sig] = ($signatures[$sig] ?? 0) + 1;
-                }
-                arsort($signatures);
-            }
-            $topSigs = array_slice($signatures, 0, 6, true);
+            $forensic = HacosForensicLogAnalyzer::analyzeErrorLog($logPath, 1500, $responseMode);
+            $staleSummary = HacosForensicLogAnalyzer::inspectStaleTasksAndRuns($db, 6);
+            $lineCount = (int)($forensic['lines_scanned'] ?? 0);
+            $incidents = (array)($forensic['incidents'] ?? []);
+            $tempIncidents = (array)($forensic['temp_incidents'] ?? []);
+            $snapshotUtc = (string)($forensic['snapshot_utc'] ?? (gmdate('Y-m-d H:i:s') . ' UTC'));
+            $latestEntryUtc = (string)($forensic['latest_entry_utc'] ?? 'none');
 
             // Also check live AI circuits, open audit issues, and failed/pending transactions for a complete answer.
             $openCircuits = [];
@@ -1976,46 +1961,53 @@ class HacosCosResponseEngine
             } catch (Throwable) {
             }
 
-            $rows = [];
-            foreach ($topSigs as $s => $cnt) {
-                $rows[] = sprintf('| %d | %s |', $cnt, str_replace('|', '/', $s));
-            }
-            $logTable = !empty($rows)
-                ? "| Occurrences (last {$lineCount} lines) | Server Log Signature |\n|---:|---|\n" . implode("\n", $rows)
-                : ($lineCount > 0 ? "No recurring error signatures found in the last {$lineCount} server log lines." : 'No readable recent entries found in server error log.');
-
             $circuitSummary = !empty($openCircuits)
                 ? implode(', ', array_map(fn($c) => sprintf('%s (%s, last: %s)', $c['provider_code'], $c['circuit_state'], $c['last_error_code'] ?? 'none'), $openCircuits))
                 : 'None (all monitored AI circuits healthy)';
 
             $liveChecksTable = "| Error Source | Current Finding |\n|---|---|\n"
-                . '| Server Error Log | ' . count($topSigs) . " distinct signature(s) in last {$lineCount} lines |\n"
+                . "| Snapshot Checked (UTC) | `{$snapshotUtc}` |\n"
+                . "| Latest Log Entry (UTC) | `{$latestEntryUtc}` |\n"
+                . '| Production Error Clusters | ' . count($incidents) . " cluster(s) ({$forensic['production_entries']} entries in {$lineCount} lines) |\n"
+                . '| Temp Probe Script Errors | ' . count($tempIncidents) . " cluster(s) ({$forensic['temp_script_entries']} entries, separate from prod) |\n"
+                . '| Stale Tasks / Stuck AI Runs (>6h) | ' . (int)$staleSummary['stale_tasks_count'] . ' task(s) · ' . (int)$staleSummary['stuck_ai_runs_count'] . " AI run(s) |\n"
                 . "| Degraded / Open AI Provider Circuits | {$circuitSummary} |\n"
                 . "| Failed AI Requests (24h) | {$failedUsageCnt} |\n"
-                . "| Open Executive Alerts | {$openAlertsCnt} |\n"
-                . "| Open Audit Issues | {$openAuditIssuesCnt} |\n"
+                . "| Open Executive Alerts / Audit Issues | {$openAlertsCnt} alert(s) · {$openAuditIssuesCnt} audit issue(s) |\n"
                 . "| Transactions (7d Failed / Pending) | {$failedTxCnt} failed · {$pendingTxCnt} pending |";
+
+            $forensicMd = HacosForensicLogAnalyzer::formatMarkdownReport($forensic, $staleSummary);
 
             $devAi = self::findActiveDevAi($db);
             $verifiedFacts = [
-                'Checked live error sources at ' . gmdate('Y-m-d H:i') . ' UTC.',
-                'Server log signatures: ' . count($topSigs) . " (from last {$lineCount} lines, secrets redacted).",
+                "Snapshot checked at {$snapshotUtc}; latest error log entry timestamp is {$latestEntryUtc} (snapshot time is never substituted for error time).",
+                sprintf('Scanned %d error log lines: %d production cluster(s) (%d entries) and %d temporary probe cluster(s) (%d entries).', $lineCount, count($incidents), (int)$forensic['production_entries'], count($tempIncidents), (int)$forensic['temp_script_entries']),
                 'Open/unhealthy AI provider circuits: ' . $circuitSummary . '.',
+                sprintf('Stale in_progress tasks (>6h): %d; stuck running AI runs (>6h): %d.', (int)$staleSummary['stale_tasks_count'], (int)$staleSummary['stuck_ai_runs_count']),
                 "Failed AI calls (24h): {$failedUsageCnt}; open alerts: {$openAlertsCnt}; open audit issues: {$openAuditIssuesCnt}; 7d failed tx: {$failedTxCnt}; pending tx: {$pendingTxCnt}.",
             ];
-            $missingGaps = $lineCount === 0 ? ['Server error log is empty or unreadable from this runtime context.'] : [];
+            $missingGaps = empty($forensic['readable']) ? ['Server error log is empty or unreadable from this runtime context.'] : [];
 
-            $hasAnyIssue = !empty($topSigs) || !empty($openCircuits) || $failedUsageCnt > 0 || $openAlertsCnt > 0 || $failedTxCnt > 0;
+            $hasAnyIssue = !empty($incidents) || !empty($openCircuits) || $failedUsageCnt > 0 || $openAlertsCnt > 0 || $failedTxCnt > 0 || ($staleSummary['stale_tasks_count'] ?? 0) > 0 || ($staleSummary['stuck_ai_runs_count'] ?? 0) > 0;
             $directLead = $hasAnyIssue
-                ? '**Yes — I found active item(s) worth reviewing:** ' . count($topSigs) . ' server log signature(s), ' . count($openCircuits) . ' degraded AI provider circuit(s), ' . $failedUsageCnt . ' failed AI request(s) in the last 24h, ' . $openAlertsCnt . ' open alert(s), and ' . $failedTxCnt . ' failed transaction(s) in the past 7 days.'
-                : '**No urgent runtime errors were detected** across the server error log, AI provider circuits, alerts, or recent transactions (checked ' . gmdate('Y-m-d H:i') . ' UTC).';
+                ? '**Forensic Diagnostic Complete (Offline/Independent Mode) — active item(s) found:** ' . count($incidents) . ' production error cluster(s) (latest log entry `' . $latestEntryUtc . '`, checked `' . $snapshotUtc . '`), ' . (int)$staleSummary['stale_tasks_count'] . ' stale task(s), ' . (int)$staleSummary['stuck_ai_runs_count'] . ' stuck AI run(s), and ' . count($openCircuits) . ' open AI circuit(s).'
+                : '**No urgent runtime errors were detected** (checked `' . $snapshotUtc . '`, latest log entry `' . $latestEntryUtc . '`).';
 
             $recs = [];
-            if (!empty($openCircuits)) {
-                $recs[] = 'Review the degraded AI provider(s) (' . $circuitSummary . ') — keep active traffic routed to healthy providers.';
+            foreach (array_slice($incidents, 0, 3) as $inc) {
+                if (!empty($inc['recommended_fix'])) {
+                    $loc = ($inc['file'] ?: 'unknown') . ($inc['line'] ? ':' . (int)$inc['line'] : '');
+                    $recs[] = sprintf('`%s` (%s): %s', $loc, (string)$inc['error_class'], (string)$inc['recommended_fix']);
+                }
             }
-            if (!empty($topSigs)) {
-                $recs[] = 'Assign Development (`DEV`) to reproduce and patch the top server log signature(s) in staging before approving any production deploy.';
+            if (!empty($tempIncidents)) {
+                $recs[] = 'Review and remove leftover temporary `_tmp_*.php` probe scripts in `api/` after CEO approval (separate from production errors).';
+            }
+            if (($staleSummary['stale_tasks_count'] ?? 0) > 0 || ($staleSummary['stuck_ai_runs_count'] ?? 0) > 0) {
+                $recs[] = 'Safely recover stale tasks/runs by reviewing ownership and transitioning to `blocked`/`needs_review` — never delete or falsely mark completed.';
+            }
+            if (!empty($openCircuits)) {
+                $recs[] = 'Review degraded AI provider(s) (' . $circuitSummary . '). Billing/credit issues keep deterministic offline mode active until funded.';
             }
             if ($failedTxCnt > 0 || $pendingTxCnt > 0) {
                 $recs[] = "Have Finance (`FIN`) review the {$failedTxCnt} failed (7d) and {$pendingTxCnt} pending transaction(s) before issuing any refund.";
@@ -2024,12 +2016,18 @@ class HacosCosResponseEngine
                 $recs[] = 'Continue normal monitoring; no immediate fix is required.';
             }
 
-            $toolTrace[] = ['tool' => 'production_error_log_inspect', 'scope' => 'DEV', 'ai_employee' => $devAi['employee_code'] ?? null, 'status' => 'ok', 'summary' => "lines={$lineCount}, signatures=" . count($topSigs) . ', open_circuits=' . count($openCircuits) . ", failed_ai_24h={$failedUsageCnt}"];
+            $toolTrace[] = [
+                'tool' => 'forensic_error_log_inspect',
+                'scope' => 'DEV',
+                'ai_employee' => $devAi['employee_code'] ?? null,
+                'status' => 'ok',
+                'summary' => "snapshot={$snapshotUtc}, latest_entry={$latestEntryUtc}, lines={$lineCount}, prod_clusters=" . count($incidents) . ', temp_clusters=' . count($tempIncidents) . ', stale_tasks=' . (int)$staleSummary['stale_tasks_count'] . ', stuck_runs=' . (int)$staleSummary['stuck_ai_runs_count'] . ', open_circuits=' . count($openCircuits),
+            ];
 
             $md = self::composeExecutiveMarkdown([
                 'direct_answer' => $directLead,
-                'facts_heading' => 'Live Error Check Summary',
-                'facts_body' => $liveChecksTable . (!empty($rows) ? "\n\n" . $logTable : ''),
+                'facts_heading' => 'Forensic Error & Queue Diagnosis',
+                'facts_body' => $liveChecksTable . "\n\n" . $forensicMd,
                 'recommendations' => $recs,
                 'limitations' => $missingGaps,
             ]);
@@ -2041,7 +2039,12 @@ class HacosCosResponseEngine
                     'response_mode' => $responseMode,
                     'department_code' => 'DEV',
                     'delegated_to' => $devAi['employee_code'] ?? null,
-                    'log_signatures_count' => count($topSigs),
+                    'snapshot_utc' => $snapshotUtc,
+                    'latest_entry_utc' => $latestEntryUtc,
+                    'log_signatures_count' => count($incidents),
+                    'temp_script_clusters_count' => count($tempIncidents),
+                    'stale_tasks_count' => (int)$staleSummary['stale_tasks_count'],
+                    'stuck_ai_runs_count' => (int)$staleSummary['stuck_ai_runs_count'],
                     'open_circuits_count' => count($openCircuits),
                     'failed_ai_24h' => $failedUsageCnt,
                 ],

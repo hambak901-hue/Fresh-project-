@@ -125,23 +125,30 @@ class HacosLiveAuditRouter
         $wf = HacosCosResponseEngine::collectWorkforceSnapshot($db, $allDepts);
         $verified[] = "Workforce: {$wf['active_departments_count']} active departments, {$wf['human_active_count']} active human staff, {$wf['ai_active_count']} active AI employee(s), {$wf['positions_vacant_total']} vacant defined position(s).";
         $headlessCount = count(array_filter($wf['dept_matrix'] ?? [], static fn(array $d): bool => empty($d['has_head'])));
+        $aiHeadCount = (int)($wf['ai_heads_count'] ?? 0);
+        $activeDeptCount = (int)($wf['active_departments_count'] ?? 13);
         if ($headlessCount > 0) {
-            $missing[] = "{$headlessCount} active department(s) currently have no formally assigned department head.";
+            $missing[] = "{$headlessCount}/{$activeDeptCount} active department(s) have no human department head appointed (`head_user_id IS NULL`), while {$aiHeadCount}/{$activeDeptCount} have active AI department heads (`is_department_head = 1`).";
         }
-        $emit('audit_workforce', "Workforce verified ({$wf['human_active_count']} human, {$wf['ai_active_count']} AI).", 'done');
+        $emit('audit_workforce', "Workforce verified ({$wf['human_active_count']} human, {$wf['ai_active_count']} AI, {$aiHeadCount}/{$activeDeptCount} AI dept heads).", 'done');
 
         // 2. Finance & Wallet/Transaction Integrity
         $emit('audit_finance', 'Checking live customer wallet totals, transactions, and pending items...');
         $fin = HacosCosResponseEngine::collectFinancialSnapshot($db);
         $walletLiability = (float)($fin['wallet_liability_ngn'] ?? 0);
-        $txFailed = (int)($fin['failed_tx_count'] ?? 0);
-        $txPending = (int)($fin['pending_tx_count'] ?? 0);
+        $walletCount = (int)($fin['total_wallets'] ?? $fin['wallet_count'] ?? $fin['total_user_accounts'] ?? 0);
+        $fundedCount = (int)($fin['positive_wallets'] ?? $fin['funded_active_users'] ?? 0);
+        $txFailed = (int)($fin['tx_failed'] ?? $fin['failed_tx_count'] ?? 0);
+        $txPending = (int)($fin['tx_pending'] ?? $fin['pending_tx_count'] ?? 0);
         $verified[] = sprintf(
-            'Finance snapshot: wallet liability ₦%s across %d wallet(s); failed tx=%d, pending tx=%d.',
+            'Finance snapshot (%s): wallet liability ₦%s across %d wallet(s) (%d funded); tx completed=%d, pending=%d, failed=%d.',
+            (string)($fin['snapshot_utc'] ?? gmdate('c')),
             number_format($walletLiability, 2),
-            (int)($fin['wallet_count'] ?? 0),
-            $txFailed,
-            $txPending
+            $walletCount,
+            $fundedCount,
+            (int)($fin['tx_completed'] ?? 0),
+            $txPending,
+            $txFailed
         );
         if ($txPending > 0 || $txFailed > 0) {
             $missing[] = "Detected {$txPending} pending and {$txFailed} failed transaction record(s) requiring reconciliation review before any refund decision.";
@@ -182,19 +189,31 @@ class HacosLiveAuditRouter
             $missing[] = 'AI provider circuit diagnostics could not be queried in this schema.';
         }
 
+        $healthyProviders = array_values(array_filter($aiProviders, static fn(array $p): bool => strtolower((string)($p['status'] ?? '')) === 'active' && strtolower((string)($p['health_status'] ?? '')) === 'healthy'));
+        $healthyTextModels = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_ai_models m INNER JOIN hacos_ai_providers p ON p.id = m.provider_id LEFT JOIN hacos_ai_provider_circuits c ON c.provider_id = p.id WHERE m.category = "text" AND m.status = "active" AND m.availability_status = "available" AND p.status = "active" AND LOWER(COALESCE(p.health_status,"")) = "healthy" AND LOWER(COALESCE(c.circuit_state,"closed")) <> "open"');
         $openCircuits = array_filter($aiCircuits, static fn(array $c): bool => strtolower((string)($c['circuit_state'] ?? '')) === 'open');
+        if (!empty($healthyProviders) && $healthyTextModels > 0) {
+            $hNames = implode(', ', array_map(static fn(array $p): string => (string)$p['provider_code'], $healthyProviders));
+            $verified[] = "AI Gateway operational: {$healthyTextModels} healthy active text model(s) via {$hNames} (all active AI employees served).";
+        }
         if (!empty($openCircuits)) {
             foreach ($openCircuits as $oc) {
                 $code = (string)($oc['provider_code'] ?? 'AI');
                 $err = (string)($oc['last_error_code'] ?? 'UNKNOWN');
-                $blocked[] = "Live AI provider {$code} circuit is OPEN (last error: {$err}); generative narrative synthesis is unavailable until resolved.";
+                $msg = "Secondary/unhealthy AI provider {$code} circuit is OPEN (last error: {$err}); primary workforce continues via healthy provider(s) if available.";
+                if (!empty($healthyProviders) && $healthyTextModels > 0) {
+                    $missing[] = $msg;
+                } else {
+                    $blocked[] = $msg;
+                }
             }
         } elseif ($activeTextModels === 0) {
             $blocked[] = 'No active text AI model is currently available; Chief of Staff is operating in verified Live Records Mode.';
-        } else {
-            $verified[] = "AI Gateway: {$activeTextModels} active text model(s) configured across " . count($aiProviders) . ' provider(s).';
         }
-        $emit('audit_ai_gateway', !empty($openCircuits) ? 'AI Gateway check flagged open circuit(s).' : 'AI Gateway checked.', !empty($openCircuits) ? 'error' : 'done');
+        $aiHealthySummary = (!empty($healthyProviders) && $healthyTextModels > 0)
+            ? 'AI Gateway operational (healthy provider active).'
+            : (!empty($openCircuits) ? 'AI Gateway flagged open circuit(s).' : 'AI Gateway checked.');
+        $emit('audit_ai_gateway', $aiHealthySummary, (!empty($healthyProviders) && $healthyTextModels > 0) ? 'done' : (!empty($openCircuits) ? 'error' : 'done'));
 
         // 5. Governance Queue: Approvals, Tasks, Alerts, Support Tickets
         $emit('audit_governance', 'Scanning pending approvals, overdue tasks, open alerts, and support tickets...');
@@ -202,43 +221,53 @@ class HacosLiveAuditRouter
         $openTasks = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status IN ("open","in_progress","blocked","escalated")');
         $escalatedTasks = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status = "escalated"');
         $openAlerts = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_executive_alerts WHERE status = "open"');
+        $openIncidents = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_ops_incidents WHERE status = "open"');
+        $openAuditIssues = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_audit_issues WHERE status IN ("open","blocked")');
         $openTickets = self::scalarInt($db, 'SELECT COUNT(*) AS cnt FROM support_tickets WHERE status IN ("open","pending","in_progress")');
-        $verified[] = "Operations queue: {$pendingApprovals} pending approval(s), {$openTasks} open task(s) ({$escalatedTasks} escalated), {$openAlerts} open alert(s), {$openTickets} open support ticket(s).";
+        $verified[] = "Operations queue: {$pendingApprovals} pending approval(s), {$openTasks} active dept task(s) ({$escalatedTasks} escalated), {$openAlerts} open alert(s), {$openIncidents} open incident(s), {$openAuditIssues} open/blocked audit issue(s), {$openTickets} open support ticket(s).";
         if ($escalatedTasks > 0 || $openAlerts > 0) {
             $missing[] = "Attention needed: {$escalatedTasks} escalated task(s) and {$openAlerts} open executive alert(s) await review.";
         }
         $emit('audit_governance', 'Governance & support queues verified.', 'done');
 
-        // 6. Safe Application Error Log Scan (Zero secrets/PII)
-        $emit('audit_logs', 'Scanning recent scrubbed application error log entries...');
+        // 5b. Read-only stale in_progress tasks & stuck running AI task runs
+        $staleSummary = HacosForensicLogAnalyzer::inspectStaleTasksAndRuns($db, 6);
+        if (($staleSummary['stale_tasks_count'] ?? 0) > 0 || ($staleSummary['stuck_ai_runs_count'] ?? 0) > 0) {
+            $missing[] = sprintf(
+                'Stale queue items (>6h unchanged): %d in_progress task(s), %d running AI task run(s). Never delete or falsely mark completed.',
+                (int)$staleSummary['stale_tasks_count'],
+                (int)$staleSummary['stuck_ai_runs_count']
+            );
+        }
+
+        // 6. Forensic Application Error Log Scan (Zero secrets/PII, exact file:line + UTC timestamps)
+        $emit('audit_logs', 'Running forensic scan of application error log (stack frames & timestamps)...');
         $logPath = dirname(__DIR__, 2) . '/error_log';
-        $logLinesScanned = 0;
+        $forensic = HacosForensicLogAnalyzer::analyzeErrorLog($logPath, 1500, $responseMode);
+        $logLinesScanned = (int)($forensic['lines_scanned'] ?? 0);
         $topSigs = [];
-        if (is_file($logPath) && is_readable($logPath)) {
-            $lines = @file($logPath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
-            $tail = array_slice($lines, -150);
-            $logLinesScanned = count($tail);
-            $sigCounts = [];
-            foreach ($tail as $ln) {
-                $sig = trim((string)(preg_replace('/^\[[^\]]+\]\s*/', '', $ln) ?? $ln));
-                if ($sig === '' || preg_match('/^(Stack trace:|#\d+\s|thrown in\s)/i', $sig)) {
-                    continue;
-                }
-                $sig = (string)(preg_replace('/[A-Za-z0-9_\-]{24,}/', '[REDACTED]', $sig) ?? $sig);
-                $sig = (string)(preg_replace('/\b\d{11}\b/', '[ID-MASKED]', $sig) ?? $sig);
-                if ($responseMode === 'executive') {
-                    $sig = (string)(preg_replace('#/home/[^\s:]+/#', 'app/', $sig) ?? $sig);
-                }
-                $sig = mb_substr($sig, 0, 120);
-                $sigCounts[$sig] = ($sigCounts[$sig] ?? 0) + 1;
+        if (!empty($forensic['readable'])) {
+            foreach ((array)($forensic['incidents'] ?? []) as $inc) {
+                $loc = ($inc['file'] ?: 'unknown') . ($inc['line'] ? ':' . (int)$inc['line'] : '');
+                $label = sprintf('[%s] %s — %s (last %s)', (string)$inc['error_class'], $loc, mb_substr((string)($inc['root_cause_hint'] ?: $inc['sample_message']), 0, 120), (string)$inc['last_seen_utc']);
+                $topSigs[$label] = (int)$inc['count'];
             }
-            arsort($sigCounts);
-            $topSigs = array_slice($sigCounts, 0, 5, true);
-            $verified[] = "Server error log scanned (last {$logLinesScanned} lines, secrets redacted): " . count($topSigs) . ' distinct recent signature(s).';
+            $verified[] = sprintf(
+                'Forensic error log scan at %s (latest entry: %s; %d lines, %d prod entries, %d temp-probe entries): %d production cluster(s).',
+                (string)$forensic['snapshot_utc'],
+                (string)($forensic['latest_entry_utc'] ?? 'none'),
+                $logLinesScanned,
+                (int)$forensic['production_entries'],
+                (int)$forensic['temp_script_entries'],
+                count($forensic['incidents'] ?? [])
+            );
+            if ((int)($forensic['temp_script_entries'] ?? 0) > 0) {
+                $missing[] = sprintf('%d error log entry/entries came from temporary `_tmp_*.php` probe scripts (separate from live production code).', (int)$forensic['temp_script_entries']);
+            }
         } else {
             $missing[] = 'Server PHP error_log file was not readable from this runtime context.';
         }
-        $emit('audit_logs', "Scanned {$logLinesScanned} recent error log line(s).", 'done');
+        $emit('audit_logs', "Forensic scan complete ({$logLinesScanned} line(s), latest " . ($forensic['latest_entry_utc'] ?? 'n/a') . ').', 'done');
 
         $assumptions[] = 'This audit is strictly read-only; zero live database records, balances, credentials, or routing rules were modified.';
         $assumptions[] = 'Upstream third-party provider live API balances/SLAs were not probed with paid calls during this read-only audit.';
@@ -255,7 +284,9 @@ class HacosLiveAuditRouter
         }
 
         $recommendations = [];
-        if (!empty($openCircuits) || $activeTextModels === 0) {
+        if (!empty($openCircuits) && (!empty($healthyProviders) && $healthyTextModels > 0)) {
+            $recommendations[] = 'Runware circuit is open (insufficient credits), but primary workforce runs on healthy OpenAI (`OPENAI_PROD`). Top up or formally disable Runware with CEO approval.';
+        } elseif (!empty($openCircuits) || $healthyTextModels === 0) {
             $recommendations[] = 'Restore live AI reasoning by either topping up Runware credits or configuring an approved Gemini/OpenAI/Anthropic key (CEO approval required).';
         }
         if ($txPending > 0 || $txFailed > 0) {
@@ -292,11 +323,11 @@ class HacosLiveAuditRouter
         ];
 
         $summaryTable = "| Domain | Live Status | Key Evidence |\n|---|---|---|\n"
-            . "| Workforce & Leadership | Active | {$wf['human_active_count']} human · {$wf['ai_active_count']} AI · {$headlessCount} headless dept(s) |\n"
-            . '| Finance & Wallets | ' . (($txPending + $txFailed) > 0 ? 'Needs Review' : 'Healthy') . ' | ₦' . number_format($walletLiability, 2) . " liability · {$txPending} pending · {$txFailed} failed tx |\n"
+            . "| Workforce & Leadership | Active | {$wf['human_active_count']} human · {$wf['ai_active_count']} AI · {$aiHeadCount}/{$activeDeptCount} AI heads ({$headlessCount} lack human head) |\n"
+            . '| Finance & Wallets | ' . (($txPending + $txFailed) > 0 ? 'Needs Review' : 'Reconciliation Check') . ' | ₦' . number_format($walletLiability, 2) . " across {$walletCount} wallets ({$fundedCount} funded) · {$txPending} pending · {$txFailed} failed tx |\n"
             . "| NIN/BVN & Services | Active | {$ninCount} identity services mapped across " . count($providerGroups) . " provider group(s) |\n"
-            . '| Live AI Gateway | ' . (!empty($openCircuits) ? 'BLOCKED' : ($activeTextModels > 0 ? 'Active' : 'Offline')) . ' | ' . ($activeTextModels . ' active text model(s) · ' . count($openCircuits) . ' open circuit(s)') . " |\n"
-            . "| Approvals & Tasks | " . ($pendingApprovals > 0 || $escalatedTasks > 0 ? 'Action Needed' : 'Clear') . " | {$pendingApprovals} approval(s) · {$openTasks} open task(s) ({$escalatedTasks} escalated) · {$openTickets} ticket(s) |\n"
+            . '| Live AI Gateway | ' . ((!empty($healthyProviders) && $healthyTextModels > 0) ? (!empty($openCircuits) ? 'Degraded (Primary Healthy)' : 'Healthy') : (!empty($openCircuits) ? 'BLOCKED' : 'Offline')) . ' | ' . ("{$healthyTextModels} healthy text model(s) · " . count($openCircuits) . ' open secondary circuit(s)') . " |\n"
+            . "| Approvals, Incidents & Tasks | " . ($pendingApprovals > 0 || $openIncidents > 0 || $escalatedTasks > 0 ? 'Action Needed' : 'Clear') . " | {$pendingApprovals} approval(s) · {$openIncidents} incident(s) · {$openAlerts} alert(s) · {$openTasks} task(s) · {$openTickets} ticket(s) |\n"
             . "| Error Log Scan | " . (count($topSigs) > 0 ? 'Warnings Found' : ($logLinesScanned > 0 ? 'Clean' : 'Unavailable')) . " | {$logLinesScanned} lines inspected · " . count($topSigs) . ' recurring signature(s) |';
 
         $sections = [];

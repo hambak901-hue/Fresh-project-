@@ -1,0 +1,185 @@
+{
+  "total_checked": 27,
+  "already_match_both": [
+    "services/CustomerSupportAssistantService.php",
+    "services/Hacos/HacosGovernanceOpsService.php"
+  ],
+  "need_deploy": [
+    {
+      "relative_path": "services/Hacos/HacosForensicLogAnalyzer.php",
+      "local_bytes": 26285,
+      "local_sha10": "647c7e486c",
+      "api_status": "MISSING",
+      "backend_status": "MISSING"
+    },
+    {
+      "relative_path": "config/database.php",
+      "local_bytes": 2525,
+      "local_sha10": "f4c7e1d1a6",
+      "api_status": "DIFF(1716B,f6ec1e8c4f)",
+      "backend_status": "DIFF(1716B,f6ec1e8c4f)"
+    },
+    {
+      "relative_path": "cron/hacos_worker.php",
+      "local_bytes": 19852,
+      "local_sha10": "252e2bf3a6",
+      "api_status": "DIFF(17702B,f49b170dfb)",
+      "backend_status": "DIFF(16715B,3eaf68e17b)"
+    },
+    {
+      "relative_path": "services/Hacos/Adapters/OpenAiCompatibleAdapter.php",
+      "local_bytes": 25129,
+      "local_sha10": "663d3371f6",
+      "api_status": "DIFF(23290B,08758eef3e)",
+      "backend_status": "DIFF(23290B,08758eef3e)"
+    },
+    {
+      "relative_path": "services/Hacos/AiProviderGateway.php",
+      "local_bytes": 66413,
+      "local_sha10": "b7777d66dc",
+      "api_status": "DIFF(61358B,3984118401)",
+      "backend_status": "DIFF(60917B,0225dcaf5f)"
+    },
+    {
+      "relative_path": "services/Hacos/HacosAgentOrchestratorService.php",
+      "local_bytes": 91108,
+      "local_sha10": "5459e13b58",
+      "api_status": "DIFF(76987B,05e7a0bf17)",
+      "backend_status": "DIFF(76987B,05e7a0bf17)"
+    },
+    {
+      "relative_path": "services/Hacos/HacosAiEmployeeService.php",
+      "local_bytes": 50756,
+      "local_sha10": "1ce8711f81",
+      "api_status": "DIFF(53627B,339791520b)",
+      "backend_status": "MATCH"
+    },
+    {
+      "relative_path": "services/Hacos/HacosBudgetUsageService.php",
+      "local_bytes": 86882,
+      "local_sha10": "a5dfa79e1c",
+      "api_status": "DIFF(86472B,95b6e8dbf9)",
+      "backend_status": "DIFF(86472B,95b6e8dbf9)"
+    },
+    {
+      "relative_path": "services/Hacos/HacosCosExecutionEngine.php",
+      "local_bytes": 72438,
+      "local_sha10": "4492756d58",
+      "api_status": "MATCH",
+      "backend_status": "MISSING"
+    },
+    {
+      "relative_path": "services/Hacos/HacosDevWorkspaceService.php",
+      "local_bytes": 30393,
+      "local_sha10": "ae5aff8ed5",
+      "api_status": "MISSING",
+      "backend_status": "MISSING"
+    },
+    {
+      "relative_path": "services/Hacos/HacosKnowledgeService.php",
+      "local_bytes": 104173,
+      "local_sha10": "e400325dfd",
+      "api_status": "DIFF(100729B,b28dba1c77)",
+      "backend_status": "DIFF(100729B,b28dba1c77)"
+    },
+    {
+      "relative_path": "services/Hacos/HacosPermissionService.php",
+      "local_bytes": 42303,
+      "local_sha10": "b6317e966a",
+      "api_status": "DIFF(42295B,05cc47e9fc)",
+      "backend_status": "DIFF(42295B,05cc47e9fc)"
+    },
+    {
+      "relative_path": "services/Hacos/HacosReportingAutomationService.php",
+      "local_bytes": 98207,
+      "local_sha10": "d167ede32f",
+      "api_status": "DIFF(84199B,8611850148)",
+      "backend_status": "DIFF(77277B,9c07620a77)"
+    },
+    {
+      "relative_path": "services/Hacos/HacosWorkforceProvisioningService.php",
+      "local_bytes": 29293,
+      "local_sha10": "a01942ac03",
+      "api_status": "DIFF(29010B,d32ab062ae)",
+      "backend_status": "DIFF(29010B,d32ab062ae)"
+    },
+    {
+      "relative_path": "adapters/telecom/UlamaDataAdapter.php",
+      "local_bytes": 103365,
+      "local_sha10": "20813067ea",
+      "api_status": "DIFF(102659B,52cc4aa5e6)",
+      "backend_status": "DIFF(102609B,bcb7cf6c61)"
+    },
+    {
+      "relative_path": "adapters/verification/TheGreenDomeAdapter.php",
+      "local_bytes": 98222,
+      "local_sha10": "bf9f62e53a",
+      "api_status": "DIFF(97703B,7a52779556)",
+      "backend_status": "DIFF(96433B,7640218540)"
+    },
+    {
+      "relative_path": "services/Hacos/HacosAgentToolExecutor.php",
+      "local_bytes": 80811,
+      "local_sha10": "6eb9689394",
+      "api_status": "DIFF(76800B,d838a5c1df)",
+      "backend_status": "MISSING"
+    },
+    {
+      "relative_path": "services/Hacos/HacosCommandCentreService.php",
+      "local_bytes": 226931,
+      "local_sha10": "564986045a",
+      "api_status": "DIFF(221871B,66e2e3b6cd)",
+      "backend_status": "DIFF(221871B,66e2e3b6cd)"
+    },
+    {
+      "relative_path": "services/Hacos/HacosCosResponseEngine.php",
+      "local_bytes": 185815,
+      "local_sha10": "025c6a8e10",
+      "api_status": "DIFF(183696B,7a1e311803)",
+      "backend_status": "DIFF(182305B,e3ba250095)"
+    },
+    {
+      "relative_path": "services/Hacos/HacosLiveAuditRouter.php",
+      "local_bytes": 21335,
+      "local_sha10": "3be21794cb",
+      "api_status": "DIFF(23729B,17cf5bf34e)",
+      "backend_status": "DIFF(20494B,48565c5947)"
+    },
+    {
+      "relative_path": "services/Hacos/HacosOpsMemoryService.php",
+      "local_bytes": 113480,
+      "local_sha10": "212fa41f92",
+      "api_status": "DIFF(112623B,a5a0fc9f19)",
+      "backend_status": "MISSING"
+    },
+    {
+      "relative_path": "services/Hacos/HacosProactiveMonitorService.php",
+      "local_bytes": 51019,
+      "local_sha10": "efda2569da",
+      "api_status": "DIFF(47910B,007a3339ba)",
+      "backend_status": "MISSING"
+    },
+    {
+      "relative_path": "services/Hacos/HacosToolRegistryService.php",
+      "local_bytes": 39238,
+      "local_sha10": "a100f14e58",
+      "api_status": "DIFF(39169B,b2174a9634)",
+      "backend_status": "DIFF(39169B,b2174a9634)"
+    },
+    {
+      "relative_path": "services/IntelligentRoutingService.php",
+      "local_bytes": 69541,
+      "local_sha10": "418b243675",
+      "api_status": "MATCH",
+      "backend_status": "MISSING"
+    },
+    {
+      "relative_path": "services/ProviderOptionPriceService.php",
+      "local_bytes": 46080,
+      "local_sha10": "54c868af1f",
+      "api_status": "MATCH",
+      "backend_status": "MISSING"
+    }
+  ],
+  "prod_api_stray_probes": []
+}

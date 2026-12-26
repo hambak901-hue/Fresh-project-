@@ -267,9 +267,18 @@ class UlamaDataAdapter implements TelecomAdapterInterface
 
         if ($statusCode >= 400) {
             $msg = is_array($parsed)
-                ? ($parsed['message'] ?? ($parsed['msg'] ?? ($parsed['detail'] ?? ($parsed['error'] ?? "Upstream provider error HTTP {$statusCode}"))))
+                ? (string)($parsed['message'] ?? ($parsed['msg'] ?? ($parsed['detail'] ?? ($parsed['error'] ?? "Upstream provider error HTTP {$statusCode}"))))
                 : "Upstream provider error HTTP {$statusCode}";
-            throw new RuntimeException("UlamaData Error: {$msg}");
+            $msgLower = strtolower($msg);
+            $category = 'provider_http_error';
+            if ($statusCode === 401 || $statusCode === 403) {
+                $category = 'provider_auth_error';
+            } elseif (preg_match('/insufficient\s+(?:balance|funds?|wallet|credit)|low\s+balance|balance\s+is\s+(?:too\s+)?low|not\s+enough\s+(?:balance|funds?)/i', $msgLower) === 1) {
+                $category = 'insufficient_provider_balance';
+            } elseif ($statusCode === 404 || str_contains($msgLower, 'transaction not found') || str_contains($msgLower, 'not found')) {
+                $category = 'transaction_not_found';
+            }
+            throw new RuntimeException("UlamaData Error [{$category}|HTTP {$statusCode}]: {$msg}", $statusCode);
         }
 
         return [

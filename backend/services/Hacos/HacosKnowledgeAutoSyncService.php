@@ -907,9 +907,11 @@ class HacosKnowledgeAutoSyncService
     {
         $patterns = [
             'private_key_block' => ['/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/m', '[REDACTED_PRIVATE_KEY_BLOCK]'],
-            'openai_or_vendor_key' => ['/\b(?:sk-proj-[A-Za-z0-9_-]{12,}|sk-live-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{20,}|AIzaSy[0-9A-Za-z_-]{20,}|rw_[A-Za-z0-9_-]{12,}|pk_live_[A-Za-z0-9_-]{12,}|sk_live_[A-Za-z0-9_-]{12,})\b/', '[REDACTED_API_KEY]'],
-            'bearer_token' => ['/\bBearer\s+[A-Za-z0-9\-._~+\/=]{16,}/i', 'Bearer [REDACTED_TOKEN]'],
+            'openai_or_vendor_key' => ['/\b(?:sk-proj-[A-Za-z0-9_-]{12,}|sk-live-[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{16,}|AIzaSy[0-9A-Za-z_-]{20,}|rw_[A-Za-z0-9_-]{12,}|(?:pk|sk)_(?:live|test)_[A-Za-z0-9_-]{10,}|whsec_[A-Za-z0-9_-]{10,}|FLWSECK[-_A-Za-z0-9]{10,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[abprs]-[A-Za-z0-9-]{8,})\b/', '[REDACTED_API_KEY]'],
+            'bearer_token' => ['/\b(Bearer|Basic|Token)\s+[A-Za-z0-9\-._~+\/=]{10,}/i', '$1 [REDACTED_TOKEN]'],
+            'url_secret_param' => ['/(?i)([?&](?:token|access_token|auth_token|api_?key|apikey|secret|password|passwd|sig|signature|key)=)[^&\s#]+/', '$1[REDACTED_SECRET]'],
             'env_secret_assignment' => ['/\b(DB_PASS|DB_PASSWORD|OPENAI_API_KEY|RUNWARE_API_KEY|PAYSTACK_SECRET_KEY|CRON_SECRET|HACOS_CRON_SECRET|SMTP_PASS|SMTP_PASSWORD|JWT_SECRET|API_SECRET|APP_KEY)\s*=\s*(["\']?)[^\s"\'\r\n]+\2/i', '$1=$2[REDACTED_SECRET]$2'],
+            'generic_secret_kv' => ['/(?i)(["\']?(?:password|passwd|pwd|secret|secret_?key|client_?secret|api_?key|apikey|auth_?token|access_?token|private_?key|webhook_?secret)["\']?\s*[:=>]+\s*)(?:"[^"\']{4,}"|\'[^\']{4,}\'|[^\s,;)\]]{4,})/', '$1[REDACTED_SECRET]'],
             'labelled_nin_bvn' => ['/\b(BVN|NIN)\b(\s*[:=#-]?\s*)\d{11}\b/i', '$1$2[REDACTED_11DIGIT_ID]'],
         ];
 

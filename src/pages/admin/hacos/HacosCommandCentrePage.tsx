@@ -16,6 +16,7 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   Copy,
   Cpu,
@@ -27,7 +28,9 @@ import {
   ListChecks,
   Loader2,
   Lock,
+  Menu,
   MessageSquare,
+  MessageSquarePlus,
   Paperclip,
   PanelLeft,
   Plus,
@@ -128,6 +131,27 @@ export function HacosCommandCentrePage({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const [showTechnicalDetails, setShowTechnicalDetails] = useState(false);
   const [confirmRejectNote, setConfirmRejectNote] = useState('');
+  const [commandMenuOpen, setCommandMenuOpen] = useState(false);
+  const commandMenuRef = useRef<HTMLDivElement | null>(null);
+  const newThreadInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!commandMenuOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (commandMenuRef.current && !commandMenuRef.current.contains(e.target as Node)) {
+        setCommandMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCommandMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [commandMenuOpen]);
 
   // Brief & Department Report state
   const [briefPeriodType, setBriefPeriodType] = useState<'daily' | 'weekly' | 'monthly' | 'ad_hoc'>('daily');
@@ -617,39 +641,82 @@ export function HacosCommandCentrePage({
     { key: 'api_ops', label: 'AI API Operations', icon: Terminal },
   ];
 
+  const activeSubTab = subTabs.find(t => t.key === tab) || subTabs[0];
+  const ActiveSubIcon = activeSubTab.icon;
+
   return (
-    <div className="space-y-5">
-      {/* Navigation Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {subTabs.map(t => {
-            const Icon = t.icon;
-            const active = tab === t.key;
-            return (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => setTab(t.key)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition ${
-                  active
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{t.label}</span>
-              </button>
-            );
-          })}
+    <div className="space-y-4">
+      {/* Compact Dropdown Navigation Strip matching CEO Command Centre selector */}
+      <div
+        ref={commandMenuRef}
+        className="relative bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-2 flex items-center justify-between gap-2"
+      >
+        <div className="flex-1 min-w-0 flex items-center gap-2 p-0.5 relative">
+          <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0">
+            <ActiveSubIcon className="w-4 h-4" />
+          </div>
+          <button
+            type="button"
+            onClick={() => setCommandMenuOpen(v => !v)}
+            aria-expanded={commandMenuOpen}
+            aria-haspopup="listbox"
+            aria-label="Select Command Centre view"
+            className="flex-1 min-w-0 flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 hover:border-indigo-500/50 rounded-xl px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 transition text-left"
+          >
+            <span className="truncate">{activeSubTab.label}</span>
+            <ChevronDown
+              className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-150 ${
+                commandMenuOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {commandMenuOpen && (
+            <div
+              role="listbox"
+              aria-label="Command Centre views"
+              className="absolute left-0 right-0 top-full mt-2 z-30 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-1.5 space-y-0.5"
+            >
+              {subTabs.map(t => {
+                const Icon = t.icon;
+                const active = tab === t.key;
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    onClick={() => {
+                      setTab(t.key);
+                      setCommandMenuOpen(false);
+                    }}
+                    className={`w-full px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 transition text-left ${
+                      active
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{t.label}</span>
+                    </span>
+                    {active && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <button
           type="button"
           onClick={loadOverview}
-          className="px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5"
+          aria-label="Refresh Telemetry"
+          title="Refresh Telemetry"
+          className="px-2.5 sm:px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 shrink-0 transition"
         >
           <RefreshCw className="w-3.5 h-3.5" />
-          <span>Refresh Telemetry</span>
+          <span className="hidden sm:inline">Refresh Telemetry</span>
         </button>
       </div>
 
@@ -993,27 +1060,33 @@ export function HacosCommandCentrePage({
         </div>
       )}
 
-      {/* TAB 2: CHIEF OF STAFF ADVISOR — Clean ChatGPT-Style Executive Workspace */}
+      {/* TAB 2: CHIEF OF STAFF ADVISOR — Minimal Dark Chat Clone */}
       {tab === 'cos_advisor' && (() => {
         const activeThread = data.threads.find(t => t.id === selectedThreadId) || null;
         const quickPrompts = [
-          { label: 'Full System Audit', prompt: 'Run a full live production audit across the entire system.' },
-          { label: 'Staff & Gaps', prompt: 'How many staff do we currently have and where are the gaps?' },
-          { label: 'Financial Position', prompt: 'What is our current financial position?' },
-          { label: 'NIN/BVN Audit', prompt: 'Audit our NIN/BVN integration.' },
-          { label: 'Pending Approvals', prompt: 'What approvals are waiting for me?' },
-          { label: 'Recent Errors', prompt: 'Check the production error log for recent errors.' },
+          { label: 'Run a full live system audit', prompt: 'Run a full live production audit across the entire system.', icon: Activity },
+          { label: 'Check current financial position', prompt: 'What is our current financial position?', icon: Wallet },
+          { label: 'Audit NIN & BVN integrations', prompt: 'Audit our NIN/BVN integration.', icon: ShieldCheck },
+          { label: 'Show pending approvals', prompt: 'What approvals are waiting for me?', icon: ListChecks },
         ];
+        const openNewConversation = () => {
+          if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+            setMobileThreadsOpen(true);
+          } else {
+            setSidebarOpen(true);
+          }
+          window.setTimeout(() => newThreadInputRef.current?.focus(), 120);
+        };
         const renderSidebarContent = (onPicked?: () => void) => (
           <div className="flex flex-col h-full">
-            <div className="p-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+            <div className="p-3.5 border-b border-slate-200 dark:border-white/10 flex items-center justify-between gap-2">
               <span className="text-sm font-semibold text-slate-900 dark:text-white">Conversations</span>
               {onPicked && (
                 <button
                   type="button"
                   onClick={onPicked}
                   aria-label="Close threads drawer"
-                  className="w-10 h-10 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center text-slate-500"
+                  className="w-9 h-9 rounded-full hover:bg-slate-100 dark:hover:bg-white/10 flex items-center justify-center text-slate-500 dark:text-slate-300"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1021,20 +1094,21 @@ export function HacosCommandCentrePage({
             </div>
 
             {canManage && (
-              <form onSubmit={handleCreateThread} className="p-3 space-y-2 border-b border-slate-200/80 dark:border-slate-800">
+              <form onSubmit={handleCreateThread} className="p-3 space-y-2 border-b border-slate-200/80 dark:border-white/10">
                 <input
+                  ref={newThreadInputRef}
                   type="text"
                   value={newThreadTitle}
                   onChange={e => setNewThreadTitle(e.target.value)}
                   placeholder="New conversation title..."
-                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs min-h-[42px]"
+                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#1e1f22] border border-slate-200 dark:border-white/10 text-xs text-slate-900 dark:text-white min-h-[42px]"
                   required
                 />
                 <div className="flex items-center gap-1.5">
                   <select
                     value={newThreadDept}
                     onChange={e => setNewThreadDept(e.target.value)}
-                    className="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-xs min-h-[40px]"
+                    className="flex-1 min-w-0 px-2.5 py-2 rounded-xl bg-white dark:bg-[#1e1f22] border border-slate-200 dark:border-white/10 text-xs text-slate-900 dark:text-white min-h-[40px]"
                   >
                     {!actor.is_department_scoped && <option value="*">All Depts</option>}
                     {data.departments.map(d => (
@@ -1045,7 +1119,7 @@ export function HacosCommandCentrePage({
                   </select>
                   <button
                     type="submit"
-                    className="min-h-[40px] px-3 rounded-xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 text-xs font-semibold flex items-center gap-1 hover:opacity-90 shrink-0"
+                    className="min-h-[40px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold flex items-center gap-1 shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>New</span>
@@ -1056,7 +1130,7 @@ export function HacosCommandCentrePage({
                     type="checkbox"
                     checked={newThreadPrivate}
                     onChange={e => setNewThreadPrivate(e.target.checked)}
-                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                   />
                   <Lock className="w-3 h-3 shrink-0" />
                   <span>Private CEO-only</span>
@@ -1082,8 +1156,8 @@ export function HacosCommandCentrePage({
                       }}
                       className={`w-full text-left px-3 py-2.5 rounded-xl transition space-y-0.5 min-h-[44px] ${
                         active
-                          ? 'bg-slate-200/80 dark:bg-slate-800 text-slate-900 dark:text-white'
-                          : 'hover:bg-slate-100 dark:hover:bg-slate-800/50 text-slate-700 dark:text-slate-300'
+                          ? 'bg-slate-200/80 dark:bg-white/10 text-slate-900 dark:text-white'
+                          : 'hover:bg-slate-100 dark:hover:bg-white/5 text-slate-700 dark:text-slate-300'
                       }`}
                     >
                       <p className="text-xs font-medium truncate flex items-center gap-1.5">
@@ -1102,37 +1176,37 @@ export function HacosCommandCentrePage({
         );
 
         return (
-          <div className="relative rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141518] overflow-hidden flex h-[calc(100dvh-13rem)] min-h-[560px] max-h-[860px]">
+          <div className="relative rounded-3xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#000000] overflow-hidden flex h-[calc(100dvh-11.5rem)] min-h-[540px] max-h-[860px]">
             {/* Desktop Collapsible History Sidebar */}
             {sidebarOpen && (
-              <aside className="hidden lg:flex w-72 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#191a1e] flex-col">
+              <aside className="hidden lg:flex w-72 shrink-0 border-r border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#0d0d10] flex-col">
                 {renderSidebarContent()}
               </aside>
             )}
 
             {/* Mobile Slide-Over Threads Drawer */}
             {mobileThreadsOpen && (
-              <div className="fixed inset-0 z-40 lg:hidden flex">
+              <div className="fixed inset-0 z-50 lg:hidden flex">
                 <div
-                  className="fixed inset-0 bg-slate-950/50 backdrop-blur-[1px]"
+                  className="fixed inset-0 bg-black/70 backdrop-blur-[2px]"
                   onClick={() => setMobileThreadsOpen(false)}
                 />
-                <aside className="relative z-10 w-80 max-w-[85vw] h-full bg-white dark:bg-[#191a1e] shadow-2xl flex flex-col">
+                <aside className="relative z-10 w-80 max-w-[85vw] h-full bg-white dark:bg-[#0d0d10] shadow-2xl flex flex-col">
                   {renderSidebarContent(() => setMobileThreadsOpen(false))}
                 </aside>
               </div>
             )}
 
-            {/* Main Centered Chat Column */}
-            <div className="flex-1 flex flex-col min-w-0">
-              {/* Quiet Executive Chat Top Bar */}
-              <header className="px-3 sm:px-5 py-2.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-                <div className="flex items-center gap-2 min-w-0">
+            {/* Main Minimal Chat Column */}
+            <div className="flex-1 flex flex-col min-w-0 bg-white dark:bg-[#000000]">
+              {/* Minimal Floating Top Bar (Menu button + Context Pill + New Chat circle) */}
+              <header className="px-3.5 sm:px-5 pt-3 pb-2 flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
                   <button
                     type="button"
                     onClick={() => setSidebarOpen(v => !v)}
                     aria-label="Toggle conversations sidebar"
-                    className="hidden lg:flex w-10 h-10 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 items-center justify-center text-slate-600 dark:text-slate-300 shrink-0"
+                    className="hidden lg:flex w-10 h-10 rounded-full bg-slate-100 dark:bg-[#1e1f22] hover:bg-slate-200 dark:hover:bg-[#2a2c31] items-center justify-center text-slate-700 dark:text-slate-100 shrink-0 transition"
                   >
                     <PanelLeft className="w-4 h-4" />
                   </button>
@@ -1140,84 +1214,86 @@ export function HacosCommandCentrePage({
                     type="button"
                     onClick={() => setMobileThreadsOpen(true)}
                     aria-label="Open conversations menu"
-                    className="lg:hidden flex w-10 h-10 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 items-center justify-center text-slate-600 dark:text-slate-300 shrink-0"
+                    className="lg:hidden flex w-10 h-10 rounded-full bg-slate-100 dark:bg-[#1e1f22] hover:bg-slate-200 dark:hover:bg-[#2a2c31] items-center justify-center text-slate-700 dark:text-slate-100 shrink-0 transition"
                   >
-                    <PanelLeft className="w-4 h-4" />
+                    <Menu className="w-4 h-4" />
                   </button>
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (canReadAudit) {
+                        setShowTechnicalDetails(v => !v);
+                      } else {
+                        openNewConversation();
+                      }
+                    }}
+                    title={canReadAudit ? 'Toggle technical details' : 'Chief of Staff'}
+                    className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold truncate max-w-[200px] sm:max-w-[280px] transition ${
+                      showTechnicalDetails
+                        ? 'bg-blue-600/20 text-blue-600 dark:text-blue-300 border border-blue-500/40'
+                        : 'bg-slate-100 dark:bg-[#1e1f22] text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-[#2a2c31]'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5 shrink-0 text-blue-500 dark:text-blue-400" />
+                    <span className="truncate">
                       {activeThread?.title || 'Chief of Staff'}
-                    </h3>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                      {activeThread
-                        ? `${activeThread.is_private !== false ? 'Private CEO thread' : 'Shared thread'} · Live system intelligence`
-                        : 'Select or create a conversation'}
-                    </p>
-                  </div>
+                    </span>
+                  </button>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {canReadAudit && (
-                    <button
-                      type="button"
-                      onClick={() => setShowTechnicalDetails(v => !v)}
-                      className={`min-h-[38px] px-3 rounded-xl text-xs font-medium transition ${
-                        showTechnicalDetails
-                          ? 'bg-slate-900 dark:bg-white text-white dark:text-slate-950'
-                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      {showTechnicalDetails ? 'Technical On' : 'Technical'}
-                    </button>
-                  )}
-                </div>
+                {canManage && (
+                  <button
+                    type="button"
+                    onClick={openNewConversation}
+                    aria-label="Start new conversation"
+                    title="New conversation"
+                    className="w-10 h-10 rounded-full bg-slate-100 dark:bg-[#1e1f22] hover:bg-slate-200 dark:hover:bg-[#2a2c31] flex items-center justify-center text-slate-700 dark:text-slate-100 shrink-0 transition"
+                  >
+                    <MessageSquarePlus className="w-4 h-4" />
+                  </button>
+                )}
               </header>
 
-              {/* Scrollable Conversation Stream */}
-              <div className="flex-1 overflow-y-auto">
-                <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+              {/* Spacious Scrollable Conversation Stream */}
+              <div className="flex-1 overflow-y-auto flex flex-col">
+                <div className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-4 space-y-6 flex flex-col">
                   {!selectedThreadId ? (
-                    <div className="py-16 text-center space-y-3">
-                      <div className="w-12 h-12 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 flex items-center justify-center mx-auto">
-                        <Sparkles className="w-6 h-6" />
-                      </div>
-                      <h4 className="text-lg font-semibold text-slate-900 dark:text-white">
-                        Chief of Staff Advisor
-                      </h4>
-                      <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                        Create a conversation from the sidebar to run live audits, inspect financials, review approvals, or attach files and links.
-                      </p>
+                    <div className="mt-auto pb-2 space-y-3">
+                      <button
+                        type="button"
+                        onClick={openNewConversation}
+                        className="flex items-center gap-3 px-2 py-2.5 rounded-xl text-left text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 transition w-full"
+                      >
+                        <MessageSquarePlus className="w-5 h-5 text-slate-500 dark:text-slate-400 shrink-0" />
+                        <span>Start a new conversation</span>
+                      </button>
                     </div>
                   ) : loadingMessages ? (
-                    <HacosLoadingState label="Loading conversation..." />
+                    <div className="my-auto">
+                      <HacosLoadingState label="Loading conversation..." />
+                    </div>
                   ) : threadMessages.length === 0 && !sendingChat ? (
-                    <div className="py-10 sm:py-16 space-y-8 text-center">
-                      <div className="space-y-2">
-                        <div className="w-11 h-11 rounded-2xl bg-slate-900 dark:bg-white text-white dark:text-slate-950 flex items-center justify-center mx-auto">
-                          <Sparkles className="w-5 h-5" />
-                        </div>
-                        <h4 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
-                          How can I assist today?
-                        </h4>
-                        <p className="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-                          Queries live HambakTech records, service integrations, logs, and approved knowledge — without silently modifying production.
-                        </p>
-                      </div>
-
+                    <div className="flex-1 flex flex-col justify-end pb-1">
                       {canGenerateBriefs && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-xl mx-auto text-left">
-                          {quickPrompts.map(q => (
-                            <button
-                              key={q.label}
-                              type="button"
-                              disabled={sendingChat}
-                              onClick={() => void sendCosPrompt(q.prompt)}
-                              className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 transition disabled:opacity-40 space-y-0.5 min-h-[44px]"
-                            >
-                              <p className="text-xs font-semibold text-slate-900 dark:text-white">{q.label}</p>
-                              <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">{q.prompt}</p>
-                            </button>
-                          ))}
+                        <div className="space-y-1">
+                          {quickPrompts.slice(0, 2).map(q => {
+                            const Icon = q.icon;
+                            return (
+                              <button
+                                key={q.label}
+                                type="button"
+                                disabled={sendingChat}
+                                onClick={() => void sendCosPrompt(q.prompt)}
+                                className="w-full flex items-center gap-3.5 px-2 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-white/5 text-left transition disabled:opacity-40 min-h-[44px]"
+                              >
+                                <Icon className="w-5 h-5 text-slate-500 dark:text-slate-300 shrink-0" />
+                                <span className="text-[15px] font-medium text-slate-800 dark:text-slate-200 truncate">
+                                  {q.label}
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
                       )}
                     </div>
@@ -1284,25 +1360,10 @@ export function HacosCommandCentrePage({
                 </div>
               </div>
 
-              {/* Sticky Bottom Composer */}
+              {/* Sticky Bottom Minimal Pill Composer */}
               {selectedThreadId && canGenerateBriefs && (
-                <div className="shrink-0 bg-gradient-to-t from-white via-white to-white/90 dark:from-[#141518] dark:via-[#141518] dark:to-[#141518]/90 px-3 sm:px-6 pb-3 sm:pb-4 pt-2">
-                  <div className="max-w-3xl mx-auto space-y-2">
-                    {threadMessages.length > 0 && (
-                      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-                        {quickPrompts.slice(0, 4).map(q => (
-                          <button
-                            key={q.label}
-                            type="button"
-                            disabled={sendingChat}
-                            onClick={() => void sendCosPrompt(q.prompt)}
-                            className="shrink-0 px-3 py-1.5 rounded-full border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 hover:bg-slate-100 dark:hover:bg-slate-800 text-[11px] font-medium text-slate-700 dark:text-slate-300 transition disabled:opacity-40"
-                          >
-                            {q.label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                <div className="shrink-0 bg-white dark:bg-[#000000] px-3 sm:px-5 pb-3.5 pt-1.5">
+                  <div className="max-w-3xl mx-auto">
                     <HacosCosChatComposer
                       threadId={selectedThreadId}
                       chatInput={chatInput}
@@ -1322,9 +1383,6 @@ export function HacosCommandCentrePage({
                       attachedLinks={attachedLinks}
                       setAttachedLinks={setAttachedLinks}
                     />
-                    <p className="text-center text-[11px] text-slate-400 dark:text-slate-500">
-                      Read-only audits never modify production. Sensitive changes require CEO approval.
-                    </p>
                   </div>
                 </div>
               )}

@@ -104,6 +104,7 @@ export const DEDICATED_11_SERVICES: DedicatedServiceDirectoryItem[] = [
 const SUPPORTED_DEDICATED_KEYS = new Set<string>([
   ...DEDICATED_11_SERVICES.map(s => s.key),
   'nin_delinking',
+  'nin_express_personalization',
 ]);
 
 function readServiceFromLocation(): string | null {
@@ -191,7 +192,25 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   const [loadingServices, setLoadingServices] = useState<boolean>(true);
 
   // NIN Verification Form State (includes NIN Number, Phone Number, Demographic Verification)
-  const [ninSearchType, setNinSearchType] = useState<NinSearchType>('nin_v1');
+  const [ninSearchType, setNinSearchType] = useState<NinSearchType>(() => {
+    const entryMode = navHistory.getCurrentEntry().ninMode;
+    if (entryMode === 'nin_v1' || entryMode === 'phone_v1' || entryMode === 'demo_v1' || entryMode === 'vnin_verification') {
+      return entryMode;
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        const h = window.location.hash || '';
+        const qIdx = h.indexOf('?');
+        if (qIdx !== -1) {
+          const m = new URLSearchParams(h.slice(qIdx + 1)).get('mode');
+          if (m === 'nin_v1' || m === 'phone_v1' || m === 'demo_v1' || m === 'vnin_verification') return m;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return 'nin_v1';
+  });
   const [ninInputValue, setNinInputValue] = useState<string>('');
   const [demoFirstName, setDemoFirstName] = useState<string>('');
   const [demoLastName, setDemoLastName] = useState<string>('');
@@ -200,7 +219,25 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   const [selectedSlipId, setSelectedSlipId] = useState<string>('');
 
   // BVN Verification Form State
-  const [bvnSearchMode, setBvnSearchMode] = useState<BvnSearchMode>('bvn_number');
+  const [bvnSearchMode, setBvnSearchMode] = useState<BvnSearchMode>(() => {
+    const entryMode = navHistory.getCurrentEntry().ninMode;
+    if (entryMode === 'bvn_number' || entryMode === 'bvn_retrieval') {
+      return entryMode;
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        const h = window.location.hash || '';
+        const qIdx = h.indexOf('?');
+        if (qIdx !== -1) {
+          const m = new URLSearchParams(h.slice(qIdx + 1)).get('mode');
+          if (m === 'bvn_number' || m === 'bvn_retrieval') return m;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return 'bvn_number';
+  });
   const [bvnInputValue, setBvnInputValue] = useState<string>('');
   const [bvnFirstName, setBvnFirstName] = useState<string>('');
   const [bvnLastName, setBvnLastName] = useState<string>('');
@@ -316,6 +353,17 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   useEffect(() => {
     if (typeof window === 'undefined') return;
     return navHistory.subscribe(({ entry, source }) => {
+      if (
+        source === 'push' &&
+        entry.phase === '03' &&
+        entry.customerPage === 'nin' &&
+        entry.ninCategory === 'overview' &&
+        entry.ninService === null
+      ) {
+        setDedicatedService(null);
+        setActiveCategory('overview');
+        return;
+      }
       if (source !== 'pop' && source !== 'hash') return;
       if (entry.phase && entry.phase !== '03' && entry.phase !== '05') return;
       const h = (window.location.hash || '').toLowerCase();
@@ -333,12 +381,18 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       setDedicatedService(null);
 
       const qIdx = (window.location.hash || '').indexOf('?');
-      if (qIdx !== -1) {
-        const catParam = new URLSearchParams((window.location.hash || '').slice(qIdx + 1)).get('cat') as HubCategory | null;
-        if (catParam) {
-          setActiveCategory(catParam);
-          return;
-        }
+      const hashParams = qIdx !== -1 ? new URLSearchParams((window.location.hash || '').slice(qIdx + 1)) : null;
+      const modeParam = hashParams?.get('mode') || entry.ninMode || null;
+      if (modeParam === 'nin_v1' || modeParam === 'phone_v1' || modeParam === 'demo_v1' || modeParam === 'vnin_verification') {
+        setNinSearchType(modeParam);
+      } else if (modeParam === 'bvn_number' || modeParam === 'bvn_retrieval') {
+        setBvnSearchMode(modeParam);
+      }
+
+      const catParam = hashParams?.get('cat') as HubCategory | null;
+      if (catParam) {
+        setActiveCategory(catParam);
+        return;
       }
       if (entry.ninCategory) {
         setActiveCategory(entry.ninCategory as HubCategory);
@@ -765,28 +819,39 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
     ).length;
   }, [modHistory, enrolmentHistory, additionalHistory]);
 
+  const getNinRouteBase = () => {
+    const curPhase = navHistory.getCurrentEntry().phase;
+    const isStandaloneIdentity = curPhase === '05';
+    return {
+      phase: isStandaloneIdentity ? '05' : '03',
+      hashBase: isStandaloneIdentity ? '/#identity' : '/#nin',
+    };
+  };
+
   const openDedicatedService = (serviceKey: string | null) => {
     setDedicatedService(serviceKey);
     setVerifiedRecord(null);
     setError(null);
     setSuccessMessage(null);
     if (typeof window !== 'undefined' && !isAdminOps) {
+      const { phase, hashBase } = getNinRouteBase();
       const nextUrl = serviceKey
-        ? `/#nin?service=${encodeURIComponent(serviceKey)}`
-        : (activeCategory !== 'overview' ? `/#nin?cat=${encodeURIComponent(activeCategory)}` : '/#nin');
+        ? `${hashBase}?service=${encodeURIComponent(serviceKey)}`
+        : (activeCategory !== 'overview' ? `${hashBase}?cat=${encodeURIComponent(activeCategory)}` : hashBase);
       navHistory.pushRoute(
         {
-          phase: '03',
-          customerPage: 'nin',
+          phase,
+          ...(phase === '03' ? { customerPage: 'nin' } : {}),
           ninCategory: activeCategory,
           ninService: serviceKey,
+          ninMode: null,
         },
         nextUrl
       );
     }
   };
 
-  const handleSwitchCategory = (cat: HubCategory) => {
+  const handleSwitchCategory = (cat: HubCategory, modeOverride?: string | null) => {
     setDedicatedService(null);
     setActiveCategory(cat);
     setVerifiedRecord(null);
@@ -795,13 +860,31 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
     setSuccessMessage(null);
     resetIdempotency();
     if (typeof window !== 'undefined' && !isAdminOps) {
-      const nextUrl = cat === 'overview' ? '/#nin' : `/#nin?cat=${encodeURIComponent(cat)}`;
+      const { phase, hashBase } = getNinRouteBase();
+      const activeMode =
+        modeOverride !== undefined
+          ? modeOverride
+          : cat === 'nin_verify'
+          ? ninSearchType
+          : cat === 'bvn_verify'
+          ? bvnSearchMode
+          : null;
+      const params = new URLSearchParams();
+      if (cat !== 'overview') {
+        params.set('cat', cat);
+      }
+      if (activeMode && (cat === 'nin_verify' || cat === 'bvn_verify')) {
+        params.set('mode', activeMode);
+      }
+      const qs = params.toString();
+      const nextUrl = qs ? `${hashBase}?${qs}` : hashBase;
       navHistory.pushRoute(
         {
-          phase: '03',
-          customerPage: 'nin',
+          phase,
+          ...(phase === '03' ? { customerPage: 'nin' } : {}),
           ninCategory: cat,
           ninService: null,
+          ninMode: activeMode,
         },
         nextUrl
       );
@@ -852,6 +935,13 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
     }
 
     const nextCategory = selection.category || 'overview';
+    const nextMode =
+      nextCategory === 'nin_verify'
+        ? (selection.ninSearchType || ninSearchType)
+        : nextCategory === 'bvn_verify'
+        ? (selection.bvnSearchMode || bvnSearchMode)
+        : null;
+
     if (nextCategory === 'overview') {
       setDedicatedService(null);
       setActiveCategory('overview');
@@ -861,20 +951,22 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       setSuccessMessage(null);
       resetIdempotency();
       if (typeof window !== 'undefined' && !isAdminOps) {
+        const { phase, hashBase } = getNinRouteBase();
         navHistory.pushRoute(
           {
-            phase: '03',
-            customerPage: 'nin',
+            phase,
+            ...(phase === '03' ? { customerPage: 'nin' } : {}),
             ninCategory: 'overview',
             ninService: null,
+            ninMode: null,
           },
-          '/#nin'
+          hashBase
         );
       }
       return;
     }
 
-    handleSwitchCategory(nextCategory);
+    handleSwitchCategory(nextCategory, nextMode);
   };
 
   const handleFormSubmit = (e: React.FormEvent) => {
@@ -1786,7 +1878,8 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         />
       ) : dedicatedService === 'nin_tracking' ||
         dedicatedService === 'bvn_enrolment' ||
-        dedicatedService === 'nin_bvn_arrangement' ? (
+        dedicatedService === 'nin_bvn_arrangement' ||
+        dedicatedService === 'nin_express_personalization' ? (
         <DedicatedUnverifiedNoticeCard
           key={`dedicated-unverified-${dedicatedService}`}
           serviceKey={dedicatedService as UnverifiedServiceKey}

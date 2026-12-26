@@ -47,6 +47,7 @@ import {
   UserCog,
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import { navHistory } from '../../lib/navigationHistory';
 import {
   AcademyAnnouncement,
   AcademyApplication,
@@ -645,7 +646,10 @@ export const AcademyManagement: React.FC = () => {
   };
 
   const openVerifyStudentRoute = (studentId: string) => {
-    window.location.hash = `#verify-student/${encodeURIComponent(studentId)}`;
+    navHistory.pushRoute(
+      { phase: '02', publicPage: 'verify-student' },
+      `/#verify-student/${encodeURIComponent(studentId)}`
+    );
   };
 
   const isProtectedRecord = (app: AcademyApplication): boolean => {

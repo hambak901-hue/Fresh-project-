@@ -1654,10 +1654,12 @@ class HacosKnowledgeService
         $patterns = [
             // Emails
             '/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i' => '[REDACTED_EMAIL]',
-            // Authorization Bearer/Basic tokens
-            '/(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._\-+\/=]{10,}/' => '$1 [REDACTED_TOKEN]',
+            // Authorization Bearer/Basic/Token tokens
+            '/(?i)\b(Bearer|Basic|Token)\s+[A-Za-z0-9._\-+\/=]{10,}/' => '$1 [REDACTED_TOKEN]',
+            // URL query secret parameters (?token=..., &api_key=..., &secret=..., &password=...)
+            '/(?i)([?&](?:token|access_token|auth_token|api_?key|apikey|secret|password|passwd|sig|signature|key)=)[^&\s#]+/' => '$1[REDACTED_SECRET]',
             // Known API keys & provider secrets
-            '/\b(?:sk-[A-Za-z0-9_-]{12,}|(?:sk|pk)_(?:live|test)_[A-Za-z0-9_-]{10,}|whsec_[A-Za-z0-9_-]{10,}|FLWSECK[-_A-Za-z0-9]{10,}|AIza[0-9A-Za-z_-]{20,}|rw_[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,})\b/' => '[REDACTED_SECRET_KEY]',
+            '/\b(?:sk-[A-Za-z0-9_-]{12,}|(?:sk|pk)_(?:live|test)_[A-Za-z0-9_-]{10,}|whsec_[A-Za-z0-9_-]{10,}|FLWSECK[-_A-Za-z0-9]{10,}|AIza[0-9A-Za-z_-]{20,}|rw_[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[abprs]-[A-Za-z0-9-]{8,})\b/' => '[REDACTED_SECRET_KEY]',
             // Quoted or unquoted credential key/value pairs
             '/(?i)(["\']?(?:api_?key|secret_?key|client_?secret|password|passwd|db_?pass|smtp_?pass|auth_?token|access_?token|private_?key|secret)["\']?\s*[:=>]+\s*)(?:"[^"\']{4,}"|\'[^\']{4,}\'|[^\s,;)\]]{4,})/' => '$1[REDACTED_SECRET]',
             // Labeled Nigerian NIN / BVN (11 digits) and bank account numbers (10 digits)

@@ -51,6 +51,7 @@ interface KycProviderItem {
 interface KycProviderConfigState {
   selected_provider: string;
   selected_provider_label: string;
+  is_explicitly_configured?: boolean;
   allow_fallback: boolean;
   providers: KycProviderItem[];
 }
@@ -82,6 +83,11 @@ export function AdminKycManagement() {
     info_requested: 0,
   });
   const [rules, setRules] = useState<ServiceSecurityRule[]>([]);
+  const [canEditRules, setCanEditRules] = useState<boolean>(false);
+  const [subPage, setSubPage] = useState<number>(1);
+  const [subTotalPages, setSubTotalPages] = useState<number>(1);
+  const [subTotalCount, setSubTotalCount] = useState<number>(0);
+  const [revealSensitiveIds, setRevealSensitiveIds] = useState<boolean>(false);
 
   // Filters
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -116,17 +122,23 @@ export function AdminKycManagement() {
   // Success / Error messages
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-  const loadSubmissions = async () => {
+  const loadSubmissions = async (targetPage?: number) => {
+    const pg = targetPage ?? subPage;
     setLoading(true);
     try {
       const res = await api.getAdminKycSubmissions({
         status: statusFilter === 'all' ? undefined : statusFilter,
         level: levelFilter === 'all' ? undefined : levelFilter,
         search: searchTerm.trim() || undefined,
+        page: pg,
+        limit: 25,
       });
       if (res.success) {
         setSubmissions(res.submissions);
         setMetrics(res.metrics);
+        const pag = res.pagination;
+        setSubTotalPages(Math.max(1, Number(pag?.pages ?? res.pages ?? 1)));
+        setSubTotalCount(Number(pag?.total ?? res.total ?? res.submissions.length));
       }
     } catch (err: any) {
       setFeedback({ type: 'error', message: err.message || 'Failed to fetch KYC submissions' });
@@ -140,9 +152,14 @@ export function AdminKycManagement() {
       const res = await api.getAdminServiceSecurityRules();
       if (res.success) {
         setRules(res.rules);
+        setCanEditRules(Boolean(res.can_edit));
+      } else {
+        setFeedback({ type: 'error', message: 'Unable to load service security rules.' });
       }
     } catch (err: any) {
-      console.error('Failed to load rules:', err);
+      setRules([]);
+      setCanEditRules(false);
+      setFeedback({ type: 'error', message: err?.message || 'Failed to load PIN & KYC policies.' });
     }
   };
 
@@ -209,17 +226,18 @@ export function AdminKycManagement() {
 
   useEffect(() => {
     if (activeTab === 'queue') {
-      loadSubmissions();
+      loadSubmissions(subPage);
     } else if (activeTab === 'rules') {
       loadRules();
     } else if (activeTab === 'provider') {
       loadProviderConfig(false);
     }
-  }, [activeTab, statusFilter, levelFilter]);
+  }, [activeTab, statusFilter, levelFilter, subPage]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    loadSubmissions();
+    setSubPage(1);
+    loadSubmissions(1);
   };
 
   const classifyClientVerifyError = (errMsg: string, payload?: any, statusCode?: number): string => {
@@ -487,7 +505,10 @@ export function AdminKycManagement() {
               </div>
               <select
                 value={statusFilter}
-                onChange={e => setStatusFilter(e.target.value)}
+                onChange={e => {
+                  setStatusFilter(e.target.value);
+                  setSubPage(1);
+                }}
                 className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:outline-none"
               >
                 <option value="all">All Statuses</option>
@@ -499,7 +520,10 @@ export function AdminKycManagement() {
 
               <select
                 value={levelFilter}
-                onChange={e => setLevelFilter(e.target.value)}
+                onChange={e => {
+                  setLevelFilter(e.target.value);
+                  setSubPage(1);
+                }}
                 className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:outline-none"
               >
                 <option value="all">All Tiers</option>
@@ -509,7 +533,7 @@ export function AdminKycManagement() {
               </select>
 
               <button
-                onClick={loadSubmissions}
+                onClick={() => void loadSubmissions(subPage)}
                 disabled={loading}
                 className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition"
                 title="Refresh table"
@@ -606,6 +630,7 @@ export function AdminKycManagement() {
                               setSelectedSubmission(sub);
                               setAutoVerifyResult(sub.automated_verification_result || null);
                               setAutoVerifyError(null);
+                              setRevealSensitiveIds(false);
                             }}
                             className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition"
                           >
@@ -618,6 +643,28 @@ export function AdminKycManagement() {
                   )}
                 </tbody>
               </table>
+            </div>
+            <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
+              <span>Showing {submissions.length} of {subTotalCount} submissions</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={subPage <= 1}
+                  onClick={() => setSubPage(p => Math.max(1, p - 1))}
+                  className="px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 font-semibold"
+                >
+                  Previous
+                </button>
+                <span>Page {subPage} of {subTotalPages}</span>
+                <button
+                  type="button"
+                  disabled={subPage >= subTotalPages}
+                  onClick={() => setSubPage(p => Math.min(subTotalPages, p + 1))}
+                  className="px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 font-semibold"
+                >
+                  Next
+                </button>
+              </div>
             </div>
           </div>
         </>
@@ -642,6 +689,13 @@ export function AdminKycManagement() {
               Refresh Policies
             </button>
           </div>
+
+          {!canEditRules && (
+            <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2">
+              <Lock className="w-4 h-4 shrink-0" />
+              <span>Read-only view. Only a Super Admin can modify PIN enforcement, minimum KYC tier, or daily transaction caps.</span>
+            </div>
+          )}
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -691,12 +745,18 @@ export function AdminKycManagement() {
                     </td>
                     <td className="py-3 px-4 text-slate-600 dark:text-slate-400 max-w-xs truncate">{rule.description}</td>
                     <td className="py-3 px-4 text-right">
-                      <button
-                        onClick={() => setEditingRule({ ...rule })}
-                        className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold transition"
-                      >
-                        Configure
-                      </button>
+                      {canEditRules ? (
+                        <button
+                          onClick={() => setEditingRule({ ...rule })}
+                          className="px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold transition"
+                        >
+                          Configure
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-slate-400 font-medium inline-flex items-center gap-1">
+                          <Lock className="w-3 h-3" /> Read-only
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -765,6 +825,15 @@ export function AdminKycManagement() {
               </div>
             </div>
           </div>
+
+          {providerConfig && providerConfig.is_explicitly_configured === false && (
+            <div role="alert" className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/30 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+              <span>
+                <strong>Configuration notice:</strong> No explicit <code>kyc_auto_verify_provider</code> setting is saved in the database yet — currently falling back to the default provider (<strong>{providerConfig.selected_provider_label}</strong>). Select and save your preferred funded provider below.
+              </span>
+            </div>
+          )}
 
           {/* Provider Selection Cards */}
           {loadingProviderConfig && !providerConfig ? (
@@ -930,7 +999,7 @@ export function AdminKycManagement() {
             </div>
 
             {/* Customer Details Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-4 rounded-2xl bg-slate-850/80 border border-slate-200 dark:border-slate-800 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-4 rounded-2xl bg-slate-100/80 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 text-xs">
               <div>
                 <span className="text-slate-600 dark:text-slate-500">Date of Birth:</span>
                 <p className="font-semibold text-slate-800 dark:text-slate-200">{selectedSubmission.date_of_birth}</p>
@@ -953,15 +1022,36 @@ export function AdminKycManagement() {
               </div>
               <div>
                 <span className="text-slate-600 dark:text-slate-500">NIN:</span>
-                <p className="font-mono font-bold text-slate-800 dark:text-slate-200">{selectedSubmission.nin || 'Not provided'}</p>
+                <p className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                  {selectedSubmission.nin
+                    ? revealSensitiveIds
+                      ? selectedSubmission.nin
+                      : `${selectedSubmission.nin.slice(0, 3)}******${selectedSubmission.nin.slice(-2)}`
+                    : 'Not provided'}
+                </p>
               </div>
               <div>
                 <span className="text-slate-600 dark:text-slate-500">BVN:</span>
-                <p className="font-mono font-bold text-slate-800 dark:text-slate-200">{selectedSubmission.bvn || 'Not provided'}</p>
+                <p className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                  {selectedSubmission.bvn
+                    ? revealSensitiveIds
+                      ? selectedSubmission.bvn
+                      : `${selectedSubmission.bvn.slice(0, 3)}******${selectedSubmission.bvn.slice(-2)}`
+                    : 'Not provided'}
+                </p>
               </div>
               <div>
                 <span className="text-slate-600 dark:text-slate-500">ID Serial:</span>
                 <p className="font-mono font-bold text-slate-800 dark:text-slate-200">{selectedSubmission.id_number} ({selectedSubmission.id_type})</p>
+                {(selectedSubmission.nin || selectedSubmission.bvn) && (
+                  <button
+                    type="button"
+                    onClick={() => setRevealSensitiveIds(v => !v)}
+                    className="mt-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+                  >
+                    {revealSensitiveIds ? 'Hide NIN/BVN' : 'Reveal NIN/BVN'}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1256,7 +1346,7 @@ export function AdminKycManagement() {
             </div>
 
             <div className="space-y-4 text-xs">
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-850 border border-slate-200 dark:border-slate-800">
+              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-100/80 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800">
                 <div>
                   <span className="font-semibold text-slate-900 dark:text-white block">Enforce 4-Digit Transaction PIN</span>
                   <p className="text-[11px] text-slate-600 dark:text-slate-400">Customer must enter hashed PIN before debiting wallet.</p>

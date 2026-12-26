@@ -640,6 +640,27 @@ final class HacosDevWorkspaceService
 
     private static function redactSecrets(string $text): string
     {
-        return (string)(preg_replace('/\b(sk-[A-Za-z0-9_-]{8,}|Bearer\s+\S+|AIza[0-9A-Za-z_-]{20,})\b/i', '[REDACTED]', $text) ?? $text);
+        $patterns = [
+            // Authorization headers & tokens (Bearer / Basic / Token)
+            '/(?i)\b(Authorization\s*:\s*)(?:Bearer|Basic|Token)\s+\S+/' => '$1[REDACTED]',
+            '/(?i)\b(Bearer|Basic|Token)\s+[A-Za-z0-9._\-+\/=]{8,}/' => '$1 [REDACTED]',
+            // Known API keys & provider tokens
+            '/\b(?:sk-[A-Za-z0-9_-]{8,}|(?:sk|pk)_(?:live|test)_[A-Za-z0-9_-]{8,}|whsec_[A-Za-z0-9_-]{8,}|FLWSECK[-_A-Za-z0-9]{8,}|AIza[0-9A-Za-z_-]{20,}|rw_[A-Za-z0-9_-]{12,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xox[abprs]-[A-Za-z0-9-]{8,})\b/' => '[REDACTED]',
+            // URL query secret parameters (?token=..., &api_key=..., &secret=..., &password=...)
+            '/(?i)([?&](?:token|access_token|auth_token|api_?key|apikey|secret|password|passwd|sig|signature|key)=)[^&\s#]+/' => '$1[REDACTED]',
+            // Credential key=value / key: value pairs (quoted or unquoted)
+            '/(?i)(["\']?(?:password|passwd|pwd|db_?pass|smtp_?pass|secret|secret_?key|client_?secret|api_?key|apikey|token|auth_?token|access_?token|private_?key|webhook_?secret)["\']?\s*[:=>]+\s*)(?:"[^"]*"|\'[^\']*\'|[^\s,;)\]]+)/' => '$1[REDACTED]',
+            // Labeled Nigerian NIN / BVN / phone (11 digits) and bank account numbers (10 digits)
+            '/(?i)\b(NIN|BVN|phone)(?:\s*(?:number|no\.?|id|#))?\s*[:=#-]?\s*\d{11}\b/' => '$1: [REDACTED]',
+            '/(?i)\b(account|acct)(?:\s*(?:number|no\.?|#))?\s*[:=#-]?\s*\d{10}\b/' => '$1: [REDACTED]',
+        ];
+        $out = $text;
+        foreach ($patterns as $rx => $repl) {
+            $replaced = preg_replace($rx, $repl, $out);
+            if ($replaced !== null) {
+                $out = $replaced;
+            }
+        }
+        return $out;
     }
 }

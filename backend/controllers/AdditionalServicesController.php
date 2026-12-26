@@ -96,6 +96,16 @@ class AdditionalServicesController
                 'alternative_service_key' => 'nin_validation',
                 'alternative_label' => 'Check NIN Validation or Self-MOD IPE',
             ],
+            [
+                'service_key' => 'nin_express_personalization',
+                'name' => 'NIN Express Personalisation',
+                'supported' => false,
+                'status' => 'not_yet_supported',
+                'label' => 'Pending Verification',
+                'description' => 'Express Personalisation is not yet supported because its official provider API specification, required request fields, and wholesale tariff have not been confirmed.',
+                'alternative_service_key' => 'nin_personalization',
+                'alternative_label' => 'Use Standard NIN Personalisation',
+            ],
         ];
     }
 
@@ -600,6 +610,15 @@ class AdditionalServicesController
                 $resultMeta['secondary_result_document']['download_url'] = $ep . '?download=1&doc_id=' . urlencode($secDocId);
             }
         }
+        if (!empty($resultMeta['result_photo_document']) && is_array($resultMeta['result_photo_document'])) {
+            $photoDocId = (string)($resultMeta['result_photo_document']['id'] ?? '');
+            $ep = '/api/additional-services/' . $row['id'] . '/result-document';
+            if ($photoDocId !== '') {
+                $resultMeta['result_photo_document']['preview_url'] = $ep . '?doc_id=' . urlencode($photoDocId);
+                $resultMeta['result_photo_document']['download_url'] = $ep . '?download=1&doc_id=' . urlencode($photoDocId);
+                $resultMeta['result_photo_document']['file_url'] = $ep . '?download=1&doc_id=' . urlencode($photoDocId);
+            }
+        }
 
         $infoHistory = $this->decodeJsonColumn($row['additional_info_history'] ?? null, []);
         if (!$isAdmin && is_array($infoHistory)) {
@@ -956,10 +975,19 @@ class AdditionalServicesController
 
         $services = [];
         foreach ($rows as $row) {
-            $sk = (string)($row['service_key'] ?? '');
-            if (($this->getMappingSpec($sk, $row['provider_id'] ?? null) ?? TwoSureVerifyAdapter::getAdditionalMappingSpec($sk)) !== null) {
-                $services[] = $this->formatServiceRow($row, $isAdmin);
+            $sk = strtolower(trim((string)($row['service_key'] ?? '')));
+            $pid = strtolower(trim((string)($row['provider_id'] ?? '')));
+            $spec = $this->getMappingSpec($sk, $row['provider_id'] ?? null) ?? TwoSureVerifyAdapter::getAdditionalMappingSpec($sk);
+            if ($spec === null) {
+                continue;
             }
+            if (
+                in_array($sk, ['nin_express_personalization', 'express_personalization', 'expresspersonalization'], true)
+                && ($pid === 'thegreendome' || !empty($spec['unconfirmed']) || (float)($row['selling_price'] ?? 0) <= 0)
+            ) {
+                continue;
+            }
+            $services[] = $this->formatServiceRow($row, $isAdmin);
         }
 
         Response::success([
@@ -2351,7 +2379,8 @@ class AdditionalServicesController
             $this->db->execute('UPDATE modification_requests SET provider_transaction_id = :ptx, provider_response = :pres WHERE id = :id', ['ptx' => $resolvedTxId, 'pres' => $sanitizedPollResp, 'id' => $row['id']]);
         }
 
-        if ($newStatus === 'completed' || $prevStatus === 'completed' || $this->hasSubstantiveProviderResult($res)) {
+        $hasPhotoCandidate = !empty($res['data']['photo']) || !empty($res['raw']['photo']) || !empty($res['data']['base64Image']) || !empty($res['raw']['base64Image']) || !empty($res['data']['image']) || !empty($res['raw']['image']);
+        if ($newStatus === 'completed' || $prevStatus === 'completed' || $this->hasSubstantiveProviderResult($res) || $hasPhotoCandidate) {
             $freshForDoc = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $row['id']]) ?: $row;
             ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $res, $adapter->getAuthHeaders());
         }
@@ -2566,6 +2595,8 @@ class AdditionalServicesController
             'dob' => $dob !== '' ? $dob : null,
             'tracking_id' => $trackingId !== '' ? $trackingId : null,
             'reply' => $reply !== '' ? $reply : null,
+            'has_photo' => !empty($formattedRow['result_photo_document']),
+            'result_photo_document' => $formattedRow['result_photo_document'] ?? null,
         ];
     }
 
@@ -3237,7 +3268,7 @@ class AdditionalServicesController
             $this->submitBatchValidation($request);
             return;
         }
-        if (!in_array($serviceKey, ['ipe_clearance', 'nin_personalization', 'nin_personalization_2', 'nin_express_personalization', 'express_personalization'], true)) {
+        if (!in_array($serviceKey, ['ipe_clearance', 'nin_personalization', 'nin_personalization_2'], true)) {
             Response::error('Batch tracking submission is supported for IPE Clearance and NIN Personalisation services.', 422);
         }
 
@@ -3995,6 +4026,14 @@ class AdditionalServicesController
                     }
 
                     $safeReply = $reply !== '' ? $this->sanitizeCustomerError($reply) : '';
+                    $transientPhotoDataUri = null;
+                    foreach ((array)($extracted['extracted_photos'] ?? []) as $ep) {
+                        $decP = ResultDocumentService::decodeAndValidateProviderImageBase64((string)($ep['base64'] ?? ''), (string)($ep['mime'] ?? ''));
+                        if (!empty($decP['ok']) && is_string($decP['bytes'])) {
+                            $transientPhotoDataUri = 'data:' . ($decP['mime'] ?: 'image/jpeg') . ';base64,' . base64_encode($decP['bytes']);
+                            break;
+                        }
+                    }
                     Response::success([
                         'found' => !empty($res['success']) || !empty($extracted['tracking_id']) || !empty($details['name']),
                         'request' => null,
@@ -4006,6 +4045,9 @@ class AdditionalServicesController
                             'dob' => $details['dob'] ?? null,
                             'tracking_id' => $extracted['tracking_id'] ?? ($details['tracking_id'] ?? null),
                             'reply' => $safeReply !== '' ? $safeReply : null,
+                            'has_photo' => $transientPhotoDataUri !== null,
+                            'photo' => $transientPhotoDataUri,
+                            'result_photo_document' => null,
                         ],
                     ], $safeReply !== '' ? $safeReply : 'Validation check completed.');
                     return;

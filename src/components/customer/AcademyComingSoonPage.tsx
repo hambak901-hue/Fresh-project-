@@ -34,6 +34,7 @@ import {
   CheckSquare,
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import { navHistory } from '../../lib/navigationHistory';
 import { useAuth } from '../../context/AuthContext';
 import {
   AcademyAccessSummary,
@@ -1184,7 +1185,10 @@ export function AcademyComingSoonPage() {
           academyAddress={academyAddress}
           onClose={() => setIdCardStudent(null)}
           onOpenVerifyPage={(sid) => {
-            window.location.hash = `#verify-student/${encodeURIComponent(sid)}`;
+            navHistory.pushRoute(
+              { phase: '02', publicPage: 'verify-student' },
+              `/#verify-student/${encodeURIComponent(sid)}`
+            );
           }}
         />
       )}

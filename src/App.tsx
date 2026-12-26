@@ -278,7 +278,7 @@ function MainAppContent() {
         sp.delete('_cb');
         const nextQs = sp.toString();
         const nextUrl = `${window.location.pathname || '/'}${nextQs ? `?${nextQs}` : ''}${window.location.hash || ''}`;
-        window.history.replaceState(null, '', nextUrl);
+        navHistory.replaceRoute({}, nextUrl);
       }
     } catch {
       // Ignore malformed search params
@@ -338,12 +338,12 @@ function MainAppContent() {
     if (routeToAdmin) {
       setActivePhase('04');
       if (typeof window !== 'undefined') {
-        window.history.replaceState(null, '', '/#admin');
+        navHistory.replaceRoute({ phase: '04', adminTab: 'overview' }, '/#admin');
       }
     } else {
       setActivePhase('06');
       if (typeof window !== 'undefined') {
-        window.history.replaceState(null, '', '/#login');
+        navHistory.replaceRoute({ phase: '06' }, '/#login');
       }
     }
     if (typeof window !== 'undefined') {
@@ -574,8 +574,14 @@ function MainAppContent() {
     };
 
     const unsub = navHistory.subscribe(({ entry, source }) => {
-      if (source !== 'pop' && source !== 'hash') return;
-      handleUrlChange(entry.phase, entry.publicPage);
+      if (source === 'pop' || source === 'hash') {
+        handleUrlChange(entry.phase, entry.publicPage);
+        return;
+      }
+      if (source === 'push' && entry.phase === '02' && entry.publicPage === 'verify-student') {
+        handleUrlChange(entry.phase, entry.publicPage);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     });
 
     handleUrlChange();
@@ -739,8 +745,9 @@ function MainAppContent() {
       if (processedPaymentKeyRef.current === dedupeKey) return;
       processedPaymentKeyRef.current = dedupeKey;
 
-      const cleanHash = shouldRouteToConsole(user) ? '#admin' : '#portal';
-      window.history.replaceState(null, '', `/${cleanHash}`);
+      const cleanPhase = shouldRouteToConsole(user) ? '04' : '03';
+      const cleanHash = cleanPhase === '04' ? '#admin' : '#portal';
+      navHistory.replaceRoute({ phase: cleanPhase }, `/${cleanHash}`);
 
       if (statusParam === 'cancelled' || statusParam === 'canceled') {
         setPaymentReturnState({
@@ -780,7 +787,10 @@ function MainAppContent() {
       if (processedEmailVerifyRef.current === dedupeKey) return;
       processedEmailVerifyRef.current = dedupeKey;
 
-      window.history.replaceState(null, '', userRef.current ? '/#portal' : '/');
+      navHistory.replaceRoute(
+        userRef.current ? { phase: '03' } : { phase: '02', publicPage: 'home' },
+        userRef.current ? '/#portal' : '/'
+      );
       setEmailVerifyState({ status: 'verifying', message: 'Confirming your email address...' });
 
       api.verifyEmail({
@@ -926,7 +936,7 @@ function MainAppContent() {
     void logout();
     manualPublicBrowseRef.current = false;
     setActivePhase('06');
-    window.history.replaceState(null, '', '/#login');
+    navHistory.replaceRoute({ phase: '06' }, '/#login');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1381,7 +1391,7 @@ function MainAppContent() {
                       setAcademyActivationToken(null);
                       manualPublicBrowseRef.current = false;
                       if (typeof window !== 'undefined') {
-                        window.history.replaceState(null, '', '/#portal');
+                        navHistory.replaceRoute({ phase: '03' }, '/#portal');
                       }
                       await refreshUser();
                       setActivePhase('03');
@@ -1453,7 +1463,7 @@ function MainAppContent() {
             onClose={() => {
               setAuthModalOpen(false);
               if (typeof window !== 'undefined' && window.location.hash.toLowerCase() === '#register') {
-                window.history.replaceState(null, '', '/');
+                navHistory.replaceRoute({ phase: '02', publicPage: activePublicPage }, '/');
               }
             }}
             initialMode={authMode}

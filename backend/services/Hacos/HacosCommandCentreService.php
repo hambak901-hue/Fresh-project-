@@ -901,42 +901,16 @@ class HacosCommandCentreService
             $agErrMsg = '';
         }
 
-        // When OpenAI is down due to billing/credits/rate-limit/auth/timeout, NEVER run regex policy-refusal
-        // against diagnostic prompts — return a truthful AI-service-unavailable disclosure instead!
-        if ($agenticFailureNote !== '' && self::isProviderOutageErrorCode($agErrCode)) {
-            $cosIdOutage = Security::generateUuid();
-            $outageText = $agenticFailureNote
-                . "\n\n**What happened:** Your instruction was **not** refused by governance policy, **no** tasks were falsely marked completed, and **no** unauthorized wallet, customer, credential, or production changes were executed.\n"
-                . "**Next step:** Existing queued tasks remain preserved and can resume automatically once the AI provider issue above is resolved.";
-            $db->execute(
-                'INSERT INTO hacos_cos_messages
-                 (id, thread_id, sender_role, sender_user_id, message_text, detected_language, response_language, intent_key,
-                  routing_mode, model_used, model_invocation_status, verified_facts_json, missing_data_gaps_json,
-                  recommended_actions_json, citations_json, tool_trace_json)
-                 VALUES (:id, :tid, "chief_of_staff", NULL, :msg, :dl, :rl, "ai_provider_unavailable",
-                         "direct_status", NULL, "unavailable_disclosed", :vf, :mdg, :ra, :cit, :tt)',
-                [
-                    'id' => $cosIdOutage,
-                    'tid' => $threadId,
-                    'msg' => $outageText,
-                    'dl' => $detectedLanguage,
-                    'rl' => $responseLanguage,
-                    'vf' => json_encode(['AI execution paused truthfully; no tasks were falsely marked completed.', 'Security boundaries remain enforced server-side.']),
-                    'mdg' => json_encode([$agErrCode !== '' ? "Provider status: {$agErrCode}" : 'AI provider unavailable']),
-                    'ra' => json_encode([
-                        $agErrCode === 'AI_INSUFFICIENT_CREDITS'
-                            ? 'Add prepaid credits to the configured AI provider account to resume orchestration.'
-                            : 'Check AI Provider Health & Circuit Breakers before retrying this instruction.',
-                    ]),
-                    'cit' => json_encode([['type' => 'provider_health', 'ref' => 'AI_GATEWAY:' . ($agErrCode ?: 'UNAVAILABLE'), 'title' => 'AI Provider Status', 'timestamp' => gmdate('c')]]),
-                    'tt' => json_encode([['tool' => 'ai_provider_gateway', 'scope' => $deptScope, 'status' => 'unavailable', 'error_code' => $agErrCode ?: 'UNAVAILABLE', 'summary' => $agErrMsg !== '' ? $agErrMsg : 'AI reasoning unavailable']]),
-                ]
-            );
-            $db->execute('UPDATE hacos_cos_threads SET last_message_at = NOW(), message_count = message_count + 2 WHERE id = :tid', ['tid' => $threadId]);
-            return self::getThreadMessages($db, $ctx, $threadId, $request);
+        // When AI providers are unavailable (credits exhausted, circuit open, rate-limited, auth/timeout),
+        // NEVER halt the entire operating system or misclassify diagnostic prompts as policy refusals.
+        // Preserve the honest AI-provider outage disclosure AND continue into Mode A (independent
+        // deterministic PHP execution, forensic error-log inspection, DB checks, and safe task handling).
+        $providerOutageFallback = ($agenticFailureNote !== '' && self::isProviderOutageErrorCode($agErrCode));
+        if ($providerOutageFallback) {
+            $emitStage('offline_mode', 'AI provider unavailable — switching to independent deterministic HOCOS mode...');
         }
 
-        // Negation- and diagnostic-aware safety gate only when non-outage fallback path runs
+        // Negation- and diagnostic-aware safety gate ALWAYS remains active (both Mode A offline & Mode B AI-assisted)
         $fbBlocked = self::detectDirectRestrictedMutation($prompt);
         if ($fbBlocked !== null) {
             $cosIdFb = Security::generateUuid();
@@ -965,6 +939,15 @@ class HacosCommandCentreService
         // Gather live verified facts ONLY relevant to the CEO's actual question
         $nowIso = gmdate('c');
         $toolTrace = [];
+        if ($providerOutageFallback) {
+            $toolTrace[] = [
+                'tool' => 'ai_provider_gateway',
+                'scope' => $deptScope,
+                'status' => 'unavailable_switched_to_mode_a',
+                'error_code' => $agErrCode ?: 'UNAVAILABLE',
+                'summary' => ($agErrMsg !== '' ? $agErrMsg . ' — ' : '') . 'Switched to independent deterministic HOCOS mode (Mode A).',
+            ];
+        }
         $citations = [];
         $verifiedFacts = [];
         $missingGaps = $agenticFailureNote !== '' ? [$agenticFailureNote] : [];

@@ -882,7 +882,7 @@ export const IdentityOverviewView: React.FC<IdentityOverviewViewProps> = ({
 
           {enabledAdditionalServices.map(svc => {
             const targetKey =
-              svc.service_key === 'nin_personalization_2' || svc.service_key === 'nin_express_personalization'
+              svc.service_key === 'nin_personalization_2'
                 ? 'nin_personalization'
                 : svc.service_key;
             const Icon =

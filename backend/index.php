@@ -754,6 +754,7 @@ $router->post('/api/admin/staff/:id/reset-password', [AdminController::class, 's
 
 // Audit Trail & Activity Logs
 $router->get('/api/admin/audit-logs', [AdminController::class, 'auditLogs']);
+$router->get('/api/admin/audit-logs/export', [AdminController::class, 'exportAuditLogs']);
 
 // Centralized Activity Monitoring (Footprints)
 $router->get('/api/admin/footprints', [AdminController::class, 'footprints']);

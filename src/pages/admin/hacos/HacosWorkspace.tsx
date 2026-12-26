@@ -11,7 +11,6 @@ import type {
   HacosFeatureFlags,
   HacosSectionKey,
 } from '../../../types/hacos';
-import { HacosHeader } from '../../../components/hacos/HacosHeader';
 import { HacosSectionNav } from '../../../components/hacos/HacosSectionNav';
 import { HacosPermissionGuard } from '../../../components/hacos/HacosPermissionGuard';
 import {
@@ -163,22 +162,15 @@ export function HacosWorkspace({
   const isCeoSettingsRecovery = activeSection === 'settings' && actor.is_ceo;
 
   return (
-    <div className="space-y-5">
-      <HacosHeader
-        section={activeSection}
-        actor={actor}
-        flags={flags}
-        refreshing={loading}
-        onRefresh={handleRefresh}
-        onNavigateSection={handleNavigateSection}
-      />
-
+    <div className="space-y-3 sm:space-y-4">
       <HacosSectionNav
         activeSection={activeSection}
         actor={actor}
         capabilities={capabilities}
         flags={flags}
         onSelectSection={handleNavigateSection}
+        onRefresh={handleRefresh}
+        refreshing={loading}
       />
 
       {!masterEnabled && !isCeoSettingsRecovery ? (

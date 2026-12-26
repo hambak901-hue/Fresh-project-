@@ -28,6 +28,7 @@ import {
 } from '../../types';
 import { getModificationStatusStyle } from '../customer/ModificationSection';
 import { getChecklistStatusBadge } from '../customer/AdditionalServicesSection';
+import { IpeClearanceResultCard } from '../customer/nin/IpeClearanceResultCard';
 import { ResultAvailabilityBadge } from '../common/ResultAvailabilityBadge';
 import {
   AlertCircle,
@@ -2073,17 +2074,25 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                   </div>
                 )}
 
-                {selectedRequest.result_details && Object.keys(selectedRequest.result_details).length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {Object.entries(selectedRequest.result_details).map(([k, v]) => (
-                      <div key={k} className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-                        <span className="text-[10px] uppercase text-slate-500 block">{k.replace(/_/g, ' ')}</span>
-                        <span className="font-mono font-semibold text-slate-900 dark:text-white break-words">
-                          {typeof v === 'object' ? JSON.stringify(v) : String(v)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
+                {selectedRequest.service_key === 'ipe_clearance' || selectedRequest.service_key === 'ipe' ? (
+                  <IpeClearanceResultCard
+                    req={selectedRequest as unknown as import('../../types').AdditionalServiceRequest}
+                    isAdmin={true}
+                    variant="standalone"
+                  />
+                ) : (
+                  selectedRequest.result_details && Object.keys(selectedRequest.result_details).length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {Object.entries(selectedRequest.result_details).map(([k, v]) => (
+                        <div key={k} className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                          <span className="text-[10px] uppercase text-slate-500 block">{k.replace(/_/g, ' ')}</span>
+                          <span className="font-mono font-semibold text-slate-900 dark:text-white break-words">
+                            {typeof v === 'object' ? JSON.stringify(v) : String(v)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )
                 )}
 
                 {selectedRequest.has_result_document && selectedRequest.result_document ? (

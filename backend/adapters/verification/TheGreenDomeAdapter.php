@@ -1451,8 +1451,8 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
         $mappedStatus = $isCompleted ? 'completed' : ($isFailed ? 'failed' : 'pending');
         $enrichedData = $nested ?: $decoded;
-        // Preserve top-level validation fields from /validation/check.php alongside nested data
-        foreach (['name', 'dob', 'tracking_id', 'response', 'reply', 'nin'] as $topKey) {
+        // Preserve top-level validation and photo fields from /validation/check.php and /personalization_check.php alongside nested data
+        foreach (['name', 'dob', 'tracking_id', 'response', 'reply', 'nin', 'photo', 'base64Image', 'base64_image', 'photo_base64', 'image', 'picture', 'passport', 'passport_photo', 'avatar', 'face', 'img', 'photo_url', 'image_url', 'passport_url', 'picture_url', 'avatar_url'] as $topKey) {
             if (array_key_exists($topKey, $decoded) && !array_key_exists($topKey, $enrichedData) && (is_scalar($decoded[$topKey]) || $decoded[$topKey] === null)) {
                 $enrichedData[$topKey] = $decoded[$topKey];
             }
@@ -1771,19 +1771,29 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             }
 
             $rawStr = trim((string)$raw);
+            $directDecodeErr = 'No error';
+            if ($rawStr !== '') {
+                json_decode($rawStr, true);
+                $directDecodeErr = json_last_error_msg();
+            }
             $decoded = $this->extractJsonPayload($rawStr);
 
             if (!is_array($decoded)) {
                 $isHtml = preg_match('/<!doctype\s+html|<html\b|<head\b|<body\b/i', $rawStr) === 1 || str_contains($contentType, 'text/html');
                 $isPlainUpstreamOutage = preg_match('/connection\s+failed|sqlstate|too\s+many\s+connections|server\s+has\s+gone\s+away|service\s+unavailable|bad\s+gateway|gateway\s+time-?out/i', $rawStr) === 1;
                 $isEndpointMissingHtml = ($code === 404 || $code === 405) && $isHtml;
+                $isJsonContentType = str_contains($contentType, 'application/json');
                 if ($attempt < $maxAttempts && !$isEndpointMissingHtml) {
                     usleep(250000);
                     continue;
                 }
                 $stage = $rawStr === ''
                     ? 'empty_body'
-                    : ($isEndpointMissingHtml ? 'endpoint_not_found_html' : ($isPlainUpstreamOutage ? 'upstream_application_db' : ($isHtml ? 'unexpected_html' : 'invalid_json')));
+                    : ($isEndpointMissingHtml
+                        ? 'endpoint_not_found_html'
+                        : ($isPlainUpstreamOutage && $isJsonContentType && $code === 200
+                            ? 'malformed_json_with_db_hint'
+                            : ($isPlainUpstreamOutage ? 'upstream_application_db' : ($isHtml ? 'unexpected_html' : 'invalid_json'))));
                 $isUncertain = !$isEndpointMissingHtml && !in_array($code, [401, 403, 405, 422], true);
                 $diag = sprintf(
                     'TheGreenDome %s on %s (HTTP %d, Content-Type: %s, len=%d, json_err=%s)',
@@ -1792,13 +1802,13 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                     $code,
                     $contentType !== '' ? $contentType : 'none',
                     strlen($rawStr),
-                    json_last_error_msg()
+                    $directDecodeErr
                 );
                 Security::logPrivateError('TheGreenDomeGateway', $diag, $responseMeta);
                 return [
                     'transport_error' => false,
                     'upstream_failed_text' => $isPlainUpstreamOutage,
-                    'invalid_json' => !$isPlainUpstreamOutage,
+                    'invalid_json' => !$isPlainUpstreamOutage || $stage === 'malformed_json_with_db_hint',
                     'upstream_unavailable' => true,
                     'uncertain_outcome' => $isUncertain,
                     'failure_stage' => $stage,

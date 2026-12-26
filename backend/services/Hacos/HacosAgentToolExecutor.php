@@ -1306,7 +1306,7 @@ final class HacosAgentToolExecutor
                 [
                     'id' => Security::generateUuid(),
                     'rid' => $reqId,
-                    'runid' => $options['run_id'] ?? null,
+                    'runid' => isset($options['run_id']) && trim((string)$options['run_id']) !== '' ? substr(trim((string)$options['run_id']), 0, 36) : null,
                     'aiid' => $aiEmployee['id'] ?? null,
                     'tk' => substr($toolName, 0, 64),
                     'dc' => strtoupper(substr((string)($aiEmployee['department_code'] ?? 'EXEC'), 0, 24)),

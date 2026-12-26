@@ -13,6 +13,7 @@ import { useCms } from '../../context/CmsContext';
 import { BrandLogo } from '../common/BrandLogo';
 import { TransactionPinModal } from './TransactionPinModal';
 import { getInitialsAvatar } from '../../lib/avatar';
+import { navHistory } from '../../lib/navigationHistory';
 import {
   AirtimePinDenomination,
   AirtimeSwapConfigItem,
@@ -207,7 +208,8 @@ function writeServiceToHash(view: ActiveView, mode: 'push' | 'replace' = 'push')
   try {
     const rawHash = window.location.hash || '#portal?tab=telecom';
     const qIdx = rawHash.indexOf('?');
-    const base = qIdx === -1 ? rawHash || '#portal' : rawHash.slice(0, qIdx);
+    const rawBase = qIdx === -1 ? rawHash || '#portal' : rawHash.slice(0, qIdx);
+    const base = rawBase.startsWith('#portal') ? rawBase : '#portal';
     const params = new URLSearchParams(qIdx === -1 ? '' : rawHash.slice(qIdx + 1));
     if (!params.get('tab')) {
       params.set('tab', 'telecom');
@@ -219,11 +221,19 @@ function writeServiceToHash(view: ActiveView, mode: 'push' | 'replace' = 'push')
     }
     const qs = params.toString();
     const nextHash = qs ? `${base}?${qs}` : base;
-    if (window.location.hash === nextHash) return;
+    const nextUrl = `${window.location.pathname || '/'}${window.location.search || ''}${nextHash}`;
+    const patch = {
+      phase: '03',
+      customerPage: 'telecom',
+      telecomService: view === 'hub' ? null : view,
+    };
     if (mode === 'replace') {
-      window.history.replaceState(window.history.state, '', nextHash);
+      if (window.location.hash === nextHash && navHistory.getCurrentEntry().telecomService === patch.telecomService) {
+        return;
+      }
+      navHistory.replaceRoute(patch, nextUrl);
     } else {
-      window.history.pushState(window.history.state, '', nextHash);
+      navHistory.pushRoute(patch, nextUrl);
     }
   } catch {
     // ignore environments where history API is restricted
@@ -414,31 +424,37 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
   const [orders, setOrders] = useState<TelecomOrder[]>([]);
   const [inspectOrder, setInspectOrder] = useState<TelecomOrder | null>(null);
 
-  // Sync URL on mount if ?service=... was invalid, and listen to browser back/forward
+  // Sync URL on mount if ?service=... was invalid, and listen to centralized SPA back/forward
   useEffect(() => {
     const initial = readServiceFromHash();
     if (initial.invalidValue) {
       setHubNotice(`Unknown telecom service "${initial.invalidValue}". Returned to Telecom Hub.`);
       writeServiceToHash('hub', 'replace');
+    } else if (navHistory.getCurrentEntry().telecomService === undefined) {
+      navHistory.replaceRoute({
+        phase: '03',
+        customerPage: 'telecom',
+        telecomService: initial.view === 'hub' ? null : initial.view,
+      });
     }
 
-    const handleLocationSync = () => {
+    return navHistory.subscribe(({ entry, source }) => {
+      if (source !== 'pop' && source !== 'hash') return;
+      if (entry.customerPage && entry.customerPage !== 'telecom') return;
+      const h = (window.location.hash || '').toLowerCase();
+      if (!h.includes('tab=telecom') && entry.customerPage !== 'telecom') return;
+
       const next = readServiceFromHash();
       if (next.invalidValue) {
         setHubNotice(`Unknown telecom service "${next.invalidValue}". Returned to Telecom Hub.`);
         setActiveView('hub');
         writeServiceToHash('hub', 'replace');
+      } else if (entry.telecomService && isValidTelecomTab(entry.telecomService)) {
+        setActiveView(entry.telecomService.trim().toLowerCase() as TelecomTab);
       } else {
         setActiveView(next.view);
       }
-    };
-
-    window.addEventListener('hashchange', handleLocationSync);
-    window.addEventListener('popstate', handleLocationSync);
-    return () => {
-      window.removeEventListener('hashchange', handleLocationSync);
-      window.removeEventListener('popstate', handleLocationSync);
-    };
+    });
   }, []);
 
   const navigateToView = useCallback((view: ActiveView) => {

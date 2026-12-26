@@ -1,0 +1,405 @@
+{
+  "timestamp_utc": "20261225T235632Z",
+  "local_backup_dir": "tmp/prod_backups_v5_20261225T235632Z",
+  "remote_backup_dir": "/home/qfqzpeqx/backups_prod_hocos/pre_v5_20261225T235632Z",
+  "preserved_newer_live_file": "services/Hacos/HacosAiEmployeeService.php",
+  "files_to_deploy": [
+    "services/IntelligentRoutingService.php",
+    "services/ProviderOptionPriceService.php",
+    "services/Hacos/HacosForensicLogAnalyzer.php",
+    "config/database.php",
+    "cron/hacos_worker.php",
+    "services/Hacos/Adapters/OpenAiCompatibleAdapter.php",
+    "services/Hacos/AiProviderGateway.php",
+    "services/Hacos/HacosAgentOrchestratorService.php",
+    "services/Hacos/HacosBudgetUsageService.php",
+    "services/Hacos/HacosCosExecutionEngine.php",
+    "services/Hacos/HacosDevWorkspaceService.php",
+    "services/Hacos/HacosKnowledgeService.php",
+    "services/Hacos/HacosPermissionService.php",
+    "services/Hacos/HacosReportingAutomationService.php",
+    "services/Hacos/HacosWorkforceProvisioningService.php",
+    "adapters/telecom/UlamaDataAdapter.php",
+    "adapters/verification/TheGreenDomeAdapter.php",
+    "services/Hacos/HacosAgentToolExecutor.php",
+    "services/Hacos/HacosCommandCentreService.php",
+    "services/Hacos/HacosCosResponseEngine.php",
+    "services/Hacos/HacosLiveAuditRouter.php",
+    "services/Hacos/HacosOpsMemoryService.php",
+    "services/Hacos/HacosProactiveMonitorService.php",
+    "services/Hacos/HacosToolRegistryService.php",
+    "services/Hacos/HacosKnowledgeAutoSyncService.php"
+  ],
+  "entries": [
+    {
+      "mirror": "api",
+      "relative_path": "services/IntelligentRoutingService.php",
+      "status": "BACKED_UP",
+      "bytes": 69541,
+      "sha256": "418b24367575a6bf917ae2ecef1c6f6fdf1e2dc37c037c9c609c5d895b56608b",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/ProviderOptionPriceService.php",
+      "status": "BACKED_UP",
+      "bytes": 46080,
+      "sha256": "54c868af1f004881a465578645203e9ee05e87072f20f43fa863a74c6049f474",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosForensicLogAnalyzer.php",
+      "status": "ABSENT_BEFORE_DEPLOY"
+    },
+    {
+      "mirror": "api",
+      "relative_path": "config/database.php",
+      "status": "BACKED_UP",
+      "bytes": 1716,
+      "sha256": "f6ec1e8c4f37f5addec20e18c1a525de09dc178d04e108768b28b458587bd8f8",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "cron/hacos_worker.php",
+      "status": "BACKED_UP",
+      "bytes": 17702,
+      "sha256": "f49b170dfb8f822c5e89bacdf6876bb885579cb897da1341fb4a1ef44eb8400a",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/Adapters/OpenAiCompatibleAdapter.php",
+      "status": "BACKED_UP",
+      "bytes": 23290,
+      "sha256": "08758eef3e534bfccf34454c3ba152299ea014531e66e888994925041371e665",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/AiProviderGateway.php",
+      "status": "BACKED_UP",
+      "bytes": 61358,
+      "sha256": "3984118401dbaf216b0d2bc7d399769f02a4a2e4c5093564ae53596b64a59b72",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosAgentOrchestratorService.php",
+      "status": "BACKED_UP",
+      "bytes": 76987,
+      "sha256": "05e7a0bf177005e14779ddc8fbe36b03100c60025ff8f5d3f9d573e20ad0e432",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosBudgetUsageService.php",
+      "status": "BACKED_UP",
+      "bytes": 86472,
+      "sha256": "95b6e8dbf9f70fac0533313189d5f8a14113acff58bcc479b6cdb51ce2b255a0",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosCosExecutionEngine.php",
+      "status": "BACKED_UP",
+      "bytes": 72438,
+      "sha256": "4492756d58237f394a184a00ec083166077fdc0414154a6df9fcd3662d62c96c",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosDevWorkspaceService.php",
+      "status": "ABSENT_BEFORE_DEPLOY"
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosKnowledgeService.php",
+      "status": "BACKED_UP",
+      "bytes": 100729,
+      "sha256": "b28dba1c7791acbec002d5ba96a9d31a928666ce92f06886ccc1f43a267cf35b",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosPermissionService.php",
+      "status": "BACKED_UP",
+      "bytes": 42295,
+      "sha256": "05cc47e9fc583cd4fa97a8faaf6fd3da484694536961f3a342194e3c3cc8f37d",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosReportingAutomationService.php",
+      "status": "BACKED_UP",
+      "bytes": 84199,
+      "sha256": "86118501483f5124961355fa12c1f1e2d853959d096425a6569c6fe7e5b8105b",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosWorkforceProvisioningService.php",
+      "status": "BACKED_UP",
+      "bytes": 29010,
+      "sha256": "d32ab062aecc34405826986f4d96797a4b5d038e6314e2c3237c1f2d33473e60",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "adapters/telecom/UlamaDataAdapter.php",
+      "status": "BACKED_UP",
+      "bytes": 102659,
+      "sha256": "52cc4aa5e6950a442cc71176a5fed74ee0e2028448a023ae5bd20c29e2236bfe",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "adapters/verification/TheGreenDomeAdapter.php",
+      "status": "BACKED_UP",
+      "bytes": 97703,
+      "sha256": "7a5277955628a982e5f7844cd02a3147a8e622d2cf1d8f6f2dd1ef0295087e5e",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosAgentToolExecutor.php",
+      "status": "BACKED_UP",
+      "bytes": 76800,
+      "sha256": "d838a5c1df81e3c12a37ac90a2135c863379a85ea27d9486cefe4cb2c87e091d",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosCommandCentreService.php",
+      "status": "BACKED_UP",
+      "bytes": 221871,
+      "sha256": "66e2e3b6cd6d28ad95021dedaf8012d489efcd4cd7e04bd2d0117dfef26f2398",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosCosResponseEngine.php",
+      "status": "BACKED_UP",
+      "bytes": 183696,
+      "sha256": "7a1e311803c27159f18f5bd07efb506e47827b1bf89410d85acbb0bcb4ed89a2",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosLiveAuditRouter.php",
+      "status": "BACKED_UP",
+      "bytes": 23729,
+      "sha256": "17cf5bf34e6826afd44b43c2b69fb413f9f003d3484999cf1583a9097dee7615",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosOpsMemoryService.php",
+      "status": "BACKED_UP",
+      "bytes": 112623,
+      "sha256": "a5a0fc9f190b99854dd3dec230eb0fe5d4bd86c412c90bada05c4afcb47bd45a",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosProactiveMonitorService.php",
+      "status": "BACKED_UP",
+      "bytes": 47910,
+      "sha256": "007a3339baf0da1258c5ac8e13677b094f03ead3deabee3aab72d4489bdda355",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosToolRegistryService.php",
+      "status": "BACKED_UP",
+      "bytes": 39169,
+      "sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "api",
+      "relative_path": "services/Hacos/HacosKnowledgeAutoSyncService.php",
+      "status": "BACKED_UP",
+      "bytes": 44699,
+      "sha256": "5a6fbff222946dd456f0cddf3730627a4b81543125bf39441a119eb1600cdda0",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/IntelligentRoutingService.php",
+      "status": "ABSENT_BEFORE_DEPLOY"
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/ProviderOptionPriceService.php",
+      "status": "ABSENT_BEFORE_DEPLOY"
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosForensicLogAnalyzer.php",
+      "status": "ABSENT_BEFORE_DEPLOY"
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "config/database.php",
+      "status": "BACKED_UP",
+      "bytes": 1716,
+      "sha256": "f6ec1e8c4f37f5addec20e18c1a525de09dc178d04e108768b28b458587bd8f8",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "cron/hacos_worker.php",
+      "status": "BACKED_UP",
+      "bytes": 16715,
+      "sha256": "3eaf68e17b0911ee2114363187b6cbfe170e5cc8922c36e8eb80267b9776f102",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/Adapters/OpenAiCompatibleAdapter.php",
+      "status": "BACKED_UP",
+      "bytes": 23290,
+      "sha256": "08758eef3e534bfccf34454c3ba152299ea014531e66e888994925041371e665",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/AiProviderGateway.php",
+      "status": "BACKED_UP",
+      "bytes": 60917,
+      "sha256": "0225dcaf5f9f27faefcb2ae583d1ce66a4614625fa1a224c54328e39383f95b6",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosAgentOrchestratorService.php",
+      "status": "BACKED_UP",
+      "bytes": 76987,
+      "sha256": "05e7a0bf177005e14779ddc8fbe36b03100c60025ff8f5d3f9d573e20ad0e432",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosBudgetUsageService.php",
+      "status": "BACKED_UP",
+      "bytes": 86472,
+      "sha256": "95b6e8dbf9f70fac0533313189d5f8a14113acff58bcc479b6cdb51ce2b255a0",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosCosExecutionEngine.php",
+      "status": "ABSENT_BEFORE_DEPLOY"
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosDevWorkspaceService.php",
+      "status": "ABSENT_BEFORE_DEPLOY"
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosKnowledgeService.php",
+      "status": "BACKED_UP",
+      "bytes": 100729,
+      "sha256": "b28dba1c7791acbec002d5ba96a9d31a928666ce92f06886ccc1f43a267cf35b",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosPermissionService.php",
+      "status": "BACKED_UP",
+      "bytes": 42295,
+      "sha256": "05cc47e9fc583cd4fa97a8faaf6fd3da484694536961f3a342194e3c3cc8f37d",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosReportingAutomationService.php",
+      "status": "BACKED_UP",
+      "bytes": 77277,
+      "sha256": "9c07620a77098c947b289cf26e9fc2a4c9fcfac7d32db7ab07e027e7709df8f6",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosWorkforceProvisioningService.php",
+      "status": "BACKED_UP",
+      "bytes": 29010,
+      "sha256": "d32ab062aecc34405826986f4d96797a4b5d038e6314e2c3237c1f2d33473e60",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "adapters/telecom/UlamaDataAdapter.php",
+      "status": "BACKED_UP",
+      "bytes": 102609,
+      "sha256": "bcb7cf6c61e374976256bc7c5e17681982d0c3aca9f9fc2399330c665a29a538",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "adapters/verification/TheGreenDomeAdapter.php",
+      "status": "BACKED_UP",
+      "bytes": 96433,
+      "sha256": "7640218540185f64cb3b52b5efa891bc01002ebbe8e4db3072d737ad8a49f2a8",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosAgentToolExecutor.php",
+      "status": "ABSENT_BEFORE_DEPLOY"
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosCommandCentreService.php",
+      "status": "BACKED_UP",
+      "bytes": 221871,
+      "sha256": "66e2e3b6cd6d28ad95021dedaf8012d489efcd4cd7e04bd2d0117dfef26f2398",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosCosResponseEngine.php",
+      "status": "BACKED_UP",
+      "bytes": 182305,
+      "sha256": "e3ba250095598f3c76cefad11c6259eedbf0fb0569f42a2787c58cf1d9c65201",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosLiveAuditRouter.php",
+      "status": "BACKED_UP",
+      "bytes": 20494,
+      "sha256": "48565c59478f81ef16c46a9667f0e472a0083f2d5b3750d60e047a29c88fe6fb",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosOpsMemoryService.php",
+      "status": "ABSENT_BEFORE_DEPLOY"
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosProactiveMonitorService.php",
+      "status": "ABSENT_BEFORE_DEPLOY"
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosToolRegistryService.php",
+      "status": "BACKED_UP",
+      "bytes": 39169,
+      "sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e",
+      "remote_backup_ok": true
+    },
+    {
+      "mirror": "backend",
+      "relative_path": "services/Hacos/HacosKnowledgeAutoSyncService.php",
+      "status": "BACKED_UP",
+      "bytes": 44699,
+      "sha256": "5a6fbff222946dd456f0cddf3730627a4b81543125bf39441a119eb1600cdda0",
+      "remote_backup_ok": true
+    }
+  ]
+}

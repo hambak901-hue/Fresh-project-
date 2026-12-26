@@ -37,6 +37,8 @@ import { useAuth } from '../../context/AuthContext';
 import { useAdminOpsWorkbench } from '../../context/AdminOpsWorkbenchContext';
 import { ServiceSubmissionCallout } from './nin/ServiceSubmissionCallout';
 import { NinValidationWorkspace } from './nin/NinValidationWorkspace';
+import { ProtectedResultPhoto } from './nin/ProtectedResultPhoto';
+import { IpeClearanceResultCard } from './nin/IpeClearanceResultCard';
 import { TransactionPinModal } from './TransactionPinModal';
 import {
   AdditionalServiceCatalogItem,
@@ -292,6 +294,12 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
   const [pollingId, setPollingId] = useState<string | null>(null);
   const [batchPolling, setBatchPolling] = useState(false);
 
+  // IPE Clearance Manual Check state (owner/admin scoped, non-billable live check)
+  const [ipeManualTracking, setIpeManualTracking] = useState('');
+  const [ipeManualBusy, setIpeManualBusy] = useState(false);
+  const [ipeManualError, setIpeManualError] = useState<string | null>(null);
+  const [ipeManualMatchedId, setIpeManualMatchedId] = useState<string | null>(null);
+
   // Detail & Clarification Drawer/Modal
   const [detailReq, setDetailReq] = useState<AdditionalServiceRequest | null>(null);
   const [infoNote, setInfoNote] = useState('');
@@ -386,9 +394,12 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
   }, [services, scopedKeys]);
 
   const selectedService = useMemo(() => {
+    if (isDedicatedMode && visibleCatalogServices.length === 0) {
+      return null;
+    }
     const pool = visibleCatalogServices.length > 0 ? visibleCatalogServices : services;
     return pool.find(s => s.service_key === selectedKey) || pool[0] || null;
-  }, [visibleCatalogServices, services, selectedKey]);
+  }, [isDedicatedMode, visibleCatalogServices, services, selectedKey]);
 
   const getAddProviderOption = (srv: AdditionalServiceCatalogItem | null | undefined) => {
     if (!isAdminOps || !srv) return null;
@@ -504,10 +515,8 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
         'ipe_clearance',
         'nin_personalization',
         'nin_personalization_2',
-        'nin_express_personalization',
         'personalization',
         'personalization_2',
-        'express_personalization',
       ].includes(selectedService.service_key)
   );
   const trackingFieldKey = useMemo(() => {
@@ -1427,6 +1436,16 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                 <Loader2 className="w-4 h-4 animate-spin" />
                 <span>Loading verified services...</span>
               </div>
+            ) : isDedicatedMode && !selectedService ? (
+              <div className="p-4 sm:p-5 rounded-2xl bg-amber-50/70 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 space-y-2 text-xs text-amber-900 dark:text-amber-200">
+                <div className="font-bold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span>Service Currently Unavailable</span>
+                </div>
+                <p className="leading-relaxed">
+                  This service does not currently have an active, verified provider configuration and cannot accept orders or debit your wallet.
+                </p>
+              </div>
             ) : (
               <>
                 {/* Service Picker (Full Grid in Hub Mode, Option Cards when multiple variants like Personalisation V1/V2) */}
@@ -1810,6 +1829,241 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
         </div>
 
         {/* Right: Customer Request Tracker & Status Polling */}
+        {selectedService?.service_key === 'ipe_clearance' && filterByActiveService ? (() => {
+          const ipeMatchedReq = ipeManualMatchedId
+            ? requests.find(r => r.id === ipeManualMatchedId) || null
+            : null;
+          const handleIpeManualLookup = async (e: React.FormEvent) => {
+            e.preventDefault();
+            setIpeManualError(null);
+            const cleanId = ipeManualTracking.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+            if (cleanId.length < 8) {
+              setIpeManualError('Enter a valid Tracking ID (at least 8 characters).');
+              return;
+            }
+            const match = requests.find(r => {
+              const sk = String(r.service_key || '').toLowerCase();
+              if (sk !== 'ipe_clearance' && sk !== 'ipe') return false;
+              const sf = (r.submitted_fields && typeof r.submitted_fields === 'object' ? r.submitted_fields : {}) as Record<string, any>;
+              const rd = (r.result_details && typeof r.result_details === 'object' ? r.result_details : {}) as Record<string, any>;
+              const candidates = [
+                sf.tracking_id,
+                sf.ticket_id,
+                r.provider_tracking_id,
+                rd.tracking_id,
+                rd.new_tracking_id,
+                r.request_number,
+              ]
+                .map(v => String(v || '').trim().toUpperCase())
+                .filter(Boolean);
+              return candidates.includes(cleanId);
+            });
+            if (!match) {
+              setIpeManualMatchedId(null);
+              setIpeManualError('No IPE Clearance order with that Tracking ID was found in your records.');
+              return;
+            }
+            setIpeManualMatchedId(match.id);
+            const isManualDesk = match.fulfilment_mode === 'internal_manual' || match.provider_id === 'hambak_manual';
+            if (!isManualDesk) {
+              setIpeManualBusy(true);
+              try {
+                await handlePollStatus(match);
+              } finally {
+                setIpeManualBusy(false);
+              }
+            }
+          };
+
+          return (
+            <div className={`${useWideFormColumn ? 'lg:col-span-5' : 'lg:col-span-6'} space-y-4`}>
+              {/* Top Manual Check Card */}
+              <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-sm">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Search className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                      Manual Check
+                    </h3>
+                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Enter a submitted Tracking ID to check its live clearance result.
+                  </p>
+                </div>
+
+                <form onSubmit={e => void handleIpeManualLookup(e)} className="space-y-3">
+                  <input
+                    type="text"
+                    value={ipeManualTracking}
+                    onChange={e => {
+                      setIpeManualTracking(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 28));
+                      setIpeManualError(null);
+                    }}
+                    placeholder="15-character Tracking ID"
+                    aria-label="IPE Clearance Tracking ID"
+                    className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-sm tracking-wider text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                  />
+                  <button
+                    type="submit"
+                    disabled={ipeManualBusy || ipeManualTracking.trim().length < 8}
+                    className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl bg-emerald-950 hover:bg-emerald-900 dark:bg-emerald-700 dark:hover:bg-emerald-600 disabled:opacity-55 text-white text-xs sm:text-sm font-bold tracking-wide flex items-center justify-center gap-2 whitespace-nowrap transition"
+                  >
+                    {ipeManualBusy ? (
+                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    ) : (
+                      <Search className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{ipeManualBusy ? 'CHECKING RESULT...' : 'CHECK RESULT'}</span>
+                  </button>
+                </form>
+
+                {ipeManualError && (
+                  <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{ipeManualError}</span>
+                  </div>
+                )}
+
+                {ipeMatchedReq && (
+                  <IpeClearanceResultCard
+                    req={ipeMatchedReq}
+                    isAdmin={isAdminOps}
+                    variant="standalone"
+                    polling={pollingId === ipeMatchedReq.id}
+                    downloadingKey={downloadingId}
+                    onPollRow={r => void handlePollStatus(r)}
+                    onOpenDetail={r => {
+                      setDetailReq(r);
+                      setInfoNote('');
+                      setInfoDocs({});
+                    }}
+                    onPreviewDoc={r => void handlePreviewPdf(r)}
+                    onDownloadDoc={r => void handleDownloadPdf(r)}
+                  />
+                )}
+              </div>
+
+              {/* Bottom Sent IPE Clearances Card */}
+              <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
+                <div className="p-5 sm:px-5 pb-4 space-y-3 border-b border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
+                        <Clock className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <h3 className="text-base font-bold text-slate-900 dark:text-white truncate">
+                          Sent IPE Clearances
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                          {filteredRequests.length} total record{filteredRequests.length === 1 ? '' : 's'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {filteredRequests.some(req => !(req.fulfilment_mode === 'internal_manual' || req.provider_id === 'hambak_manual') && pollableStatuses.includes(String(req.status || '').toLowerCase())) && (
+                        <button
+                          type="button"
+                          onClick={() => void handlePollPendingBatch()}
+                          disabled={batchPolling}
+                          className="px-2.5 py-2 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-60 text-[11px] font-semibold text-white flex items-center gap-1 whitespace-nowrap"
+                        >
+                          {batchPolling ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                          <span>Check Pending</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void loadHistory()}
+                        disabled={loadingHistory}
+                        aria-label="Refresh Sent IPE Clearances"
+                        className="w-10 h-10 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center transition"
+                      >
+                        <RefreshCw className={`w-4 h-4 ${loadingHistory ? 'animate-spin' : ''}`} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Search & Compact Status Filter */}
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3.5 top-3" />
+                    <input
+                      type="text"
+                      value={searchTerm}
+                      onChange={e => setSearchTerm(e.target.value)}
+                      placeholder="Search Tracking ID, New ID, Name, NIN..."
+                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { key: 'all', label: 'All' },
+                      { key: 'completed', label: 'Cleared' },
+                      { key: 'pending', label: 'Pending' },
+                      { key: 'processing', label: 'Processing' },
+                      { key: 'refunded', label: 'Refunded' },
+                      { key: 'rejected', label: 'Rejected' },
+                      { key: 'query_required', label: 'Query Needed' },
+                    ].map(f => (
+                      <button
+                        key={f.key}
+                        type="button"
+                        onClick={() => setStatusFilter(f.key)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition whitespace-nowrap ${
+                          statusFilter === f.key
+                            ? 'bg-emerald-900 dark:bg-emerald-600 text-white'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {loadingHistory ? (
+                  <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-500">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Loading IPE clearance results...</span>
+                  </div>
+                ) : filteredRequests.length === 0 ? (
+                  <div className="py-12 px-5 text-center space-y-2">
+                    <ShieldCheck className="w-8 h-8 text-slate-400 mx-auto" />
+                    <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      No IPE clearance records found
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
+                      Submit a NIMC Tracking ID on the left to track clearance status and recovered details here.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[680px] overflow-y-auto">
+                    {filteredRequests.map(req => (
+                      <IpeClearanceResultCard
+                        key={req.id}
+                        req={req}
+                        isAdmin={isAdminOps}
+                        variant="list"
+                        polling={pollingId === req.id}
+                        downloadingKey={downloadingId}
+                        onPollRow={r => void handlePollStatus(r)}
+                        onOpenDetail={r => {
+                          setDetailReq(r);
+                          setInfoNote('');
+                          setInfoDocs({});
+                        }}
+                        onPreviewDoc={r => void handlePreviewPdf(r)}
+                        onDownloadDoc={r => void handleDownloadPdf(r)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })() : (
         <div className={`${useWideFormColumn ? 'lg:col-span-5' : 'lg:col-span-6'} rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-sm`}>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -1919,6 +2173,26 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
           ) : (
             <div className="space-y-3 max-h-[680px] overflow-y-auto pr-1">
               {filteredRequests.map(req => {
+                if (req.service_key === 'ipe_clearance' || req.service_key === 'ipe') {
+                  return (
+                    <IpeClearanceResultCard
+                      key={req.id}
+                      req={req}
+                      isAdmin={isAdminOps}
+                      variant="standalone"
+                      polling={pollingId === req.id}
+                      downloadingKey={downloadingId}
+                      onPollRow={r => void handlePollStatus(r)}
+                      onOpenDetail={r => {
+                        setDetailReq(r);
+                        setInfoNote('');
+                        setInfoDocs({});
+                      }}
+                      onPreviewDoc={r => void handlePreviewPdf(r)}
+                      onDownloadDoc={r => void handleDownloadPdf(r)}
+                    />
+                  );
+                }
                 const st = getAdditionalServiceStatusStyle(req.status);
                 const isManualDesk = req.fulfilment_mode === 'internal_manual' || req.provider_id === 'hambak_manual';
                 const canPoll = !isManualDesk && pollableStatuses.includes(String(req.status || '').toLowerCase());
@@ -2095,6 +2369,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
             </div>
           )}
         </div>
+        )}
       </div>
       )}
 
@@ -2163,6 +2438,19 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
               </div>
             )}
 
+            {detailReq.service_key === 'ipe_clearance' || detailReq.service_key === 'ipe' ? (
+              <IpeClearanceResultCard
+                req={detailReq}
+                isAdmin={isAdminOps}
+                variant="standalone"
+                polling={pollingId === detailReq.id}
+                downloadingKey={downloadingId}
+                onPollRow={r => void handlePollStatus(r)}
+                onPreviewDoc={r => void handlePreviewPdf(r)}
+                onDownloadDoc={r => void handleDownloadPdf(r)}
+              />
+            ) : (
+              <>
             {detailReq.provider_remarks && (
               <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 space-y-1">
                 <div className="text-[11px] font-bold text-slate-500 uppercase">Status Remarks</div>
@@ -2274,13 +2562,26 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
 
                 {detailReq.result_photo_document && (
                   <div className="pt-2.5 border-t border-emerald-200/70 dark:border-emerald-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <div className="text-xs font-bold text-amber-800 dark:text-amber-300">
-                        {detailReq.result_photo_document.source_label || 'Subject Photograph'}
+                    <div className="flex items-center gap-3 min-w-0">
+                      <ProtectedResultPhoto
+                        url={detailReq.result_photo_document.preview_url || detailReq.result_photo_document.file_url}
+                        downloadUrl={detailReq.result_photo_document.download_url}
+                        downloadFilename={detailReq.result_photo_document.original_name || `verification_photo_${detailReq.request_number || detailReq.id}.jpg`}
+                        alt={`${detailReq.request_number || detailReq.id} subject photograph`}
+                        className="w-14 h-14 rounded-xl object-cover object-top border border-amber-300/70 dark:border-amber-500/40 shrink-0"
+                        meta={{
+                          identifier: detailReq.masked_identifier || detailReq.request_number || undefined,
+                          trackingId: detailReq.provider_tracking_id || undefined,
+                        }}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-amber-800 dark:text-amber-300">
+                          {detailReq.result_photo_document.source_label || 'Subject Photograph'}
+                        </div>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                          {detailReq.result_photo_document.original_name}
+                        </p>
                       </div>
-                      <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                        {detailReq.result_photo_document.original_name}
-                      </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <button
@@ -2325,6 +2626,8 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
               </div>
               );
             })()}
+              </>
+            )}
 
             {String(detailReq.status || '').toLowerCase() === 'completed' && !detailReq.has_result_document && (
               <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300">

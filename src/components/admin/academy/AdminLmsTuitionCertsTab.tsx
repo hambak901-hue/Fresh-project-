@@ -7,6 +7,7 @@
 import React, { useState } from 'react';
 import { Award, CheckCircle2, CreditCard, Download, ExternalLink, ShieldAlert, XCircle } from 'lucide-react';
 import { api } from '../../../lib/api';
+import { navHistory } from '../../../lib/navigationHistory';
 import {
   AcademyCertificate,
   AcademyEligibilityStatus,
@@ -478,13 +479,19 @@ export const AdminLmsTuitionCertsTab: React.FC<AdminLmsTuitionCertsTabProps> = (
                         <span>PDF</span>
                       </button>
                     )}
-                    <a
-                      href={`#verify-student/${encodeURIComponent(cert.certificate_no)}`}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navHistory.pushRoute(
+                          { phase: '02', publicPage: 'verify-student' },
+                          `/#verify-student/${encodeURIComponent(cert.certificate_no)}`
+                        )
+                      }
                       className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 font-semibold inline-flex items-center gap-1"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>Verify</span>
-                    </a>
+                    </button>
                     <button
                       type="button"
                       disabled={busy}

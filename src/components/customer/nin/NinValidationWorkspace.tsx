@@ -26,6 +26,7 @@ import {
 import { useAuth } from '../../../context/AuthContext';
 import { useAdminOpsWorkbench } from '../../../context/AdminOpsWorkbenchContext';
 import { ServiceSubmissionCallout } from './ServiceSubmissionCallout';
+import { ProtectedResultPhoto } from './ProtectedResultPhoto';
 import { AdditionalServiceCatalogItem, AdditionalServiceRequest } from '../../../types';
 import { sanitizeCustomerReply } from '../../../lib/customerMessage';
 
@@ -57,7 +58,60 @@ interface ParsedValidationFields {
   statusKey: string;
   statusLabel: string;
   statusClass: string;
+  photoUrl: string | null;
+  photoDownloadUrl: string | null;
+  photoFilename: string;
+  extraFields: Array<{ label: string; value: string }>;
 }
+
+const OMITTED_EXTRA_KEYS = new Set([
+  'nin',
+  'name',
+  'full_name',
+  'fullname',
+  'firstname',
+  'first_name',
+  'middlename',
+  'middle_name',
+  'surname',
+  'last_name',
+  'dob',
+  'birthdate',
+  'date_of_birth',
+  'tracking_id',
+  'nimc_tracking_id',
+  'reply',
+  'response',
+  'remarks',
+  'remark',
+  'admin_note',
+  'message',
+  'status',
+  'photo',
+  'image',
+  'picture',
+  'passport',
+  'passport_photo',
+  'avatar',
+  'face',
+  'img',
+  'base64image',
+  'base64_image',
+  'photo_base64',
+  'photo_url',
+  'image_url',
+  'passport_url',
+  'picture_url',
+  'avatar_url',
+  'photo_document_id',
+  'secondary_document_id',
+  'result_document_id',
+  'result_photo_document',
+  'has_photo',
+  'success',
+  'code',
+  'error',
+]);
 
 function getValidationStatusMeta(status: string): {
   key: string;
@@ -160,6 +214,27 @@ function extractValidationFields(req: AdditionalServiceRequest): ParsedValidatio
   );
 
   const st = getValidationStatusMeta(req.status);
+  const photoDoc = req.result_photo_document || null;
+  const photoUrl = photoDoc?.preview_url || photoDoc?.file_url || null;
+  const photoDownloadUrl = photoDoc?.download_url || photoUrl;
+  const photoFilename = photoDoc?.original_name || `nin_photo_${nin}.jpg`;
+
+  const extraFields: Array<{ label: string; value: string }> = [];
+  for (const [k, rawVal] of Object.entries(details)) {
+    const lk = k.toLowerCase();
+    if (OMITTED_EXTRA_KEYS.has(lk)) continue;
+    if (rawVal === null || rawVal === undefined) continue;
+    if (typeof rawVal === 'object') continue;
+    const val = String(rawVal).trim();
+    if (!val || val.length > 180) continue;
+    if (val.toLowerCase().startsWith('data:image/')) continue;
+    if (val.includes('[BINARY_OMITTED')) continue;
+    const label = k
+      .replace(/_/g, ' ')
+      .replace(/\b\w/g, ch => ch.toUpperCase());
+    extraFields.push({ label, value: val });
+    if (extraFields.length >= 6) break;
+  }
 
   return {
     nin,
@@ -171,6 +246,10 @@ function extractValidationFields(req: AdditionalServiceRequest): ParsedValidatio
     statusKey: st.key,
     statusLabel: st.label,
     statusClass: st.badgeClass,
+    photoUrl,
+    photoDownloadUrl,
+    photoFilename,
+    extraFields,
   };
 }
 
@@ -227,6 +306,9 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
       dob?: string | null;
       tracking_id?: string | null;
       reply?: string | null;
+      has_photo?: boolean;
+      photo?: string | null;
+      result_photo_document?: AdditionalServiceRequest['result_photo_document'];
     };
   } | null>(null);
 
@@ -1014,13 +1096,39 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
             )}
 
             {manualLookup ? (
-              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2.5 text-xs">
-                <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
-                  <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                    {manualLookup.lookup.nin}
-                  </span>
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-4 space-y-3 text-xs shadow-xs">
+                <div className="flex items-center justify-between gap-2.5 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <ProtectedResultPhoto
+                      url={
+                        manualLookup.lookup.result_photo_document?.preview_url ||
+                        manualLookup.request?.result_photo_document?.preview_url ||
+                        null
+                      }
+                      downloadUrl={
+                        manualLookup.lookup.result_photo_document?.download_url ||
+                        manualLookup.request?.result_photo_document?.download_url ||
+                        null
+                      }
+                      downloadFilename={
+                        manualLookup.lookup.result_photo_document?.original_name ||
+                        manualLookup.request?.result_photo_document?.original_name ||
+                        `nin_photo_${manualLookup.lookup.nin}.jpg`
+                      }
+                      directDataUri={manualLookup.lookup.photo || null}
+                      alt={`${manualLookup.lookup.name || manualLookup.lookup.nin} photograph`}
+                      meta={{
+                        identifier: manualLookup.lookup.nin,
+                        name: manualLookup.lookup.name || undefined,
+                        trackingId: manualLookup.lookup.tracking_id || undefined,
+                      }}
+                    />
+                    <span className="font-mono font-bold text-sm text-emerald-700 dark:text-emerald-400 tabular-nums truncate">
+                      {manualLookup.lookup.nin}
+                    </span>
+                  </div>
                   <span
-                    className={`px-2 py-0.5 rounded-md border text-[10px] font-bold whitespace-nowrap ${
+                    className={`px-2.5 py-0.5 rounded-full border text-[10px] font-bold whitespace-nowrap shrink-0 ${
                       getValidationStatusMeta(manualLookup.lookup.status).badgeClass
                     }`}
                   >
@@ -1219,6 +1327,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
                 <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 shadow-xs">
                   <tr>
                     <th className="py-3 px-3.5 w-12 font-mono">#</th>
+                    <th className="py-3 px-3 w-14 whitespace-nowrap">Photo</th>
                     <th className="py-3 px-3.5 whitespace-nowrap">NIN</th>
                     <th className="py-3 px-3.5 whitespace-nowrap">Status</th>
                     <th className="py-3 px-3.5 whitespace-nowrap">Sent</th>
@@ -1245,12 +1354,30 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
                         <td className="py-3 px-3.5 font-mono tabular-nums text-slate-400">
                           {rowNumber}
                         </td>
-                        <td className="py-3 px-3.5 font-mono tabular-nums font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                        <td className="py-2.5 px-3">
+                          {parsed.photoUrl ? (
+                            <ProtectedResultPhoto
+                              url={parsed.photoUrl}
+                              downloadUrl={parsed.photoDownloadUrl}
+                              downloadFilename={parsed.photoFilename}
+                              alt={`${parsed.name !== '—' ? parsed.name : parsed.nin} photograph`}
+                              className="w-10 h-10 rounded-lg object-cover object-top border border-slate-200 dark:border-slate-700 shrink-0"
+                              meta={{
+                                identifier: parsed.nin,
+                                name: parsed.name,
+                                trackingId: parsed.trackingId,
+                              }}
+                            />
+                          ) : (
+                            <span className="text-slate-400 font-mono text-[11px]">—</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3.5 font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
                           {parsed.nin}
                         </td>
                         <td className="py-3 px-3.5 whitespace-nowrap">
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-bold whitespace-nowrap ${parsed.statusClass}`}
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[10px] font-bold whitespace-nowrap ${parsed.statusClass}`}
                           >
                             {parsed.statusLabel}
                           </span>
@@ -1306,7 +1433,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
               </table>
             </div>
 
-            {/* Mobile Card List (matching attached template) */}
+            {/* Mobile Card List (TheGreenDome layout with original provider photograph) */}
             <div className="md:hidden space-y-3">
               {paginatedRows.map(({ req, parsed }) => {
                 const isManualDesk =
@@ -1317,15 +1444,31 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
                 return (
                   <div
                     key={req.id}
-                    className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3"
+                    className="p-4 rounded-2xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-xs space-y-3"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono tabular-nums text-sm font-bold text-slate-900 dark:text-white truncate">
-                        {parsed.nin}
-                      </span>
+                    <div className="flex items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {parsed.photoUrl && (
+                          <ProtectedResultPhoto
+                            url={parsed.photoUrl}
+                            downloadUrl={parsed.photoDownloadUrl}
+                            downloadFilename={parsed.photoFilename}
+                            alt={`${parsed.name !== '—' ? parsed.name : parsed.nin} photograph`}
+                            className="w-12 h-12 rounded-xl object-cover object-top border border-slate-200 dark:border-slate-700 shrink-0"
+                            meta={{
+                              identifier: parsed.nin,
+                              name: parsed.name,
+                              trackingId: parsed.trackingId,
+                            }}
+                          />
+                        )}
+                        <span className="font-mono tabular-nums text-sm font-bold text-emerald-700 dark:text-emerald-400 truncate">
+                          {parsed.nin}
+                        </span>
+                      </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span
-                          className={`px-2 py-0.5 rounded-md border text-[10px] font-bold whitespace-nowrap ${parsed.statusClass}`}
+                          className={`px-2.5 py-0.5 rounded-full border text-[10px] font-bold whitespace-nowrap ${parsed.statusClass}`}
                         >
                           {parsed.statusLabel}
                         </span>
@@ -1333,7 +1476,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
                           type="button"
                           onClick={() => onOpenDetail(req)}
                           aria-label={`Details for ${parsed.nin}`}
-                          className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
+                          className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
                         >
                           <MoreVertical className="w-4 h-4" />
                         </button>
@@ -1342,25 +1485,25 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
 
                     <div className="space-y-1.5 text-xs">
                       <div className="flex items-start justify-between gap-3">
-                        <span className="text-slate-500 dark:text-slate-400">Sent</span>
+                        <span className="text-slate-500 dark:text-slate-400 shrink-0">Sent</span>
                         <span className="font-mono tabular-nums text-slate-800 dark:text-slate-200 text-right">
                           {parsed.sentLabel}
                         </span>
                       </div>
                       <div className="flex items-start justify-between gap-3">
-                        <span className="text-slate-500 dark:text-slate-400">Name</span>
-                        <span className="font-medium text-slate-900 dark:text-white text-right">
+                        <span className="text-slate-500 dark:text-slate-400 shrink-0">Name</span>
+                        <span className="font-semibold text-slate-900 dark:text-white text-right">
                           {parsed.name}
                         </span>
                       </div>
                       <div className="flex items-start justify-between gap-3">
-                        <span className="text-slate-500 dark:text-slate-400">DOB</span>
+                        <span className="text-slate-500 dark:text-slate-400 shrink-0">DOB</span>
                         <span className="font-mono tabular-nums text-slate-800 dark:text-slate-200 text-right">
                           {parsed.dob}
                         </span>
                       </div>
                       <div className="flex items-start justify-between gap-3">
-                        <span className="text-slate-500 dark:text-slate-400">Tracking ID</span>
+                        <span className="text-slate-500 dark:text-slate-400 shrink-0">Tracking ID</span>
                         <span className="font-mono text-slate-800 dark:text-slate-200 text-right break-all">
                           {parsed.trackingId}
                         </span>
@@ -1371,6 +1514,16 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
                           {parsed.reply}
                         </span>
                       </div>
+                      {parsed.extraFields.map(field => (
+                        <div key={field.label} className="flex items-start justify-between gap-3">
+                          <span className="text-slate-500 dark:text-slate-400 shrink-0">
+                            {field.label}
+                          </span>
+                          <span className="text-slate-800 dark:text-slate-200 text-right break-words">
+                            {field.value}
+                          </span>
+                        </div>
+                      ))}
                     </div>
 
                     {!isManualDesk && (

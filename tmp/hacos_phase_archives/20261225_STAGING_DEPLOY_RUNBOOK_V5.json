@@ -1,0 +1,75 @@
+{
+  "runbook_id": "HOCOS_STAGING_DEPLOY_RUNBOOK_V5_20261225",
+  "generated_at_utc": "2026-12-25T23:35:00Z",
+  "status": "AWAITING_EXPLICIT_STAGING_APPROVAL",
+  "staging_writes_performed": 0,
+  "production_writes_performed": 0,
+  "access_method": {
+    "sftp_port": 1624,
+    "sftp_verified_read_only": true,
+    "staging_root": "/home/qfqzpeqx/staging.hambaktech.com.ng/",
+    "staging_mirrors": [
+      "/home/qfqzpeqx/staging.hambaktech.com.ng/api/",
+      "/home/qfqzpeqx/staging.hambaktech.com.ng/backend/"
+    ],
+    "staging_backup_base": "/home/qfqzpeqx/backups_staging_hocos/",
+    "staging_health_url": "https://staging.hambaktech.com.ng/api/health",
+    "staging_health_http": 200,
+    "production_root_untouched": "/home/qfqzpeqx/public_html/",
+    "php_83_execution_method": "No local PHP CLI and no SSH shell provided; after staging upload approval, execute php -l / token_get_all(TOKEN_PARSE) and Mode A tests via a single-use token-gated HTTPS probe inside staging.hambaktech.com.ng/api/, then immediately delete the probe and verify zero leftover probes."
+  },
+  "staging_parity_snapshot_vs_v5": {
+    "exact_both_match_v5": 15,
+    "outdated_on_both_mirrors": 8,
+    "missing_on_both_mirrors": 2,
+    "staging_mirror_drift": 0,
+    "leftover_staging_probes": [],
+    "missing_staging_dependencies_for_ops_memory": [
+      {
+        "relative_path": "services/IntelligentRoutingService.php",
+        "local_sha256_prefix": "418b24367575a6bf",
+        "local_bytes": 69541,
+        "reason": "Imported by HacosOpsMemoryService.php; currently missing on staging."
+      },
+      {
+        "relative_path": "services/ProviderOptionPriceService.php",
+        "local_sha256_prefix": "54c868af1f004881",
+        "local_bytes": 46080,
+        "reason": "Referenced by HacosOpsMemoryService.php; currently missing on staging."
+      }
+    ]
+  },
+  "files_requiring_staging_upload": {
+    "phase_0_new_and_deps": [
+      "services/IntelligentRoutingService.php",
+      "services/ProviderOptionPriceService.php",
+      "services/Hacos/HacosForensicLogAnalyzer.php"
+    ],
+    "phase_1_updated_and_missing": [
+      "adapters/telecom/UlamaDataAdapter.php",
+      "adapters/verification/TheGreenDomeAdapter.php",
+      "services/Hacos/HacosOpsMemoryService.php",
+      "services/Hacos/HacosAgentToolExecutor.php",
+      "services/Hacos/HacosToolRegistryService.php",
+      "services/Hacos/HacosProactiveMonitorService.php",
+      "services/Hacos/HacosLiveAuditRouter.php",
+      "services/Hacos/HacosCosResponseEngine.php",
+      "services/Hacos/HacosCommandCentreService.php"
+    ],
+    "already_matching_v5_on_both_mirrors_count": 15
+  },
+  "procedure": [
+    "1. Pre-deploy backup: Download all existing copies of the 10 changed/outdated staging files from BOTH staging mirrors into /home/qfqzpeqx/backups_staging_hocos/pre_v5_<UTC_TS>/ (chmod 0700) and mirror locally under tmp/staging_backups_v5_<UTC_TS>/.",
+    "2. Upload Phase 0 dependencies & HacosForensicLogAnalyzer.php to BOTH staging.hambaktech.com.ng/api/ and staging.hambaktech.com.ng/backend/ (preserving exact permissions).",
+    "3. Upload Phase 1 (9 updated/missing files) to BOTH staging mirrors.",
+    "4. Verify exact SHA-256 parity across local, staging api/, and staging backend/ for all 25 V5 files + 2 dependencies.",
+    "5. Execute PHP 8.3.38 syntax parse (token_get_all TOKEN_PARSE), Mode A offline test (all text providers unavailable), internal developer sandbox test, knowledge sync/retrieval/redaction test, and workforce/RBAC/tool integrity check on staging using a single-use token-gated probe; immediately delete the probe after capture.",
+    "6. Confirm https://staging.hambaktech.com.ng/api/health returns HTTP 200 and verify zero leftover _tmp_/_cos_probe_/_diag_ scripts on staging.",
+    "7. Rollback (if any check fails): Restore original files from /home/qfqzpeqx/backups_staging_hocos/pre_v5_<UTC_TS>/, remove newly added files (HacosForensicLogAnalyzer.php, HacosOpsMemoryService.php, and any newly added deps), and re-verify health + SHA-256."
+  ],
+  "security_notes_read_only": [
+    "/home/qfqzpeqx/.env is currently -rw-rw-rw- (0666) — recommend chmod 0640 after approval.",
+    "/home/qfqzpeqx/.env.production is currently -rw-rw-rw- (0666) — recommend chmod 0640 after approval.",
+    "/home/qfqzpeqx/staging.hambaktech.com.ng/.env.staging is -rw-r----- (0640) — OK."
+  ]
+}

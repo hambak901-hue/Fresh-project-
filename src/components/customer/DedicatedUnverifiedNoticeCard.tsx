@@ -2,7 +2,11 @@ import React from 'react';
 import { ArrowLeft, ArrowRight, Ban, Info, ShieldAlert } from 'lucide-react';
 import { UnverifiedServiceNotice } from '../../types';
 
-export type UnverifiedServiceKey = 'nin_tracking' | 'bvn_enrolment' | 'nin_bvn_arrangement';
+export type UnverifiedServiceKey =
+  | 'nin_tracking'
+  | 'bvn_enrolment'
+  | 'nin_bvn_arrangement'
+  | 'nin_express_personalization';
 
 interface FallbackUnverifiedSpec {
   service_key: UnverifiedServiceKey;
@@ -83,6 +87,27 @@ const FALLBACK_SPECS: Record<UnverifiedServiceKey, FallbackUnverifiedSpec> = {
         serviceKey: 'nin_delinking',
         label: 'Open NIN Delinking / Email Retrieval',
         hint: 'Retrieve linked email or process NIN delinking.',
+      },
+    ],
+  },
+  nin_express_personalization: {
+    service_key: 'nin_express_personalization',
+    title: 'NIN Express Personalisation',
+    subtitle: 'Express Personalisation — Pending Provider Verification',
+    explanation:
+      'NIN Express Personalisation is not yet available for customer ordering because the official provider API specification, required request fields, and pricing schedule have not been confirmed.',
+    providerStatusNote:
+      'We do not display unverified pricing or accept wallet charges for an unconfirmed service. Standard NIN Personalisation remains available below.',
+    alternatives: [
+      {
+        serviceKey: 'nin_personalization',
+        label: 'Open NIN Personalisation',
+        hint: 'Submit standard NIN personalisation using your enrolment Tracking ID.',
+      },
+      {
+        serviceKey: 'ipe_clearance',
+        label: 'Open IPE Clearance',
+        hint: 'Clear or check pending NIN enrolment tracking IDs.',
       },
     ],
   },

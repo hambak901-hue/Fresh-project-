@@ -1,8 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Award,
   CheckCircle2,
-  ChevronDown,
   CreditCard,
   Edit3,
   FileCheck2,
@@ -14,6 +13,7 @@ import {
   Landmark,
   LayoutGrid,
   Link2Off,
+  Menu,
   MessageSquare,
   Phone,
   ShieldCheck,
@@ -21,6 +21,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { useBackOverlay } from '../../../lib/navigationHistory';
 import { IdentityHubCategory, IdentityNavSelection, IdentityNinSearchType, IdentityBvnSearchMode } from './types';
 
 interface IdentityConsoleShellProps {
@@ -42,7 +43,29 @@ interface IdentityConsoleShellProps {
   children: React.ReactNode;
 }
 
+interface ServiceMenuItem {
+  id: string;
+  label: string;
+  icon: React.FC<{ className?: string }>;
+  selection: IdentityNavSelection;
+  show?: boolean;
+  badge?: string | number;
+  badgeTone?: 'default' | 'amber' | 'muted';
+}
+
+interface ServiceMenuGroup {
+  id: string;
+  title: string;
+  icon: React.FC<{ className?: string }>;
+  items: ServiceMenuItem[];
+}
+
 export const IdentityConsoleShell: React.FC<IdentityConsoleShellProps> = ({
+  companyName,
+  logoUrl,
+  userFullName,
+  userTier,
+  walletBalance,
   activeCategory,
   dedicatedService,
   ninSearchType,
@@ -55,32 +78,35 @@ export const IdentityConsoleShell: React.FC<IdentityConsoleShellProps> = ({
   onNavigate,
   children,
 }) => {
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const [serviceMenuOpen, setServiceMenuOpen] = useState<boolean>(false);
+
+  // Close drawer cleanly on Android/browser Back without leaving the current page
+  useBackOverlay(serviceMenuOpen, () => setServiceMenuOpen(false), 'nin_bvn_sidebar_drawer');
 
   useEffect(() => {
-    if (!moreOpen) return;
-    const handleClickOutside = (e: MouseEvent) => {
-      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
-        setMoreOpen(false);
-      }
-    };
+    if (!serviceMenuOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMoreOpen(false);
+      if (e.key === 'Escape') setServiceMenuOpen(false);
     };
-    document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleEscape);
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+      document.body.style.overflow = prevOverflow;
       document.removeEventListener('keydown', handleEscape);
     };
-  }, [moreOpen]);
+  }, [serviceMenuOpen]);
 
   const navigateAndClose = (selection: IdentityNavSelection) => {
-    setDrawerOpen(false);
-    setMoreOpen(false);
+    setServiceMenuOpen(false);
     onNavigate(selection);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const toggleMenuFromBottomNav = () => {
+    setServiceMenuOpen(prev => !prev);
   };
 
   const isActiveItem = (id: string): boolean => {
@@ -119,11 +145,6 @@ export const IdentityConsoleShell: React.FC<IdentityConsoleShellProps> = ({
   const isNinTab = !dedicatedService && activeCategory === 'nin_verify';
   const isBvnTab = !dedicatedService && activeCategory === 'bvn_verify';
   const isHistoryTab = !dedicatedService && activeCategory === 'history';
-  const isSecondaryActive = Boolean(
-    dedicatedService ||
-      (activeCategory === 'nin_verify' && ninSearchType !== 'nin_v1') ||
-      (activeCategory === 'bvn_verify' && bvnSearchMode !== 'bvn_number')
-  );
 
   const tabClass = (active: boolean) =>
     `inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors min-h-[36px] ${
@@ -135,130 +156,221 @@ export const IdentityConsoleShell: React.FC<IdentityConsoleShellProps> = ({
   const menuItemClass = (active: boolean) =>
     `w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors min-h-[40px] text-left ${
       active
-        ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300'
-        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
+        ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 ring-1 ring-blue-200/80 dark:ring-blue-500/30'
+        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/80 hover:text-slate-900 dark:hover:text-white'
     }`;
 
-  const secondaryItems: Array<{
-    id: string;
-    label: string;
-    group: 'Verification Modes' | 'Clearance & Support';
-    icon: React.FC<{ className?: string }>;
-    selection: IdentityNavSelection;
-    show?: boolean;
-    badge?: number;
-  }> = [
+  const serviceGroups: ServiceMenuGroup[] = [
     {
-      id: 'phone_verify',
-      label: 'Phone Verify (NIN)',
-      group: 'Verification Modes',
-      icon: Phone,
-      selection: { category: 'nin_verify', ninSearchType: 'phone_v1', dedicatedService: null },
-      show: true,
+      id: 'nin_verification',
+      title: 'NIN Verification',
+      icon: Fingerprint,
+      items: [
+        {
+          id: 'nin_verify',
+          label: 'NIN Verification',
+          icon: Fingerprint,
+          selection: { category: 'nin_verify', ninSearchType: 'nin_v1', dedicatedService: null },
+        },
+        {
+          id: 'phone_verify',
+          label: 'Phone Verify (NIN)',
+          icon: Phone,
+          selection: { category: 'nin_verify', ninSearchType: 'phone_v1', dedicatedService: null },
+        },
+        {
+          id: 'demo_verify',
+          label: 'Demographic Search',
+          icon: Users,
+          selection: { category: 'nin_verify', ninSearchType: 'demo_v1', dedicatedService: null },
+          show: demoVerificationAvailable,
+        },
+        {
+          id: 'vnin_verify',
+          label: 'Virtual NIN (VNIN)',
+          icon: ShieldCheck,
+          selection: { category: 'nin_verify', ninSearchType: 'vnin_verification', dedicatedService: null },
+          show: vninAvailable,
+        },
+      ],
     },
     {
-      id: 'demo_verify',
-      label: 'Demographic Search',
-      group: 'Verification Modes',
-      icon: Users,
-      selection: { category: 'nin_verify', ninSearchType: 'demo_v1', dedicatedService: null },
-      show: demoVerificationAvailable,
-    },
-    {
-      id: 'vnin_verify',
-      label: 'Virtual NIN (VNIN)',
-      group: 'Verification Modes',
-      icon: ShieldCheck,
-      selection: { category: 'nin_verify', ninSearchType: 'vnin_verification', dedicatedService: null },
-      show: vninAvailable,
-    },
-    {
-      id: 'bvn_retrieval',
-      label: 'BVN Retrieval',
-      group: 'Verification Modes',
+      id: 'bvn_verification',
+      title: 'BVN & Overview',
       icon: CreditCard,
-      selection: { category: 'bvn_verify', bvnSearchMode: 'bvn_retrieval', dedicatedService: null },
-      show: bvnRetrievalAvailable,
+      items: [
+        {
+          id: 'bvn_verify',
+          label: 'BVN Verification',
+          icon: CreditCard,
+          selection: { category: 'bvn_verify', bvnSearchMode: 'bvn_number', dedicatedService: null },
+        },
+        {
+          id: 'bvn_retrieval',
+          label: 'BVN Retrieval',
+          icon: CreditCard,
+          selection: { category: 'bvn_verify', bvnSearchMode: 'bvn_retrieval', dedicatedService: null },
+          show: bvnRetrievalAvailable,
+        },
+        {
+          id: 'overview',
+          label: 'Services Overview',
+          icon: LayoutGrid,
+          selection: { category: 'overview', dedicatedService: null },
+        },
+        {
+          id: 'history',
+          label: 'Verification & Request History',
+          icon: History,
+          selection: { category: 'history', dedicatedService: null },
+          badge: totalHistoryCount > 0 ? totalHistoryCount : undefined,
+        },
+      ],
     },
     {
-      id: 'ipe_clearance',
-      label: 'IPE Clearance',
-      group: 'Clearance & Support',
+      id: 'modifications_enrolment',
+      title: 'Modifications & Enrolment',
+      icon: Edit3,
+      items: [
+        {
+          id: 'nin_mod',
+          label: 'NIN Modification',
+          icon: Edit3,
+          selection: { category: 'nin_mod', dedicatedService: null },
+        },
+        {
+          id: 'bvn_mod',
+          label: 'BVN Modification',
+          icon: Landmark,
+          selection: { category: 'bvn_mod', dedicatedService: null },
+        },
+        {
+          id: 'enrolment',
+          label: 'NIN Enrolment Hub',
+          icon: GraduationCap,
+          selection: { category: 'enrolment', dedicatedService: null },
+        },
+        {
+          id: 'bvn_enroll_adult',
+          label: 'Adult NIN Enrolment',
+          icon: GraduationCap,
+          selection: { dedicatedService: 'bvn_enroll_adult' },
+        },
+        {
+          id: 'bvn_enroll_child',
+          label: 'Child NIN Enrolment',
+          icon: GraduationCap,
+          selection: { dedicatedService: 'bvn_enroll_child' },
+        },
+      ],
+    },
+    {
+      id: 'clearance_additional',
+      title: 'Clearance & Additional',
       icon: Award,
-      selection: { dedicatedService: 'ipe_clearance' },
-      show: true,
-    },
-    {
-      id: 'nin_validation',
-      label: 'Record Validation',
-      group: 'Clearance & Support',
-      icon: CheckCircle2,
-      selection: { dedicatedService: 'nin_validation' },
-      show: true,
-    },
-    {
-      id: 'nin_personalization',
-      label: 'Personalization',
-      group: 'Clearance & Support',
-      icon: UserCheck,
-      selection: { dedicatedService: 'nin_personalization' },
-      show: true,
-    },
-    {
-      id: 'modification_clearance',
-      label: 'Self-MOD IPE',
-      group: 'Clearance & Support',
-      icon: FileCheck2,
-      selection: { dedicatedService: 'modification_clearance' },
-      show: true,
-    },
-    {
-      id: 'npc_attestation',
-      label: 'NPC Attestation',
-      group: 'Clearance & Support',
-      icon: FileText,
-      selection: { dedicatedService: 'npc_attestation' },
-      show: true,
-    },
-    {
-      id: 'nin_delinking',
-      label: 'NIN Delinking',
-      group: 'Clearance & Support',
-      icon: Link2Off,
-      selection: { dedicatedService: 'nin_delinking' },
-      show: true,
-    },
-    {
-      id: 'additional_info',
-      label: 'Query Replies',
-      group: 'Clearance & Support',
-      icon: MessageSquare,
-      selection: { dedicatedService: 'additional_info' },
-      show: true,
-      badge: pendingQueryCount > 0 ? pendingQueryCount : undefined,
-    },
-    {
-      id: 'nin_tracking',
-      label: 'Service Hold Notices',
-      group: 'Clearance & Support',
-      icon: Info,
-      selection: { dedicatedService: 'nin_tracking' },
-      show: true,
+      items: [
+        {
+          id: 'ipe_clearance',
+          label: 'IPE Clearance',
+          icon: Award,
+          selection: { dedicatedService: 'ipe_clearance' },
+        },
+        {
+          id: 'nin_validation',
+          label: 'NIN Validation',
+          icon: CheckCircle2,
+          selection: { dedicatedService: 'nin_validation' },
+        },
+        {
+          id: 'nin_personalization',
+          label: 'NIN Personalisation',
+          icon: UserCheck,
+          selection: { dedicatedService: 'nin_personalization' },
+        },
+        {
+          id: 'modification_clearance',
+          label: 'Self-MOD IPE Clearance',
+          icon: FileCheck2,
+          selection: { dedicatedService: 'modification_clearance' },
+        },
+        {
+          id: 'npc_attestation',
+          label: 'NPC Birth Attestation',
+          icon: FileText,
+          selection: { dedicatedService: 'npc_attestation' },
+        },
+        {
+          id: 'nin_delinking',
+          label: 'NIN Delinking',
+          icon: Link2Off,
+          selection: { dedicatedService: 'nin_delinking' },
+        },
+        {
+          id: 'additional_info',
+          label: 'Additional Info / Queries',
+          icon: MessageSquare,
+          selection: { dedicatedService: 'additional_info' },
+          badge: pendingQueryCount > 0 ? pendingQueryCount : undefined,
+          badgeTone: 'amber',
+        },
+      ],
     },
   ];
 
-  const visibleSecondaryItems = secondaryItems.filter(item => item.show !== false);
-  const verificationModeItems = visibleSecondaryItems.filter(i => i.group === 'Verification Modes');
-  const clearanceItems = visibleSecondaryItems.filter(i => i.group === 'Clearance & Support');
+  const statusHoldItems: ServiceMenuItem[] = [
+    {
+      id: 'nin_tracking',
+      label: 'NIN Tracking',
+      icon: Info,
+      selection: { dedicatedService: 'nin_tracking' },
+      badge: 'Unavailable',
+      badgeTone: 'muted',
+    },
+    {
+      id: 'bvn_enrolment',
+      label: 'BVN Enrolment',
+      icon: Info,
+      selection: { dedicatedService: 'bvn_enrolment' },
+      badge: 'Unavailable',
+      badgeTone: 'muted',
+    },
+    {
+      id: 'nin_bvn_arrangement',
+      label: 'NIN / BVN Arrangement',
+      icon: Info,
+      selection: { dedicatedService: 'nin_bvn_arrangement' },
+      badge: 'Unavailable',
+      badgeTone: 'muted',
+    },
+    {
+      id: 'nin_express_personalization',
+      label: 'Express Personalisation',
+      icon: Info,
+      selection: { dedicatedService: 'nin_express_personalization' },
+      badge: 'Pending',
+      badgeTone: 'muted',
+    },
+  ];
 
   return (
     <div className="space-y-5 pb-16 lg:pb-0">
-      {/* Embedded Single-Row Service Sub-Navigation (NO duplicate app header, hamburger, bell, logo, or profile controls) */}
+      {/* Desktop-only Quick Navigation Bar (no mobile top dropdown/bar) */}
       <nav
-        aria-label="NIN and BVN service sections"
-        className="no-print hidden lg:flex items-center justify-between gap-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-2 shadow-xs"
+        aria-label="NIN and BVN quick sections"
+        className="no-print hidden lg:flex items-center justify-between gap-3 px-3 py-2 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs"
       >
-        <div className="flex items-center gap-1 overflow-x-auto scrollbar-none">
+        <div className="flex items-center gap-1 overflow-x-auto scrollbar-none min-w-0">
+          <button
+            type="button"
+            onClick={() => setServiceMenuOpen(true)}
+            aria-expanded={serviceMenuOpen}
+            aria-controls="nin-bvn-service-sidebar"
+            className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-bold whitespace-nowrap transition-colors min-h-[36px] shrink-0 mr-1"
+          >
+            <Menu className="w-4 h-4 shrink-0" />
+            <span>All Services</span>
+          </button>
+
           <button
             type="button"
             onClick={() => navigateAndClose({ category: 'overview', dedicatedService: null })}
@@ -323,7 +435,9 @@ export const IdentityConsoleShell: React.FC<IdentityConsoleShellProps> = ({
             {totalHistoryCount > 0 && (
               <span
                 className={`text-[10px] font-mono font-bold tabular-nums px-1.5 py-0.5 rounded leading-none ${
-                  isHistoryTab ? 'bg-white/20 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                  isHistoryTab
+                    ? 'bg-white/20 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                 }`}
               >
                 {totalHistoryCount}
@@ -343,77 +457,98 @@ export const IdentityConsoleShell: React.FC<IdentityConsoleShellProps> = ({
               <span>Queries ({pendingQueryCount})</span>
             </button>
           )}
+        </div>
+      </nav>
 
-          <div className="relative" ref={moreMenuRef}>
-            <button
-              type="button"
-              onClick={() => setMoreOpen(prev => !prev)}
-              aria-expanded={moreOpen}
-              aria-haspopup="menu"
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold whitespace-nowrap transition min-h-[36px] ${
-                isSecondaryActive || moreOpen
-                  ? 'border-blue-300 dark:border-blue-500/40 bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300'
-                  : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <span>More Services</span>
-              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${moreOpen ? 'rotate-180' : ''}`} />
-            </button>
+      {/* Slide-over Services Sidebar Drawer (opened from bottom Menu button on mobile or All Services on desktop) */}
+      {serviceMenuOpen && (
+        <div
+          data-nav-managed="true"
+          onClick={() => setServiceMenuOpen(false)}
+          className="no-print fixed inset-0 z-40 bg-slate-950/70 backdrop-blur-sm transition-opacity"
+          aria-hidden="true"
+        />
+      )}
+      <aside
+        id="nin-bvn-service-sidebar"
+        data-nav-managed="true"
+        role="dialog"
+        aria-modal={serviceMenuOpen ? 'true' : undefined}
+        aria-label="NIN and BVN services sidebar"
+        aria-hidden={!serviceMenuOpen}
+        className={`no-print fixed top-0 left-0 z-50 h-dvh w-72 max-w-[85vw] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col transition-transform duration-200 ease-out ${
+          serviceMenuOpen ? 'translate-x-0' : '-translate-x-full pointer-events-none'
+        }`}
+      >
+        <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {logoUrl ? (
+              <img
+                src={logoUrl}
+                alt={companyName}
+                className="w-8 h-8 rounded-lg object-contain shrink-0 bg-slate-50 dark:bg-slate-800 p-0.5"
+              />
+            ) : (
+              <div className="w-8 h-8 rounded-lg bg-blue-700 text-white flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-4 h-4" />
+              </div>
+            )}
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                NIN &amp; BVN Services
+              </p>
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate">
+                {userFullName || companyName}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setServiceMenuOpen(false)}
+            aria-label="Close services sidebar"
+            tabIndex={serviceMenuOpen ? 0 : -1}
+            className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
 
-            {moreOpen && (
-              <div
-                role="menu"
-                className="absolute right-0 mt-2 w-72 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-2 z-40 space-y-2 max-h-[75vh] overflow-y-auto"
-              >
-                <div className="space-y-0.5">
-                  <p className="px-3 pt-1.5 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                    Verification Modes
+        <div className="flex-1 overflow-y-auto p-3 space-y-4">
+          {serviceGroups.map(group => {
+            const GroupIcon = group.icon;
+            const visibleItems = group.items.filter(item => item.show !== false);
+            return (
+              <div key={group.id} className="space-y-1">
+                <div className="flex items-center gap-2 px-3 py-1">
+                  <GroupIcon className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400 shrink-0" />
+                  <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
+                    {group.title}
                   </p>
-                  {verificationModeItems.map(item => {
-                    const Icon = item.icon;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        role="menuitem"
-                        onClick={() => navigateAndClose(item.selection)}
-                        className={menuItemClass(isActiveItem(item.id))}
-                      >
-                        <span className="flex items-center gap-2.5 truncate">
-                          <Icon className="w-4 h-4 shrink-0" />
-                          <span className="truncate">{item.label}</span>
-                        </span>
-                      </button>
-                    );
-                  })}
                 </div>
-
-                <div className="border-t border-slate-100 dark:border-slate-800 pt-2 space-y-0.5">
-                  <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                    Clearance &amp; Support
-                  </p>
-                  {clearanceItems.map(item => {
-                    const Icon = item.icon;
-                    const active =
-                      item.id === 'nin_tracking'
-                        ? dedicatedService === 'nin_tracking' ||
-                          dedicatedService === 'bvn_enrolment' ||
-                          dedicatedService === 'nin_bvn_arrangement'
-                        : isActiveItem(item.id);
+                <div className="space-y-0.5">
+                  {visibleItems.map(item => {
+                    const ItemIcon = item.icon;
+                    const active = isActiveItem(item.id);
                     return (
                       <button
                         key={item.id}
                         type="button"
-                        role="menuitem"
+                        tabIndex={serviceMenuOpen ? 0 : -1}
                         onClick={() => navigateAndClose(item.selection)}
                         className={menuItemClass(active)}
                       >
                         <span className="flex items-center gap-2.5 truncate">
-                          <Icon className="w-4 h-4 shrink-0" />
+                          <ItemIcon className="w-4 h-4 shrink-0" />
                           <span className="truncate">{item.label}</span>
                         </span>
                         {item.badge !== undefined && (
-                          <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-mono font-bold tabular-nums">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold tabular-nums shrink-0 ${
+                              item.badgeTone === 'amber'
+                                ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
                             {item.badge}
                           </span>
                         )}
@@ -422,133 +557,54 @@ export const IdentityConsoleShell: React.FC<IdentityConsoleShellProps> = ({
                   })}
                 </div>
               </div>
-            )}
-          </div>
-        </div>
-      </nav>
+            );
+          })}
 
-      {/* Mobile Service Directory Bottom Sheet (triggered ONLY by bottom nav "Services" tab, NO duplicate hamburger/header/wallet card) */}
-      {drawerOpen && (
-        <div className="no-print fixed inset-0 z-50 lg:hidden flex flex-col justify-end">
-          <div
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
-            onClick={() => setDrawerOpen(false)}
-          />
-          <div className="relative bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 rounded-t-3xl shadow-2xl max-h-[82vh] flex flex-col z-10 pb-14">
-            <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-              <div>
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white tracking-tight">
-                  Identity Services
-                </h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Switch verification, modification, or clearance tool
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(false)}
-                className="p-2 rounded-xl text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
-                aria-label="Close identity services list"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-4 space-y-4 overflow-y-auto">
-              <div className="space-y-1">
-                <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                  Modifications &amp; Enrolment
-                </p>
-                <button
-                  type="button"
-                  onClick={() => navigateAndClose({ category: 'nin_mod', dedicatedService: null })}
-                  className={menuItemClass(isActiveItem('nin_mod'))}
-                >
-                  <span className="flex items-center gap-2.5 truncate">
-                    <Edit3 className="w-4 h-4 shrink-0" />
-                    <span className="truncate">NIN Modification</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigateAndClose({ category: 'bvn_mod', dedicatedService: null })}
-                  className={menuItemClass(isActiveItem('bvn_mod'))}
-                >
-                  <span className="flex items-center gap-2.5 truncate">
-                    <Landmark className="w-4 h-4 shrink-0" />
-                    <span className="truncate">BVN Modification</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigateAndClose({ category: 'enrolment', dedicatedService: null })}
-                  className={menuItemClass(isActiveItem('enrolment'))}
-                >
-                  <span className="flex items-center gap-2.5 truncate">
-                    <GraduationCap className="w-4 h-4 shrink-0" />
-                    <span className="truncate">NIN Enrolment</span>
-                  </span>
-                </button>
-              </div>
-
-              <div className="space-y-1">
-                <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                  Verification Modes
-                </p>
-                {verificationModeItems.map(item => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => navigateAndClose(item.selection)}
-                      className={menuItemClass(isActiveItem(item.id))}
-                    >
-                      <span className="flex items-center gap-2.5 truncate">
-                        <Icon className="w-4 h-4 shrink-0" />
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="space-y-1">
-                <p className="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                  Clearance &amp; Support
-                </p>
-                {clearanceItems.map(item => {
-                  const Icon = item.icon;
-                  const active =
-                    item.id === 'nin_tracking'
-                      ? dedicatedService === 'nin_tracking' ||
-                        dedicatedService === 'bvn_enrolment' ||
-                        dedicatedService === 'nin_bvn_arrangement'
-                      : isActiveItem(item.id);
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => navigateAndClose(item.selection)}
-                      className={menuItemClass(active)}
-                    >
-                      <span className="flex items-center gap-2.5 truncate">
-                        <Icon className="w-4 h-4 shrink-0" />
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                      {item.badge !== undefined && (
-                        <span className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-mono font-bold tabular-nums">
-                          {item.badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+            <p className="px-3 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Availability &amp; Hold Notices
+            </p>
+            <div className="space-y-1">
+              {statusHoldItems.map(item => {
+                const ItemIcon = item.icon;
+                const active = isActiveItem(item.id);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    tabIndex={serviceMenuOpen ? 0 : -1}
+                    onClick={() => navigateAndClose(item.selection)}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium transition-colors text-left ${
+                      active
+                        ? 'bg-blue-50 dark:bg-blue-500/15 text-blue-700 dark:text-blue-300 ring-1 ring-blue-200/80 dark:ring-blue-500/30'
+                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <ItemIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-[10px] font-semibold shrink-0">
+                      {item.badge}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
-      )}
+
+        <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 shrink-0">
+          <div className="flex items-center justify-between gap-2 px-2 py-1 text-xs">
+            <span className="text-slate-500 dark:text-slate-400 font-medium">
+              Wallet Balance{userTier ? ` · Tier ${userTier}` : ''}
+            </span>
+            <span className="font-mono font-bold tabular-nums text-slate-900 dark:text-white">
+              ₦{Number(walletBalance || 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+          </div>
+        </div>
+      </aside>
 
       {/* Main Content Workspace */}
       <div className="space-y-5">{children}</div>
@@ -616,10 +672,11 @@ export const IdentityConsoleShell: React.FC<IdentityConsoleShellProps> = ({
 
         <button
           type="button"
-          onClick={() => setDrawerOpen(prev => !prev)}
-          aria-expanded={drawerOpen}
+          onClick={toggleMenuFromBottomNav}
+          aria-expanded={serviceMenuOpen}
+          aria-controls="nin-bvn-service-sidebar"
           className={`relative flex flex-col items-center justify-center gap-0.5 h-full text-[11px] whitespace-nowrap transition-colors ${
-            drawerOpen ||
+            serviceMenuOpen ||
             Boolean(dedicatedService) ||
             activeCategory === 'nin_mod' ||
             activeCategory === 'bvn_mod' ||
@@ -628,8 +685,8 @@ export const IdentityConsoleShell: React.FC<IdentityConsoleShellProps> = ({
               : 'text-slate-500 dark:text-slate-400 font-medium'
           }`}
         >
-          <Edit3 className="w-4 h-4" />
-          <span>More</span>
+          {serviceMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+          <span>Menu</span>
           {pendingQueryCount > 0 && (
             <span className="absolute top-1.5 right-3 w-2 h-2 rounded-full bg-amber-500" />
           )}

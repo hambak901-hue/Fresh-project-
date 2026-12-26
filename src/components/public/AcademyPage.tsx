@@ -31,6 +31,7 @@ import {
   Send,
 } from 'lucide-react';
 import { api, setStoredToken } from '../../lib/api';
+import { navHistory } from '../../lib/navigationHistory';
 import { useAuth } from '../../context/AuthContext';
 import {
   AcademyApplication,
@@ -1567,7 +1568,10 @@ export const AcademyPage: React.FC<AcademyPageProps> = ({
             if (onNavigate) {
               onNavigate(`verify-student/${sid}`);
             } else {
-              window.location.hash = `#verify-student/${encodeURIComponent(sid)}`;
+              navHistory.pushRoute(
+                { phase: '02', publicPage: 'verify-student' },
+                `/#verify-student/${encodeURIComponent(sid)}`
+              );
             }
           }}
         />

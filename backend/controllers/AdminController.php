@@ -54,9 +54,27 @@ class AdminController
         ?Request $request = null,
         string $entityType = 'admin',
         ?string $entityId = null,
-        string $outcome = 'success',
+        ?string $outcome = null,
         ?string $requestReference = null
     ): void {
+        if ($outcome === null || trim($outcome) === '') {
+            $actUpper = strtoupper(trim($action));
+            if (
+                str_ends_with($actUpper, '_FAILED') ||
+                str_ends_with($actUpper, '_ERROR') ||
+                str_contains($actUpper, '_FAILURE')
+            ) {
+                $outcome = 'failed';
+            } elseif (
+                str_ends_with($actUpper, '_REJECTED') ||
+                str_ends_with($actUpper, '_DENIED') ||
+                str_ends_with($actUpper, '_BLOCKED')
+            ) {
+                $outcome = 'rejected';
+            } else {
+                $outcome = 'success';
+            }
+        }
         AdminAuditService::record(
             $this->db,
             $admin,
@@ -7110,29 +7128,73 @@ class AdminController
     // =========================================================================
     // 21. AUDIT LOGS
     // =========================================================================
+    private function buildAuditLogFilter(Request $request): array
+    {
+        $search = trim((string)$request->query('search', ''));
+        $action = trim((string)$request->query('action', ''));
+        $outcome = strtolower(trim((string)$request->query('outcome', '')));
+        $actorRole = strtolower(trim((string)$request->query('actor_role', '')));
+        $startDate = trim((string)$request->query('start_date', ''));
+        $endDate = trim((string)$request->query('end_date', ''));
+
+        $where = ['1=1'];
+        $params = [];
+
+        if ($search !== '') {
+            $where[] = '(user_email LIKE :s1 OR action LIKE :s2 OR ip_address LIKE :s3 OR COALESCE(details, "") LIKE :s4 OR COALESCE(entity_id, "") LIKE :s5 OR COALESCE(entity_type, "") LIKE :s6 OR COALESCE(request_reference, "") LIKE :s7)';
+            $like = "%{$search}%";
+            $params['s1'] = $like;
+            $params['s2'] = $like;
+            $params['s3'] = $like;
+            $params['s4'] = $like;
+            $params['s5'] = $like;
+            $params['s6'] = $like;
+            $params['s7'] = $like;
+        }
+        if ($action !== '' && $action !== 'all') {
+            $where[] = 'action = :act';
+            $params['act'] = $action;
+        }
+        if ($outcome !== '' && $outcome !== 'all') {
+            if ($outcome === 'legacy' || $outcome === 'unknown') {
+                $where[] = '(outcome IS NULL OR outcome = "")';
+            } else {
+                $where[] = 'LOWER(COALESCE(outcome, "")) = :outc';
+                $params['outc'] = $outcome;
+            }
+        }
+        if ($actorRole !== '' && $actorRole !== 'all') {
+            $where[] = 'LOWER(COALESCE(actor_role, "")) = :arole';
+            $params['arole'] = $actorRole;
+        }
+        if ($startDate !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate)) {
+            $where[] = 'created_at >= :start';
+            $params['start'] = $startDate . ' 00:00:00';
+        }
+        if ($endDate !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate)) {
+            $where[] = 'created_at <= :end';
+            $params['end'] = $endDate . ' 23:59:59';
+        }
+
+        return ['sql' => 'WHERE ' . implode(' AND ', $where) . ' ', 'params' => $params];
+    }
+
     public function auditLogs(Request $request): void
     {
         Auth::requirePermission($request, 'audit');
-        $search = trim((string)$request->query('search', ''));
-        $action = trim((string)$request->query('action', ''));
-        $limit = min(200, max(1, (int)$request->query('limit', 50)));
+        $limit = min(200, max(10, (int)$request->query('limit', 50)));
+        $page = max(1, (int)$request->query('page', 1));
+        $offset = ($page - 1) * $limit;
 
-        $whereSql = 'WHERE 1=1 ';
-        $params = [];
+        $filter = $this->buildAuditLogFilter($request);
+        $whereSql = $filter['sql'];
+        $params = $filter['params'];
 
-        if (!empty($search)) {
-            $whereSql .= 'AND (user_email LIKE :s1 OR action LIKE :s2 OR ip_address LIKE :s3) ';
-            $params['s1'] = "%{$search}%";
-            $params['s2'] = "%{$search}%";
-            $params['s3'] = "%{$search}%";
-        }
-        if (!empty($action) && $action !== 'all') {
-            $whereSql .= 'AND action = :act ';
-            $params['act'] = $action;
-        }
+        $filteredRow = $this->db->fetchOne('SELECT COUNT(*) as total FROM audit_logs ' . $whereSql, $params);
+        $filteredTotal = (int)($filteredRow['total'] ?? 0);
 
         $idRows = $this->db->fetchAll(
-            'SELECT id FROM audit_logs ' . $whereSql . 'ORDER BY created_at DESC LIMIT ' . (int)$limit,
+            'SELECT id FROM audit_logs ' . $whereSql . 'ORDER BY created_at DESC LIMIT ' . (int)$limit . ' OFFSET ' . (int)$offset,
             $params
         );
         $logs = [];
@@ -7176,10 +7238,110 @@ class AdminController
         }
 
         $totalRow = $this->db->fetchOne('SELECT COUNT(*) as total FROM audit_logs');
+        $actionRows = $this->db->fetchAll('SELECT DISTINCT action FROM audit_logs WHERE action IS NOT NULL AND action != "" ORDER BY action ASC');
+        $actions = array_values(array_filter(array_column($actionRows, 'action')));
+        $pages = max(1, (int)ceil($filteredTotal / $limit));
+
         Response::success([
             'logs' => $logs,
-            'total' => (int)($totalRow['total'] ?? count($logs)),
+            'count' => count($logs),
+            'total' => $filteredTotal,
+            'overall_total' => (int)($totalRow['total'] ?? $filteredTotal),
+            'page' => $page,
+            'limit' => $limit,
+            'pages' => $pages,
+            'pagination' => [
+                'total' => $filteredTotal,
+                'page' => $page,
+                'limit' => $limit,
+                'pages' => $pages,
+            ],
+            'actions' => $actions,
         ]);
+    }
+
+    /**
+     * GET /api/admin/audit-logs/export
+     * Bearer-authenticated append-only audit log CSV export (never accepts JWT in query string).
+     */
+    public function exportAuditLogs(Request $request): void
+    {
+        $admin = Auth::requirePermission($request, 'audit');
+        $filter = $this->buildAuditLogFilter($request);
+
+        $idRows = $this->db->fetchAll(
+            'SELECT id FROM audit_logs ' . $filter['sql'] . 'ORDER BY created_at DESC LIMIT 2000',
+            $filter['params']
+        );
+        $rows = [];
+        if (!empty($idRows)) {
+            $ids = array_values(array_filter(array_column($idRows, 'id')));
+            if (!empty($ids)) {
+                $placeholders = [];
+                $idParams = [];
+                foreach ($ids as $idx => $aid) {
+                    $ph = ':ale_' . $idx;
+                    $placeholders[] = $ph;
+                    $idParams['ale_' . $idx] = $aid;
+                }
+                $rows = $this->db->fetchAll(
+                    'SELECT id, created_at, action, actor_role, user_email, entity_type, entity_id, outcome, request_reference, ip_address, details
+                     FROM audit_logs
+                     WHERE id IN (' . implode(', ', $placeholders) . ')',
+                    $idParams
+                );
+                $orderMap = array_flip($ids);
+                usort($rows, static fn($a, $b) => ($orderMap[$a['id']] ?? PHP_INT_MAX) <=> ($orderMap[$b['id']] ?? PHP_INT_MAX));
+            }
+        }
+
+        $this->recordAdminAudit($admin, 'ADMIN_AUDIT_LOGS_EXPORTED', [
+            'exported_count' => count($rows),
+            'action_filter' => (string)$request->query('action', 'all'),
+            'outcome_filter' => (string)$request->query('outcome', 'all'),
+            'start_date' => (string)$request->query('start_date', ''),
+            'end_date' => (string)$request->query('end_date', ''),
+        ], $request, 'audit_logs', null, 'success');
+
+        while (ob_get_level() > 0) {
+            @ob_end_clean();
+        }
+
+        $sanitizeCsv = static function (mixed $val): string {
+            $str = (string)($val ?? '');
+            if ($str !== '' && preg_match('/^[=+\-@\t\r]/', $str) === 1) {
+                return "'" . $str;
+            }
+            return $str;
+        };
+
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="hambaktech_audit_logs_' . date('Ymd_His') . '.csv"');
+        header('Cache-Control: no-store, no-cache, must-revalidate');
+        header('Pragma: no-cache');
+        header('X-Content-Type-Options: nosniff');
+
+        $out = fopen('php://output', 'w');
+        fputcsv($out, ['ID', 'Timestamp', 'Action', 'Actor Role', 'Actor Email', 'Entity Type', 'Entity ID', 'Outcome', 'Request Ref', 'IP Address', 'Redacted Details']);
+        foreach ($rows as $r) {
+            $dec = is_string($r['details'] ?? null) ? json_decode($r['details'], true) : ($r['details'] ?? null);
+            $safeDetails = is_array($dec) ? json_encode(AdminAuditService::redactDetails($dec), JSON_UNESCAPED_SLASHES) : (string)($r['details'] ?? '');
+            fputcsv($out, [
+                $sanitizeCsv($r['id'] ?? ''),
+                $sanitizeCsv($r['created_at'] ?? ''),
+                $sanitizeCsv($r['action'] ?? ''),
+                $sanitizeCsv($r['actor_role'] ?? ''),
+                $sanitizeCsv($r['user_email'] ?? 'System Internal'),
+                $sanitizeCsv($r['entity_type'] ?? ''),
+                $sanitizeCsv($r['entity_id'] ?? ''),
+                $sanitizeCsv($r['outcome'] ?? ''),
+                $sanitizeCsv($r['request_reference'] ?? ''),
+                $sanitizeCsv($r['ip_address'] ?? ''),
+                $sanitizeCsv($safeDetails),
+            ]);
+        }
+        fclose($out);
+        exit;
     }
 
     // =========================================================================
@@ -7212,20 +7374,29 @@ class AdminController
             $params['lvl'] = (int)$level;
         }
         if ($search !== '') {
-            $conds[] = '(u.full_name LIKE :q1 OR u.email LIKE :q2 OR k.full_legal_name LIKE :q3 OR k.nin LIKE :q4 OR k.bvn LIKE :q5)';
-            $params['q1'] = "%{$search}%";
-            $params['q2'] = "%{$search}%";
-            $params['q3'] = "%{$search}%";
-            $params['q4'] = "%{$search}%";
-            $params['q5'] = "%{$search}%";
+            $conds[] = '(u.full_name LIKE :q1 OR u.email LIKE :q2 OR u.phone_number LIKE :q3 OR k.full_legal_name LIKE :q4 OR k.phone_number LIKE :q5 OR k.email LIKE :q6 OR k.nin LIKE :q7 OR k.bvn LIKE :q8 OR k.id_number LIKE :q9 OR k.verification_reference LIKE :q10 OR k.payment_reference LIKE :q11)';
+            $like = "%{$search}%";
+            for ($i = 1; $i <= 11; $i++) {
+                $params['q' . $i] = $like;
+            }
         }
         $whereSql = '';
         if (!empty($conds)) {
             $whereSql = 'WHERE ' . implode(' AND ', $conds) . ' ';
         }
 
+        $page = max(1, (int)$request->query('page', 1));
+        $limit = min(100, max(10, (int)$request->query('limit', 50)));
+        $offset = ($page - 1) * $limit;
+
+        $filteredRow = $this->db->fetchOne(
+            'SELECT COUNT(*) as cnt FROM kyc_submissions k LEFT JOIN users u ON u.id = k.user_id ' . $whereSql,
+            $params
+        );
+        $filteredTotal = (int)($filteredRow['cnt'] ?? 0);
+
         $idRows = $this->db->fetchAll(
-            'SELECT k.id FROM kyc_submissions k LEFT JOIN users u ON u.id = k.user_id ' . $whereSql . 'ORDER BY k.created_at DESC LIMIT 100',
+            'SELECT k.id FROM kyc_submissions k LEFT JOIN users u ON u.id = k.user_id ' . $whereSql . 'ORDER BY k.created_at DESC LIMIT ' . (int)$limit . ' OFFSET ' . (int)$offset,
             $params
         );
         $rows = [];
@@ -7278,10 +7449,21 @@ class AdminController
             'info_requested' => (int)($statsRow['info_requested'] ?? 0),
         ];
 
+        $pages = max(1, (int)ceil($filteredTotal / $limit));
         Response::success([
             'submissions' => $rows,
             'metrics' => $metrics,
             'stats' => $metrics,
+            'total' => $filteredTotal,
+            'page' => $page,
+            'limit' => $limit,
+            'pages' => $pages,
+            'pagination' => [
+                'total' => $filteredTotal,
+                'page' => $page,
+                'limit' => $limit,
+                'pages' => $pages,
+            ],
         ]);
     }
 
@@ -7437,7 +7619,13 @@ class AdminController
                         'dc4' => $dvaConsentVal,
                     ]
                 );
-            } catch (Throwable) {
+                $profileSyncStatus = 'synced';
+            } catch (Throwable $syncEx) {
+                $profileSyncStatus = 'failed';
+                Security::logPrivateError('KycProfileSyncReview', $syncEx, [
+                    'submission_id' => $id,
+                    'customer_id' => $sub['user_id'] ?? null,
+                ]);
             }
             // Best-effort automatic Paystack DVA provisioning when customer reaches KYC Tier 2+
             try {
@@ -7506,13 +7694,17 @@ class AdminController
             'action' => $action,
             'new_status' => $newStatus,
             'target_level' => $targetLevel,
-        ], $request);
+            'profile_sync_status' => $action === 'approve' ? ($profileSyncStatus ?? 'skipped') : 'not_applicable',
+        ], $request, 'kyc_submission', $id, 'success');
 
         $updated = $this->db->fetchOne('SELECT * FROM kyc_submissions WHERE id = :id', ['id' => $id]);
-        Response::success(['submission' => $updated], "KYC submission marked as {$newStatus}");
+        Response::success([
+            'submission' => $updated,
+            'profile_sync_status' => $action === 'approve' ? ($profileSyncStatus ?? 'skipped') : 'not_applicable',
+        ], "KYC submission marked as {$newStatus}");
     }
 
-    private function resolveSelectedKycAutoProvider(): string
+    private function resolveSelectedKycAutoProviderMeta(): array
     {
         $allowed = ['veripine', '2sureverify', 'thegreendome'];
         try {
@@ -7521,16 +7713,23 @@ class AdminController
             );
             $val = strtolower(trim((string)($row['setting_value'] ?? '')));
             if (in_array($val, $allowed, true)) {
-                return $val;
+                return ['provider' => $val, 'is_explicit' => true];
             }
         } catch (Throwable) {
         }
-        return 'veripine';
+        return ['provider' => 'veripine', 'is_explicit' => false];
+    }
+
+    private function resolveSelectedKycAutoProvider(): string
+    {
+        return $this->resolveSelectedKycAutoProviderMeta()['provider'];
     }
 
     private function buildKycProviderConfigPayload(bool $checkBalances = false): array
     {
-        $selected = $this->resolveSelectedKycAutoProvider();
+        $selMeta = $this->resolveSelectedKycAutoProviderMeta();
+        $selected = $selMeta['provider'];
+        $isExplicitlyConfigured = $selMeta['is_explicit'];
         $dbRows = [];
         try {
             $rows = $this->db->fetchAll('SELECT id, name, base_url, is_active FROM providers WHERE id IN ("veripine", "2sureverify", "thegreendome")');
@@ -7611,6 +7810,7 @@ class AdminController
         return [
             'selected_provider' => $selected,
             'selected_provider_label' => IdentityNormalizationService::kycProviderLabel($selected),
+            'is_explicitly_configured' => $isExplicitlyConfigured,
             'allow_fallback' => false,
             'providers' => $providers,
         ];
@@ -7910,11 +8110,17 @@ class AdminController
                         'dc4' => $dvaConsentVal,
                     ]
                 );
+                $profileSyncStatus = 'synced';
                 $promotedUser = $this->db->fetchOne('SELECT * FROM users WHERE id = :uid LIMIT 1', ['uid' => $sub['user_id']]);
                 if ($promotedUser) {
                     (new WalletController())->autoProvisionDvaIfEligible($promotedUser);
                 }
-            } catch (Throwable) {
+            } catch (Throwable $syncEx) {
+                $profileSyncStatus = 'failed';
+                Security::logPrivateError('KycProfileSyncAutoVerify', $syncEx, [
+                    'submission_id' => $id,
+                    'customer_id' => $sub['user_id'] ?? null,
+                ]);
             }
         }
 
@@ -7926,18 +8132,24 @@ class AdminController
             'verified' => $identityMatched,
             'reason_code' => $reasonCode,
             'new_status' => $newStatus,
-        ], $request);
+            'profile_sync_status' => $identityMatched ? ($profileSyncStatus ?? 'skipped') : 'not_applicable',
+        ], $request, 'kyc_submission', $id, $identityMatched ? 'success' : 'failed');
 
         Response::success([
             'verified' => $identityMatched,
             'result' => $resultMeta,
+            'profile_sync_status' => $identityMatched ? ($profileSyncStatus ?? 'skipped') : 'not_applicable',
             'message' => $reviewNotes,
         ]);
     }
 
     public function serviceSecurityRules(Request $request): void
     {
-        Auth::requirePermission($request, 'security');
+        $user = Auth::requireRole($request, Auth::CONSOLE_ROLES);
+        if (!Auth::hasPermission($user, 'kyc') && !Auth::hasPermission($user, 'security')) {
+            Response::forbidden("Access denied. Missing required 'kyc' or 'security' permission.");
+        }
+        $canEdit = strtolower(trim((string)($user['role'] ?? ''))) === 'superadmin';
         $this->db->execute(
             'CREATE TABLE IF NOT EXISTS service_security_rules (
                 id VARCHAR(50) PRIMARY KEY,
@@ -8001,7 +8213,10 @@ class AdminController
             $rl['is_active'] = (bool)$rl['is_active'];
         }
 
-        Response::success(['rules' => $rules]);
+        Response::success([
+            'rules' => $rules,
+            'can_edit' => $canEdit,
+        ]);
     }
 
     public function updateServiceSecurityRule(Request $request, array $params): void
@@ -8387,12 +8602,19 @@ class AdminController
             $r['amount'] = $r['amount'] !== null ? (float)$r['amount'] : null;
         }
 
+        $pages = max(1, (int)ceil($total / $limit));
         Response::success([
             'footprints' => $rows,
             'total' => $total,
             'page' => $page,
             'limit' => $limit,
-            'pages' => ceil($total / $limit) ?: 1,
+            'pages' => $pages,
+            'pagination' => [
+                'total' => $total,
+                'page' => $page,
+                'limit' => $limit,
+                'pages' => $pages,
+            ],
         ]);
     }
 
@@ -8407,7 +8629,9 @@ class AdminController
         $stats = $this->db->fetchOne(
             'SELECT 
                 COUNT(*) as total_activities,
-                SUM(CASE WHEN action = "CUSTOMER_LOGIN" AND created_at >= CURDATE() THEN 1 ELSE 0 END) as today_logins,
+                SUM(CASE WHEN action IN ("CUSTOMER_LOGIN", "ADMIN_LOGIN", "SUPERADMIN_LOGIN", "STUDENT_LOGIN", "INSTRUCTOR_LOGIN", "STAFF_LOGIN") AND created_at >= CURDATE() THEN 1 ELSE 0 END) as today_logins,
+                SUM(CASE WHEN action = "CUSTOMER_LOGIN" AND created_at >= CURDATE() THEN 1 ELSE 0 END) as today_customer_logins,
+                SUM(CASE WHEN action IN ("ADMIN_LOGIN", "SUPERADMIN_LOGIN", "STAFF_LOGIN") AND created_at >= CURDATE() THEN 1 ELSE 0 END) as today_staff_logins,
                 SUM(CASE WHEN category = "service" AND created_at >= CURDATE() THEN 1 ELSE 0 END) as today_services,
                 SUM(CASE WHEN category = "wallet" THEN 1 ELSE 0 END) as wallet_operations,
                 SUM(CASE WHEN status = "failed" THEN 1 ELSE 0 END) as failed_activities,
@@ -8446,6 +8670,8 @@ class AdminController
             'stats' => [
                 'total_activities' => (int)($stats['total_activities'] ?? 0),
                 'today_logins' => (int)($stats['today_logins'] ?? 0),
+                'today_customer_logins' => (int)($stats['today_customer_logins'] ?? 0),
+                'today_staff_logins' => (int)($stats['today_staff_logins'] ?? 0),
                 'today_services' => (int)($stats['today_services'] ?? 0),
                 'wallet_operations' => (int)($stats['wallet_operations'] ?? 0),
                 'failed_activities' => (int)($stats['failed_activities'] ?? 0),
@@ -8460,7 +8686,7 @@ class AdminController
      */
     public function exportFootprints(Request $request): void
     {
-        Auth::requirePermission($request, 'audit');
+        $admin = Auth::requirePermission($request, 'audit');
         FootprintService::ensureTable();
 
         $category = trim((string)$request->query('category', ''));
@@ -8525,6 +8751,14 @@ class AdminController
                 usort($rows, static fn($a, $b) => ($orderMap[$a['id']] ?? PHP_INT_MAX) <=> ($orderMap[$b['id']] ?? PHP_INT_MAX));
             }
         }
+
+        $this->recordAdminAudit($admin, 'ADMIN_FOOTPRINTS_EXPORTED', [
+            'exported_count' => count($rows),
+            'category' => $category ?: 'all',
+            'status' => $status ?: 'all',
+            'start_date' => $startDate,
+            'end_date' => $endDate,
+        ], $request, 'activity_footprints', null, 'success');
 
         while (ob_get_level() > 0) {
             @ob_end_clean();

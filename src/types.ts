@@ -503,6 +503,7 @@ export interface VerificationRecord {
   result_document?: ResultDocumentMeta | null;
   secondary_result_document?: ResultDocumentMeta | null;
   result_photo_document?: ResultDocumentMeta | null;
+  has_photo?: boolean;
   result_retrieval_status?: string | null;
   result_retrieval_error?: string | null;
   result_retrieved_at?: string | null;
@@ -1646,9 +1647,16 @@ export interface AuditLogItem {
   id: string;
   user_id?: string;
   user_email?: string;
+  actor_role?: string | null;
   action: string;
+  entity_type?: string | null;
+  entity_id?: string | null;
+  outcome?: string | null;
+  request_reference?: string | null;
   details: any;
   ip?: string;
+  ip_address?: string;
+  user_agent?: string;
   created_at: string;
 }
 
@@ -1989,6 +1997,8 @@ export interface ActivityFootprint {
 export interface FootprintStats {
   total_activities: number;
   today_logins: number;
+  today_customer_logins?: number;
+  today_staff_logins?: number;
   today_services: number;
   wallet_operations: number;
   failed_activities: number;
@@ -2234,6 +2244,7 @@ export interface ModificationRequestItem {
   result_document?: ResultDocumentMeta | null;
   secondary_result_document?: ResultDocumentMeta | null;
   result_photo_document?: ResultDocumentMeta | null;
+  has_photo?: boolean;
   provider_tracking_id?: string | null;
   result_details?: Record<string, any> | null;
   result_retrieval_status?: string | null;

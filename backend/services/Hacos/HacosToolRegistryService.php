@@ -677,7 +677,7 @@ class HacosToolRegistryService
                 [
                     'id' => Security::generateUuid(),
                     'rid' => substr($requestId, 0, 120),
-                    'run' => $runId,
+                    'run' => $runId !== null && trim($runId) !== '' ? substr(trim($runId), 0, 36) : null,
                     'eid' => $aiEmployeeId,
                     'tid' => $toolId,
                     'tk' => substr($toolKey, 0, 64),

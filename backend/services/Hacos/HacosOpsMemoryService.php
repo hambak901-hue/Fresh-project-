@@ -1210,14 +1210,39 @@ class HacosOpsMemoryService
 
     private static function authoritativeDocsPayload(Database $db): array
     {
-        $wRow = $db->fetchOne('SELECT COUNT(*) AS cnt, COALESCE(SUM(balance),0) AS bal FROM wallets') ?: [];
-        $lCnt = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM wallet_ledger')['cnt'] ?? 0);
-        $optCnt = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM provider_service_option_prices')['cnt'] ?? 0);
-        $optVerified = (int)($db->fetchOne("SELECT COUNT(*) AS cnt FROM provider_service_option_prices WHERE sync_status = 'verified'")['cnt'] ?? 0);
-        $optDocOnly = (int)($db->fetchOne("SELECT COUNT(*) AS cnt FROM provider_service_option_prices WHERE sync_status = 'documentation_only'")['cnt'] ?? 0);
-        $optUnver = (int)($db->fetchOne("SELECT COUNT(*) AS cnt FROM provider_service_option_prices WHERE sync_status = 'unverified'")['cnt'] ?? 0);
-        $optNotSup = (int)($db->fetchOne("SELECT COUNT(*) AS cnt FROM provider_service_option_prices WHERE sync_status = 'not_supported'")['cnt'] ?? 0);
-        $optLoss = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM provider_service_option_prices WHERE wholesale_cost IS NOT NULL AND customer_selling_price IS NOT NULL AND customer_selling_price > 0 AND customer_selling_price < wholesale_cost')['cnt'] ?? 0);
+        $wRow = [];
+        try {
+            $wRow = $db->fetchOne('SELECT COUNT(*) AS cnt, COALESCE(SUM(balance),0) AS bal FROM wallets') ?: [];
+        } catch (\Throwable $e) {
+            $wRow = [];
+        }
+        $lCnt = 0;
+        try {
+            $lCnt = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM wallet_ledger')['cnt'] ?? 0);
+        } catch (\Throwable $e) {
+            $lCnt = 0;
+        }
+        $optCnt = 0;
+        $optVerified = 0;
+        $optDocOnly = 0;
+        $optUnver = 0;
+        $optNotSup = 0;
+        $optLoss = 0;
+        try {
+            $optCnt = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM provider_service_option_prices')['cnt'] ?? 0);
+            $optVerified = (int)($db->fetchOne("SELECT COUNT(*) AS cnt FROM provider_service_option_prices WHERE sync_status = 'verified'")['cnt'] ?? 0);
+            $optDocOnly = (int)($db->fetchOne("SELECT COUNT(*) AS cnt FROM provider_service_option_prices WHERE sync_status = 'documentation_only'")['cnt'] ?? 0);
+            $optUnver = (int)($db->fetchOne("SELECT COUNT(*) AS cnt FROM provider_service_option_prices WHERE sync_status = 'unverified'")['cnt'] ?? 0);
+            $optNotSup = (int)($db->fetchOne("SELECT COUNT(*) AS cnt FROM provider_service_option_prices WHERE sync_status = 'not_supported'")['cnt'] ?? 0);
+            $optLoss = (int)($db->fetchOne('SELECT COUNT(*) AS cnt FROM provider_service_option_prices WHERE wholesale_cost IS NOT NULL AND customer_selling_price IS NOT NULL AND customer_selling_price > 0 AND customer_selling_price < wholesale_cost')['cnt'] ?? 0);
+        } catch (\Throwable $e) {
+            $optCnt = 0;
+            $optVerified = 0;
+            $optDocOnly = 0;
+            $optUnver = 0;
+            $optNotSup = 0;
+            $optLoss = 0;
+        }
 
         return [
             [
@@ -1248,7 +1273,7 @@ class HacosOpsMemoryService
                 'permissions' => ['routing_config', 'hacos.developer.view'], 'dependencies' => ['HOCOS-35', 'HOCOS-37'],
                 'runbooks' => ['RB-007', 'RB-008', 'RB-011', 'RB-012', 'RB-014'], 'tags' => ['routing', 'failover', 'wallet_health', 'idempotency'],
                 'limitations' => '2sureverify and thegreendome expose no balance API (balance_status=unknown). Billable end-to-end failover under live outage is not intentionally induced in production.',
-                'markdown' => "# Intelligent Provider Routing & Wallet Health\n\n## Core Architecture\n- Reuses existing `ProviderOptionPriceService`, `FulfilmentRouterService`, `PricingSafeguardService`, and `RefundGuardService`.\n- Pre-debit gate (`IntelligentRoutingService::evaluateOptionRouting`) blocks unsupported, unavailable, insufficient-balance, or negative-margin options **before** debiting the customer wallet (HTTP `503`).\n- Provider-specific option wholesale costs are resolved per candidate; failover `$idx > 0` re-checks margin and capability before dispatch.\n- Uncertain/timeout outcomes (`uncertain_outcome=true`) **halt failover immediately** — no duplicate resubmit, no blind auto-refund, customer told: *\"Your request is being checked. Please do not submit it again.\"*\n\n## Provider Balance & Readiness States\n- `veripine`: Live balance API (`checkBalance()`), operational threshold `₦85` in overview.\n- `ulamadata`: Live balance API (`checkBalance()`), operational threshold `₦500` in overview.\n- `vtpass`: Live balance API via `ping()`.\n- `2sureverify` & `thegreendome`: **No balance API exists** — explicitly marked `balance_status = 'unknown'`; policy decides allow vs strict block.\n- `hambak_manual`: Internal manual desk (`sufficient`, online).\n\n## Verified Non-Billable Scenarios\nAll 12 checks (`A`–`K` + `SECURITY_customer_options_zero_leaks`) pass live on PHP 8.3.38.",
+                'markdown' => "# Intelligent Provider Routing & Wallet Health\n\n## Core Architecture\n- Reuses existing `ProviderOptionPriceService`, `FulfilmentRouterService`, `PricingSafeguardService`, and `RefundGuardService`.\n- Pre-debit gate (`IntelligentRoutingService::evaluateOptionRouting`) blocks unsupported, unavailable, insufficient-balance, or negative-margin options **before** debiting the customer wallet (HTTP `503`).\n- Provider-specific option wholesale costs are resolved per candidate; failover `\$idx > 0` re-checks margin and capability before dispatch.\n- Uncertain/timeout outcomes (`uncertain_outcome=true`) **halt failover immediately** — no duplicate resubmit, no blind auto-refund, customer told: *\"Your request is being checked. Please do not submit it again.\"*\n\n## Provider Balance & Readiness States\n- `veripine`: Live balance API (`checkBalance()`), operational threshold `₦85` in overview.\n- `ulamadata`: Live balance API (`checkBalance()`), operational threshold `₦500` in overview.\n- `vtpass`: Live balance API via `ping()`.\n- `2sureverify` & `thegreendome`: **No balance API exists** — explicitly marked `balance_status = 'unknown'`; policy decides allow vs strict block.\n- `hambak_manual`: Internal manual desk (`sufficient`, online).\n\n## Verified Non-Billable Scenarios\nAll 12 checks (`A`–`K` + `SECURITY_customer_options_zero_leaks`) pass live on PHP 8.3.38.",
             ],
             [
                 'code' => 'HOCOS-37',
@@ -1424,14 +1449,19 @@ class HacosOpsMemoryService
     {
         self::ensureSchema($db);
         $ov = IntelligentRoutingService::getAdminRoutingOverview($db, false);
-        $optStats = $db->fetchOne(
-            "SELECT COUNT(*) AS total,
-                    SUM(sync_status='verified') AS verified,
-                    SUM(sync_status='documentation_only') AS doc_only,
-                    SUM(sync_status='unverified') AS unverified,
-                    SUM(sync_status='not_supported') AS not_supported
-             FROM provider_service_option_prices"
-        ) ?: [];
+        $optStats = [];
+        try {
+            $optStats = $db->fetchOne(
+                "SELECT COUNT(*) AS total,
+                        SUM(sync_status='verified') AS verified,
+                        SUM(sync_status='documentation_only') AS doc_only,
+                        SUM(sync_status='unverified') AS unverified,
+                        SUM(sync_status='not_supported') AS not_supported
+                 FROM provider_service_option_prices"
+            ) ?: [];
+        } catch (\Throwable $e) {
+            $optStats = ['total' => 0, 'verified' => 0, 'doc_only' => 0, 'unverified' => 0, 'not_supported' => 0, 'table_unavailable' => true];
+        }
         return [
             'authoritative_docs' => ['HOCOS-35', 'HOCOS-36', 'HOCOS-37', 'HOCOS-38', 'HOCOS-39', 'HOCOS-40'],
             'recommended_runbooks' => ['RB-005', 'RB-006', 'RB-007', 'RB-008', 'RB-014', 'RB-020'],

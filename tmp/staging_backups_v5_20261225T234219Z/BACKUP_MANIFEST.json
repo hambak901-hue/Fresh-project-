@@ -1,0 +1,93 @@
+{
+  "backup_ts": "20261225T234219Z",
+  "files": {
+    "api/services/IntelligentRoutingService.php": {
+      "existed": false
+    },
+    "backend/services/IntelligentRoutingService.php": {
+      "existed": false
+    },
+    "api/services/ProviderOptionPriceService.php": {
+      "existed": false
+    },
+    "backend/services/ProviderOptionPriceService.php": {
+      "existed": false
+    },
+    "api/services/Hacos/HacosForensicLogAnalyzer.php": {
+      "existed": false
+    },
+    "backend/services/Hacos/HacosForensicLogAnalyzer.php": {
+      "existed": false
+    },
+    "api/adapters/telecom/UlamaDataAdapter.php": {
+      "bytes": 102609,
+      "sha256": "bcb7cf6c61e374976256bc7c5e17681982d0c3aca9f9fc2399330c665a29a538"
+    },
+    "backend/adapters/telecom/UlamaDataAdapter.php": {
+      "bytes": 102609,
+      "sha256": "bcb7cf6c61e374976256bc7c5e17681982d0c3aca9f9fc2399330c665a29a538"
+    },
+    "api/adapters/verification/TheGreenDomeAdapter.php": {
+      "bytes": 64208,
+      "sha256": "e859868d2b632de1ff78325311d9a90719ed352d9cf83a0fbeb0881a7056a50e"
+    },
+    "backend/adapters/verification/TheGreenDomeAdapter.php": {
+      "bytes": 64208,
+      "sha256": "e859868d2b632de1ff78325311d9a90719ed352d9cf83a0fbeb0881a7056a50e"
+    },
+    "api/services/Hacos/HacosOpsMemoryService.php": {
+      "existed": false
+    },
+    "backend/services/Hacos/HacosOpsMemoryService.php": {
+      "existed": false
+    },
+    "api/services/Hacos/HacosAgentToolExecutor.php": {
+      "bytes": 80712,
+      "sha256": "81336e4a5e3878fa341554f17ec49bbbbad962194ec8d120faa7ab5e98a67453"
+    },
+    "backend/services/Hacos/HacosAgentToolExecutor.php": {
+      "bytes": 80712,
+      "sha256": "81336e4a5e3878fa341554f17ec49bbbbad962194ec8d120faa7ab5e98a67453"
+    },
+    "api/services/Hacos/HacosToolRegistryService.php": {
+      "bytes": 39169,
+      "sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e"
+    },
+    "backend/services/Hacos/HacosToolRegistryService.php": {
+      "bytes": 39169,
+      "sha256": "b2174a9634da06541aa27542aeead630151737602faa2e6444ff3d6419e1092e"
+    },
+    "api/services/Hacos/HacosProactiveMonitorService.php": {
+      "bytes": 49698,
+      "sha256": "71382a218819e3a62459ba450f1b4f30a6b65dcd1b8ab4c77d70c399910340da"
+    },
+    "backend/services/Hacos/HacosProactiveMonitorService.php": {
+      "bytes": 49698,
+      "sha256": "71382a218819e3a62459ba450f1b4f30a6b65dcd1b8ab4c77d70c399910340da"
+    },
+    "api/services/Hacos/HacosLiveAuditRouter.php": {
+      "bytes": 20494,
+      "sha256": "48565c59478f81ef16c46a9667f0e472a0083f2d5b3750d60e047a29c88fe6fb"
+    },
+    "backend/services/Hacos/HacosLiveAuditRouter.php": {
+      "bytes": 20494,
+      "sha256": "48565c59478f81ef16c46a9667f0e472a0083f2d5b3750d60e047a29c88fe6fb"
+    },
+    "api/services/Hacos/HacosCosResponseEngine.php": {
+      "bytes": 184394,
+      "sha256": "ca7ae9759e53b90361cdcd68e8bb08a25c3d3b5973c46e3147aef0c460736559"
+    },
+    "backend/services/Hacos/HacosCosResponseEngine.php": {
+      "bytes": 184394,
+      "sha256": "ca7ae9759e53b90361cdcd68e8bb08a25c3d3b5973c46e3147aef0c460736559"
+    },
+    "api/services/Hacos/HacosCommandCentreService.php": {
+      "bytes": 228746,
+      "sha256": "a7f2f766a33a6cfa733fdaf39ae9f8aba3f94969b5594564ae1c3c56454c542d"
+    },
+    "backend/services/Hacos/HacosCommandCentreService.php": {
+      "bytes": 228746,
+      "sha256": "a7f2f766a33a6cfa733fdaf39ae9f8aba3f94969b5594564ae1c3c56454c542d"
+    }
+  }
+}

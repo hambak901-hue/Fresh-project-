@@ -21,6 +21,8 @@ export interface HambakNavEntry {
   customerPage?: string;
   ninCategory?: string;
   ninService?: string | null;
+  ninMode?: string | null;
+  telecomService?: string | null;
   necoMode?: string;
   adminTab?: string;
   overlayId?: string;
@@ -68,6 +70,8 @@ function isSameLogicalRoute(a: HambakNavEntry, b: HambakNavEntry): boolean {
     (a.customerPage ?? '') === (b.customerPage ?? '') &&
     (a.ninCategory ?? '') === (b.ninCategory ?? '') &&
     (a.ninService ?? '') === (b.ninService ?? '') &&
+    (a.ninMode ?? '') === (b.ninMode ?? '') &&
+    (a.telecomService ?? '') === (b.telecomService ?? '') &&
     (a.necoMode ?? '') === (b.necoMode ?? '') &&
     (a.adminTab ?? '') === (b.adminTab ?? '')
   );

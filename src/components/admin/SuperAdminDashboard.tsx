@@ -774,7 +774,7 @@ export function SuperAdminDashboard({
     setAuthMode('login');
     logout();
     if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', '/#admin');
+      navHistory.replaceRoute({ phase: '04', adminTab: 'overview' }, '/#admin');
     }
   };
 

@@ -37,23 +37,32 @@ export const FootprintsManagement: React.FC = () => {
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [page, setPage] = useState<number>(1);
   const [totalPages, setTotalPages] = useState<number>(1);
   const [totalCount, setTotalCount] = useState<number>(0);
+  const [exporting, setExporting] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const limit = 20;
+
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 300);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
 
   const loadData = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
+    setErrorMsg(null);
 
     try {
       const [footprintsRes, statsRes] = await Promise.all([
         api.getFootprints({
           category: categoryFilter,
           status: statusFilter,
-          search: searchQuery,
+          search: debouncedSearch,
           start_date: startDate,
           end_date: endDate,
           page,
@@ -64,36 +73,52 @@ export const FootprintsManagement: React.FC = () => {
 
       if (footprintsRes.success) {
         setFootprints(footprintsRes.footprints || []);
-        if (footprintsRes.pagination) {
-          setTotalPages(footprintsRes.pagination.pages || 1);
-          setTotalCount(footprintsRes.pagination.total || 0);
-        }
+        const pg = footprintsRes.pagination;
+        setTotalPages(Math.max(1, Number(pg?.pages ?? footprintsRes.pages ?? 1)));
+        setTotalCount(Number(pg?.total ?? footprintsRes.total ?? (footprintsRes.footprints || []).length));
+      } else {
+        setErrorMsg('Unable to load activity footprints.');
       }
 
       if (statsRes.success) {
         setStats(statsRes.stats);
       }
-    } catch (err) {
-      console.error('Failed to load footprint data:', err);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to load activity footprints.');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [categoryFilter, statusFilter, searchQuery, startDate, endDate, page]);
+  }, [categoryFilter, statusFilter, debouncedSearch, startDate, endDate, page]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
-  const handleExport = () => {
-    const url = api.getFootprintsExportUrl({
-      category: categoryFilter,
-      status: statusFilter,
-      search: searchQuery,
-      start_date: startDate,
-      end_date: endDate,
-    });
-    window.open(url, '_blank');
+  const handleExport = async () => {
+    setExporting(true);
+    setErrorMsg(null);
+    try {
+      const { blob, filename } = await api.downloadFootprintsCsv({
+        category: categoryFilter,
+        status: statusFilter,
+        search: debouncedSearch,
+        start_date: startDate,
+        end_date: endDate,
+      });
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to export activity footprints CSV.');
+    } finally {
+      setExporting(false);
+    }
   };
 
   const getStatusBadge = (status: string) => {
@@ -176,14 +201,22 @@ export const FootprintsManagement: React.FC = () => {
             Refresh
           </button>
           <button
-            onClick={handleExport}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-medium transition-all shadow-lg shadow-indigo-600/20"
+            onClick={() => void handleExport()}
+            disabled={exporting}
+            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs sm:text-sm font-medium transition-all shadow-lg shadow-indigo-600/20"
           >
             <Download className="w-4 h-4" />
-            Export CSV
+            {exporting ? 'Exporting...' : 'Export CSV'}
           </button>
         </div>
       </div>
+
+      {errorMsg && (
+        <div role="alert" className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
+          <span>{errorMsg}</span>
+          <button type="button" onClick={() => setErrorMsg(null)} className="font-bold px-1.5">✕</button>
+        </div>
+      )}
 
       {/* Metrics Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
@@ -206,7 +239,11 @@ export const FootprintsManagement: React.FC = () => {
           <div className="text-xl sm:text-2xl font-bold text-emerald-700 dark:text-emerald-400">
             {stats ? stats.today_logins.toLocaleString() : '...'}
           </div>
-          <span className="text-[11px] text-slate-600 dark:text-slate-500 mt-1 block">Active authenticated users</span>
+          <span className="text-[11px] text-slate-600 dark:text-slate-500 mt-1 block">
+            {stats && stats.today_customer_logins !== undefined
+              ? `${stats.today_customer_logins} customer · ${stats.today_staff_logins ?? 0} staff/admin`
+              : 'All authenticated logins today'}
+          </span>
         </div>
 
         <div className="p-4 rounded-xl bg-white/90 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800/80">

@@ -1,0 +1,147 @@
+{
+    "status": "HAS_FAILURES",
+    "environment": "live_production",
+    "php_version": "8.3.38",
+    "checked_at_utc": "2026-12-26T00:02:15Z",
+    "counts": {
+        "PASS": 10,
+        "FAIL": 1,
+        "BLOCKED": 1
+    },
+    "results": [
+        {
+            "id": "P5-01",
+            "test": "PHP 8.3 TOKEN_PARSE across both live production mirrors",
+            "status": "PASS",
+            "evidence": {
+                "php_version": "8.3.38",
+                "parsed_total": 54,
+                "expected_total": 54,
+                "errors": []
+            }
+        },
+        {
+            "id": "P5-02",
+            "test": "Class autoload for all deployed & preserved production classes",
+            "status": "PASS",
+            "evidence": {
+                "checked": 16,
+                "missing": []
+            }
+        },
+        {
+            "id": "P5-03",
+            "test": "HacosOpsMemoryService $idx fix & live pricing counts (zero warnings)",
+            "status": "PASS",
+            "evidence": {
+                "docs_returned": 7,
+                "hocos36_has_literal_idx": true,
+                "warnings_delta": 0
+            }
+        },
+        {
+            "id": "P5-04",
+            "test": "Mode A forensic scan of live error_log & read-only stale task/run audit",
+            "status": "PASS",
+            "evidence": {
+                "log_readable": true,
+                "lines_scanned": 1000,
+                "latest_entry_utc": "2026-12-25 13:26:53 UTC",
+                "snapshot_utc": "2026-12-26 00:02:12 UTC",
+                "prod_clusters": 15,
+                "temp_clusters": 10,
+                "stale_in_progress_tasks": 0,
+                "stuck_running_ai_runs": 10,
+                "errors": []
+            }
+        },
+        {
+            "id": "P5-05",
+            "test": "Merged HacosLiveAuditRouter live audit (zero AI calls, live metrics preserved)",
+            "status": "PASS",
+            "evidence": {
+                "kept_live_metrics_and_forensic": true,
+                "departments_loaded": 13,
+                "verified_facts_count": 5,
+                "missing_gaps_count": 6,
+                "warnings_delta": 0
+            }
+        },
+        {
+            "id": "P5-06",
+            "test": "Mode A switch + safety gate + Chief of Staff deterministic handler",
+            "status": "PASS",
+            "evidence": {
+                "restricted_mutation_blocked": true,
+                "has_mode_a_switch_trace": true,
+                "cos_handler_returned_array": true,
+                "cos_verified_facts": 4,
+                "warnings_delta": 0
+            }
+        },
+        {
+            "id": "P5-07",
+            "test": "Internal developer sandbox & hardened secret redaction",
+            "status": "PASS",
+            "evidence": {
+                "has_realpath_guard": true,
+                "leaks_found": []
+            }
+        },
+        {
+            "id": "P5-08",
+            "test": "Knowledge redaction (learning + auto-sync) & live RAG store integrity",
+            "status": "PASS",
+            "evidence": {
+                "learning_leaks": [],
+                "autosync_leaks": [],
+                "kb_docs_total": 77,
+                "kb_docs_published": 74,
+                "kb_chunks_total": 2405
+            }
+        },
+        {
+            "id": "P5-09",
+            "test": "Live workforce, tools, wallets, ledger & option prices intact (read-only)",
+            "status": "FAIL",
+            "evidence": {
+                "active_departments": 13,
+                "active_ai_employees": 75,
+                "department_heads": 13,
+                "employee_tool_links": 163,
+                "wallets_count": 55,
+                "wallets_total_balance": 438657.65,
+                "wallet_ledger_rows": 252,
+                "provider_option_prices": 154
+            }
+        },
+        {
+            "id": "P5-10",
+            "test": "Preserved newer live HacosAiEmployeeService.php intact",
+            "status": "PASS",
+            "evidence": {
+                "has_live_openai_agent_loop": true,
+                "bytes": 53627
+            }
+        },
+        {
+            "id": "P5-11",
+            "test": "Mode B live funded AI text-model availability check (honest)",
+            "status": "BLOCKED",
+            "evidence": {
+                "available": false,
+                "model_id": null,
+                "note": "No funded healthy live AI text model provider is currently available; employees operate honestly in Mode A without simulated LLM reasoning."
+            }
+        },
+        {
+            "id": "P5-12",
+            "test": "Zero unexpected PHP warnings during live verification suite",
+            "status": "PASS",
+            "evidence": {
+                "warning_count": 0,
+                "warnings": []
+            }
+        }
+    ]
+}
