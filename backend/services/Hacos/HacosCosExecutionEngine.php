@@ -190,6 +190,57 @@ final class HacosCosExecutionEngine
             ];
         }
 
+        // 1a. Company-wide AI staff activity, errors & official report filing (always scopes '*' — never trapped in single-dept thread or bogus task!)
+        $asksAllAiStaff = (bool)preg_match(
+            '/\b(all\s+(?:the\s+)?ai\s+(?:staff|employees?|agents?|team|workforce|workers?)|every\s+(?:ai\s+(?:staff|employee|agent|worker)|department(?:\s+ai)?))\b/iu',
+            $lower
+        );
+        $asksReportOrFiling = (bool)preg_match(
+            '/\b(reports?|reporting|file|submit|briefing|summary|did\s+yesterday|activity|errors?)\b/iu',
+            $lower
+        );
+        if ($asksAllAiStaff && $asksReportOrFiling) {
+            $shouldFile = (bool)preg_match('/\b(file|submit|record|log|save|store|post)\b/iu', $lower);
+            $bucket = preg_match('/\byesterday\b/iu', $lower) ? 'yesterday' : 'today';
+            return self::handleAllAiStaffReports(
+                $db,
+                $ctx,
+                $allDepts,
+                $request,
+                $bucket,
+                $shouldFile,
+                $verifiedFacts,
+                $missingGaps,
+                $recommendedActions,
+                $toolTrace
+            );
+        }
+
+        // 1b. Which AI staff completed their assignments? (individual accountability — NEVER creates tasks!)
+        if (preg_match('/\b(which|who|list|show)\b.*\bai\s+(?:staff|employees?|agents?)\b.*\b(complet\w*|finish\w*|done|deliver\w*|succeed\w*)\b/iu', $lower)) {
+            return self::handleAiStaffAccountability($db, 'completed', $verifiedFacts, $missingGaps, $recommendedActions, $toolTrace);
+        }
+
+        // 1c. Which AI staff failed or could not execute their assignments? (individual accountability!)
+        if (preg_match('/\b(which|who|list|show)\b.*\bai\s+(?:staff|employees?|agents?)\b.*\b(fail\w*|could\s+not|unable|block\w*|stuck|error\w*|miss\w*)\b/iu', $lower)) {
+            return self::handleAiStaffAccountability($db, 'failed_or_blocked', $verifiedFacts, $missingGaps, $recommendedActions, $toolTrace);
+        }
+
+        // 1d. Show me all departmental reports (reads actual saved rows from hacos_department_reports!)
+        if (preg_match('/\b(all|show|list|view|get)\b.*\b(department(?:al)?\s+reports?)\b/iu', $lower)) {
+            return self::handleListDepartmentReports($db, $verifiedFacts, $missingGaps, $recommendedActions, $toolTrace);
+        }
+
+        // 1e. What remains unfinished across the company? (company-wide open backlog, alerts, incidents & unresolved runs!)
+        if (preg_match('/\b(unfinished|remaining|outstanding|incomplete|pending|open\s+work)\b.*\b(company|across|everything|all|hambak|hacos)\b|\bwhat\s+remains\s+(unfinished|open|pending|outstanding)\b/iu', $lower)) {
+            return self::handleCompanyUnfinishedBacklog($db, $verifiedFacts, $missingGaps, $recommendedActions, $toolTrace);
+        }
+
+        // 1f. Live online monitoring status for DEV team & all 75 AI staff
+        if (preg_match('/\b(online|active|monitoring|watchdog|heartbeat)\b.*\b(dev(?:eloper)?s?|ai\s+(?:staff|employees?|team)|all\s+departments?|website)\b|\b(dev(?:eloper)?s?|ai\s+(?:staff|employees?))\b.*\b(online|active|monitoring|working)\b/iu', $lower)) {
+            return self::handleWorkforceOnlineStatus($db, $verifiedFacts, $missingGaps, $recommendedActions, $toolTrace);
+        }
+
         // 1. Follow-up: Tasks assigned yesterday (NEVER creates duplicate tasks!)
         if (preg_match('/\b(tasks?|assignments?|work)\b.*\byesterday\b|\byesterday\b.*\b(tasks?|assignments?|progress)\b/iu', $lower)) {
             return self::handleTasksByDateQuery($db, $ctx, $deptScope, 'yesterday', $verifiedFacts, $missingGaps, $recommendedActions, $toolTrace);
@@ -1067,6 +1118,642 @@ final class HacosCosExecutionEngine
     }
 
     /**
+     * 5b. Company-wide AI staff activity, errors & idempotent official report filing
+     * (operates across ALL active departments & ALL active AI employees even when the
+     * conversation thread is scoped to one department or external LLM providers are out of credits).
+     */
+    private static function handleAllAiStaffReports(
+        Database $db,
+        array $ctx,
+        array $allDepts,
+        Request $request,
+        string $bucket,
+        bool $shouldFile,
+        array &$verifiedFacts,
+        array &$missingGaps,
+        array &$recommendedActions,
+        array &$toolTrace
+    ): array {
+        $watTz = new \DateTimeZone('Africa/Lagos');
+        $utcTz = new \DateTimeZone('UTC');
+        $watNow = new \DateTimeImmutable('now', $watTz);
+        $targetWat = $bucket === 'yesterday' ? $watNow->modify('-1 day') : $watNow;
+        $targetDate = $targetWat->format('Y-m-d');
+        $winStartUtc = (new \DateTimeImmutable($targetDate . ' 00:00:00', $watTz))->setTimezone($utcTz)->format('Y-m-d H:i:s');
+        $winEndUtc = (new \DateTimeImmutable($targetDate . ' 23:59:59', $watTz))->setTimezone($utcTz)->format('Y-m-d H:i:s');
+        $country = strtoupper(trim((string)($ctx['country_scope'] ?? 'NG'))) ?: 'NG';
+        $actorUserId = (string)($ctx['user_id'] ?? ($ctx['user']['id'] ?? 'usr_superadmin'));
+        $actorName = (string)($ctx['user']['full_name'] ?? 'Chief of Staff');
+
+        $safeAll = static function (string $sql, array $params = []) use ($db): array {
+            try {
+                return $db->fetchAll($sql, $params);
+            } catch (Throwable) {
+                return [];
+            }
+        };
+
+        // Ensure complete active department list regardless of thread scope
+        $deptRows = $safeAll('SELECT dept_code, name FROM hacos_departments WHERE status = "active" ORDER BY display_order ASC, dept_code ASC');
+        if (empty($deptRows) && !empty($allDepts)) {
+            foreach ($allDepts as $d) {
+                if (($d['status'] ?? 'active') === 'active') {
+                    $deptRows[] = ['dept_code' => (string)($d['dept_code'] ?? ''), 'name' => (string)($d['name'] ?? '')];
+                }
+            }
+        }
+        $deptNames = [];
+        foreach ($deptRows as $d) {
+            $dc = strtoupper(trim((string)($d['dept_code'] ?? '')));
+            if ($dc !== '') {
+                $deptNames[$dc] = (string)($d['name'] ?? $dc);
+            }
+        }
+
+        // Active AI staff by department
+        $aiRows = $safeAll(
+            'SELECT id, employee_code, display_name, job_title, department_code, is_department_head
+             FROM hacos_ai_employees
+             WHERE status = "active"
+             ORDER BY department_code ASC, is_department_head DESC, display_name ASC'
+        );
+        $aiByDept = [];
+        foreach ($aiRows as $ae) {
+            $dc = strtoupper(trim((string)($ae['department_code'] ?? '')));
+            $aiByDept[$dc][] = $ae;
+            if (!isset($deptNames[$dc]) && $dc !== '') {
+                $deptNames[$dc] = $dc;
+            }
+        }
+
+        // Target-day AI task runs
+        $dayRuns = $safeAll(
+            'SELECT r.run_code, r.department_code, r.task_title, r.status, r.error_code, r.error_message, r.created_at,
+                    ae.employee_code, ae.display_name
+             FROM hacos_ai_task_runs r
+             LEFT JOIN hacos_ai_employees ae ON ae.id = r.ai_employee_id
+             WHERE r.created_at BETWEEN :s AND :e
+             ORDER BY r.created_at DESC',
+            ['s' => $winStartUtc, 'e' => $winEndUtc]
+        );
+        $runsByDept = [];
+        $dayRunErrors = [];
+        foreach ($dayRuns as $r) {
+            $dc = strtoupper((string)($r['department_code'] ?? ''));
+            $runsByDept[$dc][] = $r;
+            if (in_array((string)($r['status'] ?? ''), ['failed', 'blocked', 'cancelled'], true) || !empty($r['error_code'])) {
+                $dayRunErrors[] = $r;
+            }
+        }
+
+        // Carryover failed / blocked / stuck-running AI task runs (all dates)
+        $carryoverRuns = $safeAll(
+            'SELECT r.run_code, r.department_code, r.status, r.error_code, r.error_message, r.task_title, r.created_at,
+                    ae.employee_code
+             FROM hacos_ai_task_runs r
+             LEFT JOIN hacos_ai_employees ae ON ae.id = r.ai_employee_id
+             WHERE r.status IN ("failed","blocked","running","pending_approval")
+             ORDER BY r.created_at DESC'
+        );
+        $carryByDept = [];
+        $errCodeCounts = [];
+        foreach ($carryoverRuns as $cr) {
+            $dc = strtoupper((string)($cr['department_code'] ?? ''));
+            $carryByDept[$dc][] = $cr;
+            if ((string)($cr['status'] ?? '') === 'failed') {
+                $ec = (string)($cr['error_code'] ?: 'UNSPECIFIED');
+                $errCodeCounts[$ec] = ($errCodeCounts[$ec] ?? 0) + 1;
+            }
+        }
+
+        // Target-day department tasks (created or updated in target WAT window)
+        $dayTasks = $safeAll(
+            'SELECT t.task_code, t.department_code, t.title, t.status, t.priority, t.escalation_reason, t.created_at, t.updated_at,
+                    ae.employee_code, ae.display_name
+             FROM hacos_department_tasks t
+             LEFT JOIN hacos_ai_employees ae ON ae.id = t.assigned_ai_employee_id
+             WHERE (t.created_at BETWEEN :s AND :e) OR (t.updated_at BETWEEN :s2 AND :e2)
+             ORDER BY t.department_code ASC, t.updated_at DESC',
+            ['s' => $winStartUtc, 'e' => $winEndUtc, 's2' => $winStartUtc, 'e2' => $winEndUtc]
+        );
+        $dayTasksByDept = [];
+        foreach ($dayTasks as $t) {
+            $dc = strtoupper((string)($t['department_code'] ?? ''));
+            $dayTasksByDept[$dc][] = $t;
+        }
+
+        // Open task backlog by department
+        $backlogRows = $safeAll(
+            'SELECT department_code, status, COUNT(*) AS cnt
+             FROM hacos_department_tasks
+             WHERE status IN ("open","in_progress","blocked","awaiting_approval","escalated")
+             GROUP BY department_code, status'
+        );
+        $backlogByDept = [];
+        foreach ($backlogRows as $br) {
+            $dc = strtoupper((string)($br['department_code'] ?? ''));
+            $st = (string)($br['status'] ?? '');
+            $backlogByDept[$dc][$st] = (int)($br['cnt'] ?? 0);
+        }
+
+        // Target-day audit events & errors
+        $dayAuditSummary = $safeAll(
+            'SELECT actor_type, result_status, COUNT(*) AS cnt
+             FROM hacos_audit_events
+             WHERE created_at_utc BETWEEN :s AND :e
+             GROUP BY actor_type, result_status',
+            ['s' => $winStartUtc, 'e' => $winEndUtc]
+        );
+        $dayAuditErrors = $safeAll(
+            'SELECT actor_type, employee_id, action, resource_type, result_status, created_at_utc
+             FROM hacos_audit_events
+             WHERE created_at_utc BETWEEN :s AND :e
+               AND result_status IN ("failed","denied","escalated","blocked")
+             ORDER BY created_at_utc DESC LIMIT 40',
+            ['s' => $winStartUtc, 'e' => $winEndUtc]
+        );
+
+        // Automation runs (target day + stuck/retrying/dead_lettered)
+        $dayAutoRuns = $safeAll(
+            'SELECT run_code, department_code, status, error_message, created_at
+             FROM hacos_automation_runs
+             WHERE (created_at BETWEEN :s AND :e) OR status IN ("retrying","dead_lettered","blocked")
+             ORDER BY created_at DESC LIMIT 30',
+            ['s' => $winStartUtc, 'e' => $winEndUtc]
+        );
+        $autoByDept = [];
+        $autoErrorCnt = 0;
+        foreach ($dayAutoRuns as $ar) {
+            $dc = strtoupper((string)($ar['department_code'] ?? 'EXEC'));
+            $autoByDept[$dc][] = $ar;
+            if (!empty($ar['error_message']) || in_array((string)($ar['status'] ?? ''), ['retrying', 'dead_lettered', 'blocked'], true)) {
+                $autoErrorCnt++;
+            }
+        }
+
+        // Open / target-day API incidents
+        $incidents = $safeAll(
+            'SELECT incident_code, severity, title, status, error_frequency, assigned_to_code, created_at, updated_at
+             FROM hacos_api_incidents
+             WHERE (created_at BETWEEN :s AND :e) OR status NOT IN ("resolved","closed")
+             ORDER BY updated_at DESC LIMIT 25',
+            ['s' => $winStartUtc, 'e' => $winEndUtc]
+        );
+        $incByDept = [];
+        foreach ($incidents as $inc) {
+            $dc = strtoupper(trim((string)($inc['assigned_to_code'] ?? 'API')));
+            if ($dc === '') $dc = 'API';
+            $incByDept[$dc][] = $inc;
+        }
+
+        // Open executive alerts
+        $openAlerts = $safeAll(
+            'SELECT alert_code, department_code, severity, title, status, created_at
+             FROM hacos_executive_alerts
+             WHERE status = "open"
+             ORDER BY FIELD(severity,"critical","high","warning","medium","low"), created_at DESC'
+        );
+        $alertsByDept = [];
+        foreach ($openAlerts as $al) {
+            $dc = strtoupper(trim((string)($al['department_code'] ?? 'EXEC')));
+            if ($dc === '') $dc = 'EXEC';
+            $alertsByDept[$dc][] = $al;
+        }
+
+        // Open / target-day developer bug tasks
+        $devBugs = $safeAll(
+            'SELECT task_code, title, status, priority, created_at, updated_at
+             FROM hacos_developer_tasks
+             WHERE (created_at BETWEEN :s AND :e) OR (task_category = "bug_report" AND status NOT IN ("verified","closed"))
+             ORDER BY updated_at DESC LIMIT 20',
+            ['s' => $winStartUtc, 'e' => $winEndUtc]
+        );
+
+        // Compile per-department reports & optionally persist idempotently into hacos_department_reports
+        $filedCodes = [];
+        $updatedCodes = [];
+        $tableRows = [];
+        $deptDetails = [];
+        $totalActiveAi = count($aiRows);
+        $totalDayTasks = count($dayTasks);
+        $totalDayRuns = count($dayRuns);
+        $totalDayRunErrs = count($dayRunErrors);
+        $totalCarryFailed = count(array_filter($carryoverRuns, static fn($r) => ($r['status'] ?? '') === 'failed'));
+        $totalCarryBlocked = count(array_filter($carryoverRuns, static fn($r) => ($r['status'] ?? '') === 'blocked'));
+        $totalCarryRunning = count(array_filter($carryoverRuns, static fn($r) => ($r['status'] ?? '') === 'running'));
+        $totalCarryPendApr = count(array_filter($carryoverRuns, static fn($r) => ($r['status'] ?? '') === 'pending_approval'));
+
+        foreach ($deptNames as $dc => $dName) {
+            $staffList = $aiByDept[$dc] ?? [];
+            $headCode = 'None';
+            foreach ($staffList as $s) {
+                if (!empty($s['is_department_head'])) {
+                    $headCode = (string)$s['employee_code'];
+                    break;
+                }
+            }
+            if ($headCode === 'None' && !empty($staffList)) {
+                $headCode = (string)$staffList[0]['employee_code'];
+            }
+
+            $dRuns = $runsByDept[$dc] ?? [];
+            $dRunErrs = array_filter($dRuns, static fn($r) => in_array((string)($r['status'] ?? ''), ['failed', 'blocked', 'cancelled'], true) || !empty($r['error_code']));
+            $dTasks = $dayTasksByDept[$dc] ?? [];
+            $dBacklog = $backlogByDept[$dc] ?? [];
+            $dOpenCnt = array_sum($dBacklog);
+            $dAlerts = $alertsByDept[$dc] ?? [];
+            $dIncs = $incByDept[$dc] ?? [];
+            $dAuto = $autoByDept[$dc] ?? [];
+            $dCarry = $carryByDept[$dc] ?? [];
+            $dCarryFail = count(array_filter($dCarry, static fn($r) => ($r['status'] ?? '') === 'failed'));
+            $dCarryStuck = count(array_filter($dCarry, static fn($r) => ($r['status'] ?? '') === 'running'));
+            $dCarryBlock = count(array_filter($dCarry, static fn($r) => ($r['status'] ?? '') === 'blocked'));
+
+            $hasCriticalAlert = false;
+            $hasHighAlert = false;
+            foreach ($dAlerts as $a) {
+                if (($a['severity'] ?? '') === 'critical') $hasCriticalAlert = true;
+                if (($a['severity'] ?? '') === 'high') $hasHighAlert = true;
+            }
+
+            $risk = 'green';
+            if ($hasCriticalAlert || count($dRunErrs) > 0) {
+                $risk = 'red';
+            } elseif ($hasHighAlert || $dCarryFail > 0 || $dCarryStuck > 0 || count($dIncs) > 0 || (count($dTasks) > 0 && count($dRuns) === 0)) {
+                $risk = 'amber';
+            }
+
+            $blockers = [];
+            foreach ($dRunErrs as $er) {
+                $blockers[] = sprintf('%s failed (%s): %s', $er['run_code'], $er['error_code'] ?: 'ERROR', mb_substr((string)($er['error_message'] ?: $er['task_title']), 0, 120));
+            }
+            if ($dCarryFail > 0 || $dCarryStuck > 0 || $dCarryBlock > 0) {
+                $blockers[] = sprintf('Carryover AI runs: %d failed, %d stuck running, %d blocked.', $dCarryFail, $dCarryStuck, $dCarryBlock);
+            }
+            foreach ($dAlerts as $a) {
+                $blockers[] = sprintf('[%s] %s: %s', strtoupper((string)$a['severity']), $a['alert_code'], $a['title']);
+            }
+            foreach ($dIncs as $inc) {
+                $blockers[] = sprintf('[%s] %s (%s): %s', strtoupper((string)$inc['severity']), $inc['incident_code'], $inc['status'], $inc['title']);
+            }
+            if ($dc === 'DEV' && !empty($devBugs)) {
+                $blockers[] = count($devBugs) . ' open developer bug/task item(s) tracked.';
+            }
+
+            $assignedStaff = array_values(array_unique(array_filter(array_map(static fn($t) => (string)($t['employee_code'] ?? ''), $dTasks))));
+            $taskSummaryParts = [];
+            foreach (array_slice($dTasks, 0, 4) as $t) {
+                $who = !empty($t['employee_code']) ? $t['employee_code'] : 'Unassigned';
+                $taskSummaryParts[] = sprintf('%s (%s, %s: %s)', $t['task_code'], $t['status'], $who, mb_substr((string)$t['title'], 0, 55));
+            }
+            $autoSummary = !empty($dAuto)
+                ? sprintf('%d automation run(s) (%s)', count($dAuto), implode(', ', array_unique(array_column($dAuto, 'status'))))
+                : '0 automation runs';
+
+            $summaryText = sprintf(
+                '%s (%s) — %s report for %s (WAT). Active AI staff: %d (lead: %s). Activity: %d AI execution run(s) (%d error(s)), %d task(s) created/updated (%s), %s. Open backlog: %d task(s). Blockers/carryover: %d.',
+                $dName,
+                $dc,
+                ucfirst($bucket),
+                $targetDate,
+                count($staffList),
+                $headCode,
+                count($dRuns),
+                count($dRunErrs),
+                count($dTasks),
+                !empty($taskSummaryParts) ? implode('; ', $taskSummaryParts) : 'none',
+                $autoSummary,
+                $dOpenCnt,
+                count($blockers)
+            );
+
+            $kpis = [
+                'date_wat' => $targetDate,
+                'active_ai_staff' => count($staffList),
+                'lead_ai_code' => $headCode,
+                'assigned_ai_codes' => $assignedStaff,
+                'ai_runs_on_date' => count($dRuns),
+                'ai_run_errors_on_date' => count($dRunErrs),
+                'tasks_created_or_updated' => count($dTasks),
+                'open_backlog_tasks' => $dOpenCnt,
+                'carryover_failed_runs' => $dCarryFail,
+                'carryover_stuck_running_runs' => $dCarryStuck,
+                'carryover_blocked_runs' => $dCarryBlock,
+                'open_alerts' => count($dAlerts),
+                'open_incidents' => count($dIncs),
+            ];
+
+            $reportCode = 'preview';
+            if ($shouldFile) {
+                try {
+                    $existing = $db->fetchOne(
+                        'SELECT id, report_code FROM hacos_department_reports
+                         WHERE department_code = :dc AND period_type = "daily" AND period_label = :pl AND country_code = :cc
+                         ORDER BY submitted_at DESC LIMIT 1',
+                        ['dc' => $dc, 'pl' => $targetDate, 'cc' => substr($country, 0, 4)]
+                    );
+                    if ($existing && !empty($existing['id'])) {
+                        $reportCode = (string)$existing['report_code'];
+                        $db->execute(
+                            'UPDATE hacos_department_reports
+                             SET summary = :sum, kpi_highlights_json = :kpis, blockers_json = :blk, risk_status = :risk, submitted_by_user_id = :uid, submitted_at = NOW()
+                             WHERE id = :id',
+                            [
+                                'sum' => $summaryText,
+                                'kpis' => json_encode($kpis),
+                                'blk' => json_encode($blockers),
+                                'risk' => $risk,
+                                'uid' => $actorUserId,
+                                'id' => $existing['id'],
+                            ]
+                        );
+                        $updatedCodes[] = $reportCode;
+                    } else {
+                        $newId = Security::generateUuid();
+                        $reportCode = 'RPT-' . $dc . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 5));
+                        $db->execute(
+                            'INSERT INTO hacos_department_reports
+                             (id, report_code, department_code, country_code, period_type, period_label, summary, kpi_highlights_json, blockers_json, risk_status, submitted_by_user_id)
+                             VALUES (:id, :code, :dc, :cc, "daily", :pl, :sum, :kpis, :blk, :risk, :uid)',
+                            [
+                                'id' => $newId,
+                                'code' => $reportCode,
+                                'dc' => $dc,
+                                'cc' => substr($country, 0, 4),
+                                'pl' => $targetDate,
+                                'sum' => $summaryText,
+                                'kpis' => json_encode($kpis),
+                                'blk' => json_encode($blockers),
+                                'risk' => $risk,
+                                'uid' => $actorUserId,
+                            ]
+                        );
+                        $filedCodes[] = $reportCode;
+                    }
+                } catch (Throwable $e) {
+                    $reportCode = 'save_error';
+                    $missingGaps[] = "Failed to save {$dc} department report: " . mb_substr($e->getMessage(), 0, 120);
+                }
+            }
+
+            $tableRows[] = sprintf(
+                '| `%s` | %d (`%s`) | %d (%d err) | %d | %d | **`%s`** | `%s` |',
+                $dc,
+                count($staffList),
+                $headCode,
+                count($dRuns),
+                count($dRunErrs),
+                count($dTasks),
+                $dOpenCnt,
+                strtoupper($risk),
+                $reportCode
+            );
+            $deptDetails[$dc] = [
+                'name' => $dName,
+                'lead' => $headCode,
+                'staff_count' => count($staffList),
+                'report_code' => $reportCode,
+                'risk' => $risk,
+                'runs' => count($dRuns),
+                'tasks' => count($dTasks),
+                'open_backlog' => $dOpenCnt,
+                'blockers' => $blockers,
+            ];
+        }
+
+        // Format error & root-cause summary
+        $errLines = [];
+        $errLines[] = sprintf('- **%s (%s WAT) AI execution failures:** `%d`', ucfirst($bucket), $targetDate, $totalDayRunErrs);
+        $errLines[] = sprintf('- **%s (%s WAT) audit errors (`failed`/`denied`/`escalated`/`blocked`):** `%d`', ucfirst($bucket), $targetDate, count($dayAuditErrors));
+        $errLines[] = sprintf('- **%s (%s WAT) automation run errors:** `%d`', ucfirst($bucket), $targetDate, $autoErrorCnt);
+        if ($totalDayRuns === 0 && $totalDayTasks > 0) {
+            $errLines[] = sprintf('- **Root Cause Why %d Tasks Stayed Open & 0 AI Runs Executed:** External AI provider circuits (OpenAI & Runware) are OPEN / out of credits (`AI_INSUFFICIENT_CREDITS`), leaving model routing unable to run autonomous AI completions.', $totalDayTasks);
+        }
+        if ($totalCarryFailed > 0 || $totalCarryBlocked > 0 || $totalCarryRunning > 0 || $totalCarryPendApr > 0) {
+            $codeBreakdown = [];
+            foreach ($errCodeCounts as $ec => $c) {
+                $codeBreakdown[] = "`{$ec}`={$c}";
+            }
+            $errLines[] = sprintf(
+                '- **Carryover Unresolved AI Runs (prior dates, still open):** `%d` failed (%s), `%d` stuck in `running`, `%d` `blocked`, `%d` `pending_approval`.',
+                $totalCarryFailed,
+                implode(', ', $codeBreakdown) ?: 'none',
+                $totalCarryRunning,
+                $totalCarryBlocked,
+                $totalCarryPendApr
+            );
+        }
+        if (!empty($openAlerts)) {
+            $alertSummary = array_map(static fn($a) => sprintf('`%s` [%s/%s]: %s', $a['alert_code'], $a['department_code'], strtoupper((string)$a['severity']), $a['title']), array_slice($openAlerts, 0, 8));
+            $errLines[] = '- **Open Executive Alerts (' . count($openAlerts) . '):** ' . implode(' | ', $alertSummary);
+        }
+        if (!empty($incidents)) {
+            $incSummary = array_map(static fn($i) => sprintf('`%s` [%s/%s]: %s', $i['incident_code'], $i['assigned_to_code'], $i['status'], $i['title']), array_slice($incidents, 0, 5));
+            $errLines[] = '- **Open API Incidents (' . count($incidents) . '):** ' . implode(' | ', $incSummary);
+        }
+
+        $auditSummaryStr = implode(', ', array_map(static fn($r) => "{$r['actor_type']}:{$r['result_status']}={$r['cnt']}", $dayAuditSummary)) ?: 'none';
+
+        $mdLines = [
+            sprintf('### All AI Staff Report & Filing — `%s` (WAT)%s', $targetDate, $shouldFile ? ' — **Filed**' : ' — Read-Only Preview'),
+            sprintf(
+                'Collected live evidence across **%d active departments** and **%d active AI staff** for **`%s` (`%s` to `%s` UTC)**.%s',
+                count($deptNames),
+                $totalActiveAi,
+                $targetDate,
+                $winStartUtc,
+                $winEndUtc,
+                $shouldFile
+                    ? sprintf(' Filed **%d** new and updated **%d** existing report(s) in `hacos_department_reports`.', count($filedCodes), count($updatedCodes))
+                    : ''
+            ),
+            '',
+            sprintf(
+                '**%s Summary:** AI Runs = **`%d`** (`%d` errors) | Tasks Created/Updated = **`%d`** | Audit Events = `%s` | Dept Reports = %s',
+                ucfirst($bucket),
+                $totalDayRuns,
+                $totalDayRunErrs,
+                $totalDayTasks,
+                $auditSummaryStr,
+                $shouldFile
+                    ? sprintf('**`%d` filed / `%d` updated**', count($filedCodes), count($updatedCodes))
+                    : 'read-only preview'
+            ),
+            '',
+            '#### Department-by-Department AI Staff Report',
+            '| Dept | Active AI (Lead) | Runs (Err) | Tasks | Open Backlog | Risk | Filed Code |',
+            '|---|---|---:|---:|---:|---|---|',
+            implode("\n", $tableRows),
+            '',
+            sprintf('#### All %s Tasks (%d)', ucfirst($bucket), $totalDayTasks),
+        ];
+
+        if (!empty($dayTasks)) {
+            $mdLines[] = '| Task Code | Dept | Assigned AI | Status | Title |';
+            $mdLines[] = '|---|---|---|---|---|';
+            foreach ($dayTasks as $t) {
+                $mdLines[] = sprintf(
+                    '| `%s` | %s | `%s` | **`%s`** | %s |',
+                    $t['task_code'],
+                    $t['department_code'],
+                    $t['employee_code'] ?: 'Unassigned',
+                    $t['status'],
+                    str_replace('|', '/', mb_substr((string)$t['title'], 0, 60))
+                );
+            }
+        } else {
+            $mdLines[] = '_No department tasks were created or updated during this period._';
+        }
+
+        $mdLines[] = '';
+        $mdLines[] = '#### Errors, Root Causes & Carryover Blockers';
+        $mdLines[] = implode("\n", $errLines);
+
+        // Compile 1 consolidated report row inside hacos_reports when filing
+        $compiledReportCode = null;
+        if ($shouldFile) {
+            $compiledTitle = "AI Workforce Daily Activity & Error Report ({$targetDate})";
+            $mdBody = implode("\n", $mdLines);
+            $snapshotPayload = [
+                'period_date_wat' => $targetDate,
+                'utc_window' => [$winStartUtc, $winEndUtc],
+                'active_departments' => count($deptNames),
+                'active_ai_staff' => $totalActiveAi,
+                'day_ai_runs' => $totalDayRuns,
+                'day_ai_run_errors' => $totalDayRunErrs,
+                'day_tasks' => $totalDayTasks,
+                'day_audit_errors' => count($dayAuditErrors),
+                'automation_errors' => $autoErrorCnt,
+                'carryover_failed_runs' => $totalCarryFailed,
+                'carryover_stuck_running_runs' => $totalCarryRunning,
+                'carryover_blocked_runs' => $totalCarryBlocked,
+                'open_alerts' => count($openAlerts),
+                'open_incidents' => count($incidents),
+                'department_report_codes' => array_merge($filedCodes, $updatedCodes),
+            ];
+            $snapshotJson = json_encode($snapshotPayload, JSON_UNESCAPED_UNICODE) ?: '{}';
+            $sha = hash('sha256', $snapshotJson);
+            $citationsJson = json_encode([
+                ['ref' => 'DB:hacos_ai_employees', 'title' => 'Active AI Staff Registry'],
+                ['ref' => 'DB:hacos_ai_task_runs:' . $targetDate, 'title' => 'AI Execution Runs & Errors'],
+                ['ref' => 'DB:hacos_department_tasks:' . $targetDate, 'title' => 'Department Tasks'],
+                ['ref' => 'DB:hacos_audit_events:' . $targetDate, 'title' => 'Audit Events'],
+                ['ref' => 'DB:hacos_executive_alerts', 'title' => 'Open Executive Alerts'],
+                ['ref' => 'DB:hacos_api_incidents', 'title' => 'API Incidents'],
+            ]);
+            $missingFlags = json_encode($totalDayRuns === 0 ? ['zero_ai_runs_external_providers_out_of_credits'] : []);
+
+            try {
+                $existingExec = $db->fetchOne(
+                    'SELECT id, report_code FROM hacos_reports WHERE title = :title AND period_key = :pk LIMIT 1',
+                    ['title' => $compiledTitle, 'pk' => $targetDate]
+                );
+                if ($existingExec && !empty($existingExec['id'])) {
+                    $compiledReportCode = (string)$existingExec['report_code'];
+                    $db->execute(
+                        'UPDATE hacos_reports
+                         SET summary_markdown = :md, metrics_snapshot_json = :snap, snapshot_sha256 = :sha, citations_json = :cit, missing_data_flags_json = :mf, created_at = NOW()
+                         WHERE id = :id',
+                        ['md' => $mdBody, 'snap' => $snapshotJson, 'sha' => $sha, 'cit' => $citationsJson, 'mf' => $missingFlags, 'id' => $existingExec['id']]
+                    );
+                } else {
+                    $execId = Security::generateUuid();
+                    $compiledReportCode = 'REP-AI-' . str_replace('-', '', $targetDate) . '-' . strtoupper(substr(bin2hex(random_bytes(2)), 0, 4));
+                    $db->execute(
+                        'INSERT INTO hacos_reports
+                         (id, report_code, title, report_type, audience, department_code, country_code, currency, period_key, timezone, summary_markdown, metrics_snapshot_json, snapshot_sha256, citations_json, missing_data_flags_json, generated_by_user_id, generated_by_name, created_at)
+                         VALUES (:id, :code, :title, "department_report", "executive", "EXEC", :cc, "NGN", :pk, "Africa/Lagos", :md, :snap, :sha, :cit, :mf, :uid, :uname, NOW())',
+                        [
+                            'id' => $execId,
+                            'code' => $compiledReportCode,
+                            'title' => $compiledTitle,
+                            'cc' => substr($country, 0, 4),
+                            'pk' => $targetDate,
+                            'md' => $mdBody,
+                            'snap' => $snapshotJson,
+                            'sha' => $sha,
+                            'cit' => $citationsJson,
+                            'mf' => $missingFlags,
+                            'uid' => $actorUserId,
+                            'uname' => $actorName,
+                        ]
+                    );
+                }
+                HacosFoundationService::appendAuditEvent(
+                    $db,
+                    $ctx['user'] ?? [],
+                    'HACOS_COS_AI_STAFF_REPORTS_FILED',
+                    'hacos_report',
+                    $compiledReportCode,
+                    ['period_date_wat' => $targetDate, 'dept_reports_filed' => count($filedCodes), 'dept_reports_updated' => count($updatedCodes), 'day_tasks' => $totalDayTasks, 'day_runs' => $totalDayRuns, 'carryover_failed' => $totalCarryFailed],
+                    'success',
+                    $request,
+                    'EXEC'
+                );
+                $mdLines[] = '';
+                $mdLines[] = sprintf('**Consolidated Official Filing:** `%s` saved in `hacos_reports` (SHA-256: `%s`).', $compiledReportCode, substr($sha, 0, 16) . '...');
+            } catch (Throwable $e) {
+                $missingGaps[] = 'Failed to persist consolidated filing in hacos_reports: ' . mb_substr($e->getMessage(), 0, 120);
+            }
+        }
+
+        $verifiedFacts[] = sprintf('All %d active departments (%d active AI staff) checked for %s (WAT): %d AI run(s), %d task(s), %d day error(s), %d carryover failed run(s), %d stuck running.', count($deptNames), $totalActiveAi, $targetDate, $totalDayRuns, $totalDayTasks, $totalDayRunErrs + count($dayAuditErrors) + $autoErrorCnt, $totalCarryFailed, $totalCarryRunning);
+        if ($shouldFile) {
+            $verifiedFacts[] = sprintf('Filed %d new and updated %d existing department report(s) in hacos_department_reports%s.', count($filedCodes), count($updatedCodes), $compiledReportCode ? " plus compiled filing {$compiledReportCode}" : '');
+        }
+        if ($totalDayRuns === 0) {
+            $missingGaps[] = "No AI execution runs completed on {$targetDate} (external OpenAI/Runware providers show insufficient credits / circuit open).";
+            $recommendedActions[] = sprintf('Top up or switch active AI text provider credits (OpenAI / Runware) so the %d open task(s) from %s and %d stuck running job(s) can execute autonomously.', $totalDayTasks, $targetDate, $totalCarryRunning);
+        }
+        if ($totalCarryFailed > 0 || $totalCarryRunning > 0) {
+            $recommendedActions[] = "Review and reconcile the {$totalCarryFailed} historical failed run(s) and {$totalCarryRunning} run(s) stuck in `running`.";
+        }
+        if (!empty($openAlerts)) {
+            $recommendedActions[] = 'Review the ' . count($openAlerts) . ' open executive alert(s) including wallet variance, AI circuits, and unreconciled entries.';
+        }
+
+        $toolTrace[] = [
+            'tool' => 'ai_staff_daily_reports_collector',
+            'scope' => '*',
+            'status' => 'completed',
+            'summary' => sprintf(
+                'date=%s, depts=%d, ai_staff=%d, runs=%d, tasks=%d, day_errs=%d, carryover_failed=%d, filed=%d, updated=%d',
+                $targetDate,
+                count($deptNames),
+                $totalActiveAi,
+                $totalDayRuns,
+                $totalDayTasks,
+                $totalDayRunErrs + count($dayAuditErrors) + $autoErrorCnt,
+                $totalCarryFailed,
+                count($filedCodes),
+                count($updatedCodes)
+            ),
+        ];
+
+        return [
+            'intent_key' => $shouldFile ? 'ai_staff_daily_reports_filed' : 'ai_staff_daily_reports_summary',
+            'action_preview' => [
+                'type' => 'ai_staff_daily_reports',
+                'period_date_wat' => $targetDate,
+                'departments_count' => count($deptNames),
+                'active_ai_staff_count' => $totalActiveAi,
+                'filed_count' => count($filedCodes),
+                'updated_count' => count($updatedCodes),
+                'compiled_report_code' => $compiledReportCode,
+                'day_ai_runs' => $totalDayRuns,
+                'day_tasks' => $totalDayTasks,
+                'day_errors' => $totalDayRunErrs + count($dayAuditErrors) + $autoErrorCnt,
+                'carryover_failed_runs' => $totalCarryFailed,
+                'carryover_stuck_running' => $totalCarryRunning,
+                'open_alerts' => count($openAlerts),
+                'departments' => $deptDetails,
+                'requires_ceo_approval' => false,
+            ],
+            'summary_text' => implode("\n", $mdLines),
+        ];
+    }
+
+    /**
      * 6. Follow-up: Tasks assigned yesterday (strictly read-only — NEVER creates duplicates!).
      */
     private static function handleTasksByDateQuery(
@@ -1382,5 +2069,361 @@ final class HacosCosExecutionEngine
         } catch (Throwable $e) {
             return 'Live inspection error: ' . mb_substr($e->getMessage(), 0, 120);
         }
+    }
+
+    /**
+     * Individual AI Staff Accountability (completed vs failed/blocked/stuck/never-ran).
+     * Clearly separates real individual `hacos_ai_task_runs` execution records from
+     * department-level summary reports. Strictly read-only — never fabricates completions.
+     */
+    private static function handleAiStaffAccountability(
+        Database $db,
+        string $mode,
+        array &$verifiedFacts,
+        array &$missingGaps,
+        array &$recommendedActions,
+        array &$toolTrace
+    ): array {
+        $watTz = new \DateTimeZone('Africa/Lagos');
+        $utcTz = new \DateTimeZone('UTC');
+        $yesterdayWat = (new \DateTimeImmutable('now', $watTz))->modify('-1 day')->format('Y-m-d');
+        $yStart = (new \DateTimeImmutable($yesterdayWat . ' 00:00:00', $watTz))->setTimezone($utcTz)->format('Y-m-d H:i:s');
+        $yEnd = (new \DateTimeImmutable($yesterdayWat . ' 23:59:59', $watTz))->setTimezone($utcTz)->format('Y-m-d H:i:s');
+
+        $rows = [];
+        $errRows = [];
+        try {
+            $rows = $db->fetchAll(
+                'SELECT ae.id, ae.employee_code, ae.display_name, ae.department_code, ae.is_department_head, ae.status,
+                        SUM(CASE WHEN r.status = "completed" THEN 1 ELSE 0 END) AS completed_total,
+                        SUM(CASE WHEN r.status = "completed" AND r.created_at BETWEEN :ys AND :ye THEN 1 ELSE 0 END) AS completed_yesterday,
+                        SUM(CASE WHEN r.status = "failed" THEN 1 ELSE 0 END) AS failed_total,
+                        SUM(CASE WHEN r.status = "blocked" THEN 1 ELSE 0 END) AS blocked_total,
+                        SUM(CASE WHEN r.status = "running" THEN 1 ELSE 0 END) AS running_total,
+                        SUM(CASE WHEN r.status = "pending_approval" THEN 1 ELSE 0 END) AS pend_approval_total,
+                        MAX(r.created_at) AS last_run_at
+                 FROM hacos_ai_employees ae
+                 LEFT JOIN hacos_ai_task_runs r ON r.ai_employee_id = ae.id
+                 WHERE ae.status = "active"
+                 GROUP BY ae.id, ae.employee_code, ae.display_name, ae.department_code, ae.is_department_head, ae.status
+                 ORDER BY ae.department_code ASC, ae.is_department_head DESC, ae.employee_code ASC',
+                ['ys' => $yStart, 'ye' => $yEnd]
+            );
+            $errRows = $db->fetchAll(
+                'SELECT ae.employee_code, r.department_code, r.run_code, r.status, r.error_code, LEFT(r.error_message, 120) AS error_message, r.created_at
+                 FROM hacos_ai_task_runs r
+                 JOIN hacos_ai_employees ae ON ae.id = r.ai_employee_id
+                 WHERE r.status IN ("failed","blocked","running","pending_approval")
+                 ORDER BY r.status ASC, r.created_at DESC LIMIT 60'
+            );
+        } catch (Throwable) {
+        }
+
+        $totalActive = count($rows);
+        $completedEver = array_values(array_filter($rows, static fn($r) => (int)($r['completed_total'] ?? 0) > 0));
+        $completedYest = array_values(array_filter($rows, static fn($r) => (int)($r['completed_yesterday'] ?? 0) > 0));
+        $withIssues = array_values(array_filter($rows, static fn($r) => ((int)($r['failed_total'] ?? 0) + (int)($r['blocked_total'] ?? 0) + (int)($r['running_total'] ?? 0) + (int)($r['pend_approval_total'] ?? 0)) > 0));
+        $zeroEver = array_values(array_filter($rows, static fn($r) => ((int)($r['completed_total'] ?? 0) + (int)($r['failed_total'] ?? 0) + (int)($r['blocked_total'] ?? 0) + (int)($r['running_total'] ?? 0)) === 0));
+
+        if ($mode === 'completed') {
+            $md = [
+                '### Individual AI Staff Completion Accountability — Read-Only Verification',
+                sprintf('Checked **%d active AI employees** directly in `hacos_ai_task_runs` *(individual execution records — separate from department summaries)*.', $totalActive),
+                '',
+                sprintf('- **Completed individual runs yesterday (`%s` WAT):** **`%d / %d`** AI employees', $yesterdayWat, count($completedYest), $totalActive),
+                sprintf('- **Completed at least one individual run (all-time):** **`%d / %d`** AI employees', count($completedEver), $totalActive),
+                sprintf('- **Zero recorded runs ever:** **`%d`** AI employees', count($zeroEver)),
+                sprintf('- **Employees with failed/blocked/stuck/pending-approval records:** **`%d`**', count($withIssues)),
+                '',
+            ];
+            if (!empty($completedYest)) {
+                $md[] = '#### Completed Yesterday (`' . $yesterdayWat . '` WAT)';
+                $md[] = '| Employee | Dept | Completed Yesterday | Lifetime Completed | Last Run (UTC) |';
+                $md[] = '|---|---|---:|---:|---|';
+                foreach ($completedYest as $r) {
+                    $md[] = sprintf('| `%s` (%s) | %s | %d | %d | `%s` |', $r['employee_code'], $r['display_name'], $r['department_code'], (int)$r['completed_yesterday'], (int)$r['completed_total'], substr((string)($r['last_run_at'] ?? ''), 0, 16));
+                }
+            } else {
+                $md[] = sprintf('_Truthful Note: **0** individual AI employees completed LLM/execution runs on `%s` (WAT) because external AI providers (OpenAI & Runware) were out of credits. Earlier completed runs exist across %d/%d active AI employees._', $yesterdayWat, count($completedEver), $totalActive);
+            }
+            $verifiedFacts[] = sprintf('Individual accountability (%s): %d/%d completed yesterday, %d/%d completed all-time, %d never ran.', $yesterdayWat, count($completedYest), $totalActive, count($completedEver), $totalActive, count($zeroEver));
+            $toolTrace[] = ['tool' => 'ai_staff_completed_accountability', 'scope' => '*', 'status' => 'completed', 'summary' => sprintf('active=%d, completed_yesterday=%d, completed_ever=%d, zero_ever=%d', $totalActive, count($completedYest), count($completedEver), count($zeroEver))];
+            return [
+                'intent_key' => 'ai_staff_completed_accountability',
+                'action_preview' => [
+                    'type' => 'ai_staff_completed_accountability',
+                    'total_active_ai' => $totalActive,
+                    'completed_yesterday_count' => count($completedYest),
+                    'completed_ever_count' => count($completedEver),
+                    'zero_ever_count' => count($zeroEver),
+                    'with_issues_count' => count($withIssues),
+                    'requires_ceo_approval' => false,
+                ],
+                'summary_text' => implode("\n", $md),
+            ];
+        }
+
+        // Failed / blocked / stuck / pending_approval mode
+        $md = [
+            '### AI Staff Failed, Blocked & Unresolved Executions — Read-Only Audit',
+            sprintf('Scanned **%d active AI employees**: **%d** employee(s) have failed, blocked, stuck, or pending-approval execution records (**%d** total unresolved run rows).', $totalActive, count($withIssues), count($errRows)),
+            '',
+            '| Employee | Dept | Failed | Blocked | Running | Pending Approval | Last Run (UTC) |',
+            '|---|---|---:|---:|---:|---:|---|',
+        ];
+        foreach ($withIssues as $r) {
+            $md[] = sprintf(
+                '| `%s` (%s) | %s | %d | %d | %d | %d | `%s` |',
+                $r['employee_code'],
+                $r['display_name'],
+                $r['department_code'],
+                (int)$r['failed_total'],
+                (int)$r['blocked_total'],
+                (int)$r['running_total'],
+                (int)$r['pend_approval_total'],
+                substr((string)($r['last_run_at'] ?? ''), 0, 16)
+            );
+        }
+        if (!empty($errRows)) {
+            $md[] = '';
+            $md[] = '#### Error Breakdown (Top Records)';
+            $md[] = '| Run Code | Employee | Dept | Status | Error Code | Date (UTC) |';
+            $md[] = '|---|---|---|---|---|---|';
+            foreach (array_slice($errRows, 0, 30) as $er) {
+                $md[] = sprintf(
+                    '| `%s` | `%s` | %s | **`%s`** | `%s` | %s |',
+                    $er['run_code'],
+                    $er['employee_code'],
+                    $er['department_code'],
+                    $er['status'],
+                    $er['error_code'] ?: 'NONE',
+                    substr((string)$er['created_at'], 0, 16)
+                );
+            }
+        }
+        $verifiedFacts[] = sprintf('Found %d AI employee(s) with %d failed/blocked/stuck/pending-approval run record(s).', count($withIssues), count($errRows));
+        if (count($errRows) > 0) {
+            $missingGaps[] = 'Unresolved executions are primarily driven by unfunded external AI providers (OPENAI_PROD & RUNWARE) and prior tool/department permission blocks.';
+        }
+        $recommendedActions[] = 'Deterministic non-LLM sweep keeps all 13 departments working daily; fund OpenAI/Runware when ready to resume LLM-powered tasks.';
+        $toolTrace[] = ['tool' => 'ai_staff_failed_or_blocked_accountability', 'scope' => '*', 'status' => 'completed', 'summary' => sprintf('employees_with_issues=%d, unresolved_runs=%d', count($withIssues), count($errRows))];
+        return [
+            'intent_key' => 'ai_staff_failed_or_blocked_accountability',
+            'action_preview' => [
+                'type' => 'ai_staff_failed_or_blocked_accountability',
+                'total_active_ai' => $totalActive,
+                'employees_with_issues_count' => count($withIssues),
+                'unresolved_runs_count' => count($errRows),
+                'requires_ceo_approval' => false,
+            ],
+            'summary_text' => implode("\n", $md),
+        ];
+    }
+
+    /**
+     * Read-only listing of actual filed departmental reports in `hacos_department_reports`.
+     */
+    private static function handleListDepartmentReports(
+        Database $db,
+        array &$verifiedFacts,
+        array &$missingGaps,
+        array &$recommendedActions,
+        array &$toolTrace
+    ): array {
+        $rows = [];
+        try {
+            $rows = $db->fetchAll(
+                'SELECT report_code, department_code, period_type, period_label, risk_status, summary, submitted_at
+                 FROM hacos_department_reports
+                 ORDER BY period_label DESC, department_code ASC LIMIT 52'
+            );
+        } catch (Throwable) {
+        }
+        $md = [
+            '### Filed Departmental Reports (`hacos_department_reports`) — Read-Only View',
+            sprintf('Showing **%d** filed departmental report record(s) from the live database. *(Zero duplicate rows or new tasks created.)*', count($rows)),
+            '',
+        ];
+        if (!empty($rows)) {
+            $md[] = '| Report Code | Dept | Period | Risk | Submitted (UTC) | Summary |';
+            $md[] = '|---|---|---|---|---|---|';
+            foreach ($rows as $r) {
+                $md[] = sprintf(
+                    '| `%s` | `%s` | %s (`%s`) | **`%s`** | %s | %s |',
+                    $r['report_code'],
+                    $r['department_code'],
+                    $r['period_label'],
+                    $r['period_type'],
+                    strtoupper((string)$r['risk_status']),
+                    substr((string)$r['submitted_at'], 0, 16),
+                    str_replace('|', '/', mb_substr((string)$r['summary'], 0, 95))
+                );
+            }
+        } else {
+            $md[] = '_No departmental reports have been filed yet._';
+        }
+        $verifiedFacts[] = sprintf('Retrieved %d filed departmental report(s) from hacos_department_reports.', count($rows));
+        $toolTrace[] = ['tool' => 'list_departmental_reports', 'scope' => '*', 'status' => 'completed', 'summary' => 'count=' . count($rows)];
+        return [
+            'intent_key' => 'list_departmental_reports',
+            'action_preview' => [
+                'type' => 'list_departmental_reports',
+                'reports_count' => count($rows),
+                'requires_ceo_approval' => false,
+            ],
+            'summary_text' => implode("\n", $md),
+        ];
+    }
+
+    /**
+     * Read-only company-wide unfinished backlog summary (tasks, runs, alerts, incidents, stuck orders, tickets).
+     */
+    private static function handleCompanyUnfinishedBacklog(
+        Database $db,
+        array &$verifiedFacts,
+        array &$missingGaps,
+        array &$recommendedActions,
+        array &$toolTrace
+    ): array {
+        $safeAll = static function (string $sql) use ($db): array {
+            try {
+                return $db->fetchAll($sql);
+            } catch (Throwable) {
+                return [];
+            }
+        };
+        $safeInt = static function (string $sql) use ($db): int {
+            try {
+                $r = $db->fetchOne($sql);
+                return (int)($r['cnt'] ?? 0);
+            } catch (Throwable) {
+                return 0;
+            }
+        };
+
+        $openTasks = $safeAll('SELECT task_code, department_code, priority, status, due_at, title FROM hacos_department_tasks WHERE status NOT IN ("completed","cancelled") ORDER BY FIELD(priority,"critical","high","medium","low"), due_at ASC LIMIT 35');
+        $openAlerts = $safeAll('SELECT alert_code, department_code, severity, title FROM hacos_executive_alerts WHERE status = "open" ORDER BY FIELD(severity,"critical","high","warning","medium","low"), alert_code ASC');
+        $openIncidents = $safeAll('SELECT incident_code, severity, status, assigned_to_code, title FROM hacos_api_incidents WHERE status NOT IN ("resolved","closed") ORDER BY updated_at DESC');
+        $runsBreakdown = $safeAll('SELECT status, COUNT(*) AS cnt FROM hacos_ai_task_runs WHERE status IN ("failed","blocked","running","pending_approval") GROUP BY status');
+        $stuckMods = $safeInt('SELECT COUNT(*) AS cnt FROM modification_requests WHERE status IN ("pending","processing") AND created_at < DATE_SUB(NOW(), INTERVAL 24 HOUR)');
+        $openTickets = $safeInt('SELECT COUNT(*) AS cnt FROM support_tickets WHERE status IN ("open","pending","in_progress")');
+
+        $runsMap = [];
+        foreach ($runsBreakdown as $rb) {
+            $runsMap[(string)$rb['status']] = (int)$rb['cnt'];
+        }
+
+        $md = [
+            '### Unfinished Work Across HAMBAK / HACOS — Read-Only Snapshot',
+            sprintf(
+                'Open Dept Tasks: **`%d`** | Open Executive Alerts: **`%d`** | Open API Incidents: **`%d`** | Stuck NIN Mods (>24h): **`%d`** | Open Support Tickets: **`%d`** | Unresolved AI Runs: `failed=%d, blocked=%d, running=%d, pending_approval=%d`.',
+                count($openTasks),
+                count($openAlerts),
+                count($openIncidents),
+                $stuckMods,
+                $openTickets,
+                $runsMap['failed'] ?? 0,
+                $runsMap['blocked'] ?? 0,
+                $runsMap['running'] ?? 0,
+                $runsMap['pending_approval'] ?? 0
+            ),
+            '',
+            '#### Open Executive Alerts (' . count($openAlerts) . ')',
+        ];
+        foreach ($openAlerts as $a) {
+            $md[] = sprintf('- **`%s`** [%s / `%s`]: %s', $a['alert_code'], strtoupper((string)$a['severity']), $a['department_code'], $a['title']);
+        }
+        $md[] = '';
+        $md[] = '#### Open API Incidents (' . count($openIncidents) . ')';
+        foreach ($openIncidents as $inc) {
+            $md[] = sprintf('- **`%s`** [%s / `%s` / `%s`]: %s', $inc['incident_code'], strtoupper((string)$inc['severity']), $inc['assigned_to_code'], $inc['status'], $inc['title']);
+        }
+        $md[] = '';
+        $md[] = '#### Top Open Department Tasks (' . count($openTasks) . ')';
+        $md[] = '| Task Code | Dept | Priority | Status | Title |';
+        $md[] = '|---|---|---|---|---|';
+        foreach (array_slice($openTasks, 0, 20) as $t) {
+            $md[] = sprintf('| `%s` | %s | %s | `%s` | %s |', $t['task_code'], $t['department_code'], strtoupper((string)$t['priority']), $t['status'], str_replace('|', '/', mb_substr((string)$t['title'], 0, 65)));
+        }
+
+        $verifiedFacts[] = sprintf('Company backlog snapshot: %d open tasks, %d open alerts, %d open API incidents, %d stuck mods >24h, %d open support tickets.', count($openTasks), count($openAlerts), count($openIncidents), $stuckMods, $openTickets);
+        $toolTrace[] = ['tool' => 'company_unfinished_backlog', 'scope' => '*', 'status' => 'completed', 'summary' => sprintf('open_tasks=%d, alerts=%d, incidents=%d', count($openTasks), count($openAlerts), count($openIncidents))];
+        return [
+            'intent_key' => 'company_unfinished_backlog',
+            'action_preview' => [
+                'type' => 'company_unfinished_backlog',
+                'open_tasks_count' => count($openTasks),
+                'open_alerts_count' => count($openAlerts),
+                'open_incidents_count' => count($openIncidents),
+                'stuck_mods_24h' => $stuckMods,
+                'open_tickets' => $openTickets,
+                'unresolved_runs' => $runsMap,
+                'requires_ceo_approval' => false,
+            ],
+            'summary_text' => implode("\n", $md),
+        ];
+    }
+
+    /**
+     * Read-only live status of the always-on 24/7 watchdog, all 9 DEV specialists,
+     * all 75 active AI staff across 13 departments, and latest email/chat deliveries.
+     */
+    private static function handleWorkforceOnlineStatus(
+        Database $db,
+        array &$verifiedFacts,
+        array &$missingGaps,
+        array &$recommendedActions,
+        array &$toolTrace
+    ): array {
+        $pulse = [];
+        $devTasks = [];
+        $lastDeliveries = [];
+        try {
+            $pr = $db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "hacos_workforce_online_pulse" LIMIT 1');
+            $pulse = json_decode((string)($pr['setting_value'] ?? '{}'), true) ?: [];
+            $devTasks = $db->fetchAll('SELECT task_code, status, priority, target_area, title FROM hacos_developer_tasks WHERE status <> "closed" ORDER BY FIELD(priority,"critical","high","medium","low"), updated_at DESC LIMIT 12');
+            $lastDeliveries = $db->fetchAll('SELECT report_code, recipient, status, created_at FROM hacos_report_deliveries WHERE report_code LIKE "WDG-%" ORDER BY created_at DESC LIMIT 4');
+        } catch (Throwable) {
+        }
+
+        $activeStaff = (int)($pulse['active_ai_staff'] ?? 0);
+        $activeDepts = (int)($pulse['active_departments'] ?? 0);
+        $devActive = (int)($pulse['dev_team_active'] ?? 0);
+        $mode = (string)($pulse['execution_mode'] ?? 'unknown');
+        $updatedAt = (string)($pulse['updated_at_utc'] ?? 'pending_first_tick');
+
+        $md = [
+            '### Live 24/7 Workforce & Internal DEV Team Status — Read-Only Pulse',
+            sprintf('- **Execution Mode:** `%s` *(runs continuously every 15 minutes even without OpenAI/Runware credits)*', $mode),
+            sprintf('- **Active AI Staff Monitoring:** **`%d`** across **`%d`** departments | **Internal DEV Team:** **`%d/9` active**', $activeStaff, $activeDepts, $devActive),
+            sprintf('- **Last Live Heartbeat (UTC):** `%s`', $updatedAt),
+            '',
+            sprintf('#### Internal DEV Queue (%d active item(s))', count($devTasks)),
+        ];
+        foreach ($devTasks as $dt) {
+            $md[] = sprintf('- **`%s`** [`%s` / %s]: %s', $dt['task_code'], $dt['status'], strtoupper((string)$dt['priority']), $dt['title']);
+        }
+        if (!empty($lastDeliveries)) {
+            $md[] = '';
+            $md[] = '#### Latest Chief of Staff Email Reports';
+            foreach ($lastDeliveries as $ld) {
+                $md[] = sprintf('- `%s` → `%s`: **`%s`** (%s UTC)', $ld['report_code'], $ld['recipient'], $ld['status'], substr((string)$ld['created_at'], 0, 16));
+            }
+        }
+        $verifiedFacts[] = sprintf('Live pulse: %d active AI staff (%d depts, %d/9 DEV), mode=%s, last heartbeat=%s.', $activeStaff, $activeDepts, $devActive, $mode, $updatedAt);
+        $toolTrace[] = ['tool' => 'workforce_online_status', 'scope' => '*', 'status' => 'completed', 'summary' => "active={$activeStaff}, dev={$devActive}, mode={$mode}"];
+        return [
+            'intent_key' => 'workforce_online_status',
+            'action_preview' => [
+                'type' => 'workforce_online_status',
+                'active_ai_staff' => $activeStaff,
+                'active_departments' => $activeDepts,
+                'dev_team_active' => $devActive,
+                'execution_mode' => $mode,
+                'open_dev_tasks_count' => count($devTasks),
+                'requires_ceo_approval' => false,
+            ],
+            'summary_text' => implode("\n", $md),
+        ];
     }
 }

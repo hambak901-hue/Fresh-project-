@@ -38,6 +38,8 @@ import {
 import { hacosApi } from '../../lib/hacos/api';
 import {
   formatMediaError,
+  isAndroidDevice,
+  openAndroidAppSettings,
   queryMediaPermissionState,
   requestMediaStream,
   stopMediaStream,
@@ -154,6 +156,7 @@ interface NoticeState {
   title?: string;
   text: string;
   instructions?: string[];
+  canOpenSettings?: boolean;
 }
 
 interface PendingUploadItem {
@@ -494,21 +497,30 @@ export function HacosCosChatComposer({
     }
 
     setComposerNotice(null);
-    setRequestingMic(true);
-    // Explicitly trigger browser permission prompt & register Microphone in Android Chrome site settings
-    const micPerm = await requestMediaStream('microphone');
-    setRequestingMic(false);
-    if (!micPerm.ok) {
-      setComposerNotice({
-        type: 'error',
-        title: micPerm.title,
-        text: micPerm.message,
-        instructions: micPerm.instructions,
-      });
-      return;
+    const priorState = await queryMediaPermissionState('microphone');
+
+    // Only run getUserMedia pre-flight when permission is not already granted,
+    // so Android Chrome registers site permission without needlessly locking the audio HAL.
+    if (priorState !== 'granted') {
+      setRequestingMic(true);
+      const micPerm = await requestMediaStream('microphone');
+      setRequestingMic(false);
+      if (!micPerm.ok) {
+        setComposerNotice({
+          type: 'error',
+          title: micPerm.title,
+          text: micPerm.message,
+          instructions: micPerm.instructions,
+          canOpenSettings: micPerm.canOpenSettings,
+        });
+        return;
+      }
+      // Release the probe stream so SpeechRecognition can bind the mic cleanly on Android
+      stopMediaStream(micPerm.stream);
+      if (isAndroidDevice()) {
+        await new Promise(resolve => window.setTimeout(resolve, 220));
+      }
     }
-    // Release the probe stream immediately so SpeechRecognition can bind the mic cleanly on Android
-    stopMediaStream(micPerm.stream);
 
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     try {
@@ -552,6 +564,7 @@ export function HacosCosChatComposer({
             title: formatted.title,
             text: formatted.message,
             instructions: formatted.instructions,
+            canOpenSettings: formatted.canOpenSettings,
           });
         } else if (code === 'language-not-supported') {
           setComposerNotice({
@@ -630,6 +643,7 @@ export function HacosCosChatComposer({
         title: micPerm.title,
         text: micPerm.message,
         instructions: micPerm.instructions,
+        canOpenSettings: micPerm.canOpenSettings,
       });
       setIsRecordingAudio(false);
       return;
@@ -723,6 +737,7 @@ export function HacosCosChatComposer({
         title: formatted.title,
         text: formatted.message,
         instructions: formatted.instructions,
+        canOpenSettings: formatted.canOpenSettings,
       });
       setIsRecordingAudio(false);
     }
@@ -951,6 +966,15 @@ export function HacosCosChatComposer({
                     <li key={i}>{step}</li>
                   ))}
                 </ol>
+              )}
+              {composerNotice.canOpenSettings && (
+                <button
+                  type="button"
+                  onClick={() => openAndroidAppSettings()}
+                  className="mt-2 inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-[11px] font-semibold hover:opacity-90"
+                >
+                  Open App Settings
+                </button>
               )}
             </div>
           </div>

@@ -152,15 +152,27 @@ export const ReportsManagement: React.FC = () => {
       ['Referral ROI %', `${referralReport?.summary?.roi_percent ?? 0}%`],
     ];
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + rows.map(r => r.join(',')).join('\n');
-    const encodedUri = encodeURI(csvContent);
+    const escapeCsvCell = (raw: unknown): string => {
+      let s = String(raw ?? '');
+      if (/^[=+\-@\t\r]/.test(s)) {
+        s = "'" + s;
+      }
+      if (/[",\r\n]/.test(s)) {
+        return `"${s.replace(/"/g, '""')}"`;
+      }
+      return s;
+    };
+    const csvContent = rows.map(r => r.map(escapeCsvCell).join(',')).join('\r\n');
+    const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
+    link.setAttribute('href', url);
     link.setAttribute('download', `hambaktech_enterprise_report_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     link.remove();
-    setFeedback({ type: 'success', message: 'Report CSV exported successfully.' });
+    URL.revokeObjectURL(url);
+    setFeedback({ type: 'success', message: 'Report CSV exported securely.' });
   };
 
   const reportTabs = [
@@ -199,7 +211,7 @@ export const ReportsManagement: React.FC = () => {
             className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 transition shadow-sm"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Export JSON (All 11)</span>
+            <span>Export JSON (All 12)</span>
           </button>
           <button
             onClick={handleExportCSV}
@@ -232,7 +244,7 @@ export const ReportsManagement: React.FC = () => {
         </div>
       )}
 
-      {/* 11 Reports Nav Horizontal Pills */}
+      {/* 12 Reports Nav Horizontal Pills */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-2 scrollbar-none border-b border-slate-200 dark:border-slate-800">
         {reportTabs.map(tab => {
           const Icon = tab.icon;
@@ -710,9 +722,11 @@ export const ReportsManagement: React.FC = () => {
                           </span>
                         </td>
                         <td className="py-3 px-4 font-mono text-cyan-700 dark:text-cyan-400">₦{parseFloat(p.balance || 0).toLocaleString()}</td>
-                        <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-400">{p.last_ping_latency || '42ms'}</td>
+                        <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-400">{p.last_ping_latency || 'Not checked'}</td>
                         <td className="py-3 px-4">
-                          <span className="text-emerald-700 dark:text-emerald-400 font-semibold">{p.last_ping_status || 'HEALTHY'}</span>
+                          <span className={p.last_ping_status ? 'text-slate-800 dark:text-slate-200 font-semibold' : 'text-slate-500 dark:text-slate-400 font-medium'}>
+                            {p.last_ping_status || 'Not checked'}
+                          </span>
                         </td>
                       </tr>
                     ))}
@@ -972,7 +986,7 @@ export const ReportsManagement: React.FC = () => {
                         <td className="py-3 px-4 font-mono font-bold text-indigo-700 dark:text-indigo-400">{ev.action}</td>
                         <td className="py-3 px-4 capitalize text-slate-700 dark:text-slate-300">{ev.entity}</td>
                         <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-400">{ev.entity_id || 'System'}</td>
-                        <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-400">{ev.ip_address || '127.0.0.1'}</td>
+                        <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-400">{ev.ip_address || '—'}</td>
                         <td className="py-3 px-4 font-mono text-slate-600 dark:text-slate-500 text-[11px]">
                           {ev.created_at ? new Date(ev.created_at).toLocaleString() : 'Recent'}
                         </td>

@@ -6,7 +6,12 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Camera, RefreshCw, Upload, X } from 'lucide-react';
-import { requestMediaStream, stopMediaStream, type MediaPermissionResult } from '../../lib/hacos/mediaPermissions';
+import {
+  openAndroidAppSettings,
+  requestMediaStream,
+  stopMediaStream,
+  type MediaPermissionResult,
+} from '../../lib/hacos/mediaPermissions';
 
 interface HacosCosCameraModalProps {
   open: boolean;
@@ -153,6 +158,15 @@ export function HacosCosCameraModal({
                 </ol>
               )}
               <div className="flex flex-wrap gap-2 pt-1">
+                {errorResult.canOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={() => openAndroidAppSettings()}
+                    className="min-h-[44px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+                  >
+                    Open App Settings
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void startCamera(facingMode)}

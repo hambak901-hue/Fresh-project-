@@ -232,6 +232,19 @@ class HacosAiProviderService
             ['hs' => $health, 'hm' => mb_substr($msg, 0, 250), 'id' => $providerId]
         );
 
+        if ($health === 'healthy') {
+            try {
+                // Do NOT close credit-exhausted circuits from a TLS/models reachability ping alone.
+                $db->execute(
+                    'UPDATE hacos_ai_provider_circuits
+                     SET circuit_state = "closed", consecutive_failures = 0, open_until = NULL, last_error_code = NULL, updated_at = NOW()
+                     WHERE provider_id = :pid AND COALESCE(last_error_code, "") <> "AI_INSUFFICIENT_CREDITS"',
+                    ['pid' => $providerId]
+                );
+            } catch (Throwable) {
+            }
+        }
+
         HacosFoundationService::appendAuditEvent(
             $db,
             $ctx['user'],

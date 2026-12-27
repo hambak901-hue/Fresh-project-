@@ -367,6 +367,23 @@ try {
 
 
 
+    // Autonomous deterministic non-LLM sweep across ALL 13 departments & appointed AI leads (runs even when OpenAI/Runware are unfunded!)
+    $deterministicSweep = null;
+    try {
+        $deterministicSweep = \HambakTech\Services\Hacos\HacosProactiveMonitorService::runDeterministicDepartmentSweep($db, $monitorCtx, $req, false);
+    } catch (Throwable $e) {
+        $deterministicSweep = ['status' => 'error', 'error' => mb_substr($e->getMessage(), 0, 140)];
+    }
+
+    // Always-on 24/7 website/API/error-log watchdog, internal DEV auto-triage, 75-AI-staff online pulse,
+    // safe self-healing, and Chief of Staff dual-channel reporting (chat + CEO email + in-app)
+    $watchdogSummary = null;
+    try {
+        $watchdogSummary = \HambakTech\Services\Hacos\HacosAutonomousWatchdogService::runWatchdogCycle($db, $monitorCtx, $req, HAMBAKTECH_ROOT, false);
+    } catch (Throwable $e) {
+        $watchdogSummary = ['status' => 'error', 'error' => mb_substr($e->getMessage(), 0, 140)];
+    }
+
     $durationMs = (int)round((microtime(true) - $workerStartedAt) * 1000);
     $runSummary = [
         'success' => true,
@@ -382,9 +399,11 @@ try {
         'reconciliation_refresh' => $reconRefresh,
         'cs_autopilot' => $csAutopilot,
         'proactive_monitor' => $proactiveMonitor,
+        'deterministic_sweep' => $deterministicSweep,
+        'autonomous_watchdog' => $watchdogSummary,
         'knowledge_autosync' => $kbSyncSummary,
         'queued_agent_tasks' => $queuedAgentSummary,
-        'processed' => $schedulesExecuted + $tasksUnlocked + (int)($csAutopilot['triaged'] ?? 0) + (int)($proactiveMonitor['alerts_opened'] ?? 0),
+        'processed' => $schedulesExecuted + $tasksUnlocked + (int)($csAutopilot['triaged'] ?? 0) + (int)($proactiveMonitor['alerts_opened'] ?? 0) + (int)($deterministicSweep['ai_runs_logged'] ?? 0) + (int)(is_array($watchdogSummary['auto_fixes'] ?? null) ? (($watchdogSummary['auto_fixes']['stale_runs_reconciled'] ?? 0) + ($watchdogSummary['auto_fixes']['stale_tasks_reclaimed'] ?? 0)) : 0),
         'completed_at_utc' => gmdate('c'),
     ];
     try {

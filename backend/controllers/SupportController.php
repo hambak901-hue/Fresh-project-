@@ -648,6 +648,23 @@ class SupportController
             $replyRow['is_internal_note'] = (bool)($replyRow['is_internal_note'] ?? false);
         }
 
+        if ($isAdmin) {
+            try {
+                $this->db->execute(
+                    'INSERT INTO audit_logs (id, user_id, user_email, action, details, ip_address, created_at)
+                     VALUES (:id, :uid, :email, "SUPPORT_TICKET_REPLIED", :details, :ip, NOW())',
+                    [
+                        'id' => Security::generateUuid(),
+                        'uid' => (string)($user['id'] ?? ''),
+                        'email' => (string)($user['email'] ?? ''),
+                        'details' => json_encode(['ticket_id' => $ticketId, 'reply_id' => $replyId, 'internal_note' => $isInternalNote, 'new_status' => $newStatus], JSON_UNESCAPED_SLASHES),
+                        'ip' => $request->getIp(),
+                    ]
+                );
+            } catch (Throwable) {
+            }
+        }
+
         Response::success([
             'reply_id' => $replyId,
             'reply' => $replyRow,
@@ -665,33 +682,31 @@ class SupportController
         $priority = (string)$request->query('priority', '');
         $category = (string)$request->query('category', '');
         $search = trim((string)$request->query('search', ''));
+        $page = max(1, (int)$request->query('page', 1));
+        $limit = min(100, max(1, (int)$request->query('limit', 50)));
+        $offset = ($page - 1) * $limit;
 
-        $sql = 'SELECT t.*, u.full_name as customer_name, u.email as customer_email, u.phone_number as customer_phone,
-                       (SELECT COUNT(*) FROM support_replies r WHERE r.ticket_id = t.id) as reply_count,
-                       (SELECT r.created_at FROM support_replies r WHERE r.ticket_id = t.id ORDER BY r.created_at DESC LIMIT 1) as last_reply_at
-                FROM support_tickets t
-                JOIN users u ON u.id = t.user_id
-                WHERE 1=1 ';
+        $where = 'WHERE 1=1 ';
         $params = [];
 
         if (!empty($status) && $status !== 'all') {
-            $sql .= 'AND t.status = :st ';
+            $where .= 'AND t.status = :st ';
             $params['st'] = $status;
         }
 
         if (!empty($priority) && $priority !== 'all') {
-            $sql .= 'AND t.priority = :prio ';
+            $where .= 'AND t.priority = :prio ';
             $params['prio'] = $priority;
         }
 
         if (!empty($category) && $category !== 'all') {
-            $sql .= 'AND (t.category = :cat OR t.department = :dept) ';
+            $where .= 'AND (t.category = :cat OR t.department = :dept) ';
             $params['cat'] = $category;
             $params['dept'] = $category;
         }
 
         if (!empty($search)) {
-            $sql .= 'AND (t.subject LIKE :q1 OR t.id LIKE :q2 OR COALESCE(t.ticket_number, "") LIKE :q3 OR u.full_name LIKE :q4 OR u.email LIKE :q5) ';
+            $where .= 'AND (t.subject LIKE :q1 OR t.id LIKE :q2 OR COALESCE(t.ticket_number, "") LIKE :q3 OR u.full_name LIKE :q4 OR u.email LIKE :q5) ';
             $like = '%' . $search . '%';
             $params['q1'] = $like;
             $params['q2'] = $like;
@@ -700,29 +715,63 @@ class SupportController
             $params['q5'] = $like;
         }
 
-        $sql .= 'ORDER BY FIELD(t.priority, "urgent", "high", "medium", "low"), t.updated_at DESC LIMIT 100';
+        $totalRow = $this->db->fetchOne(
+            'SELECT COUNT(*) as total FROM support_tickets t JOIN users u ON u.id = t.user_id ' . $where,
+            $params
+        );
+        $totalMatched = (int)($totalRow['total'] ?? 0);
+
+        $sql = 'SELECT t.*, u.full_name as customer_name, u.email as customer_email, u.phone_number as customer_phone,
+                       a.full_name as assigned_to_name, a.email as assigned_to_email,
+                       (SELECT COUNT(*) FROM support_replies r WHERE r.ticket_id = t.id) as reply_count,
+                       (SELECT r.created_at FROM support_replies r WHERE r.ticket_id = t.id ORDER BY r.created_at DESC LIMIT 1) as last_reply_at
+                FROM support_tickets t
+                JOIN users u ON u.id = t.user_id
+                LEFT JOIN users a ON a.id = t.assigned_to ' . $where . '
+                ORDER BY FIELD(t.priority, "urgent", "high", "medium", "low"), t.updated_at DESC
+                LIMIT ' . $limit . ' OFFSET ' . $offset;
 
         $tickets = $this->db->fetchAll($sql, $params);
         foreach ($tickets as &$t) {
             $t = $this->normalizeTicketRow($t);
+            $t['assigned_to_name'] = $t['assigned_to_name'] ?: null;
         }
 
-        // Metrics
+        // Authorized support staff list for assignment dropdowns
+        $staffAgents = [];
+        try {
+            $staffAgents = $this->db->fetchAll(
+                'SELECT id, full_name, email, role FROM users
+                 WHERE status = "active" AND role IN ("support", "staff", "manager", "admin", "superadmin")
+                 ORDER BY full_name ASC LIMIT 100'
+            );
+        } catch (Throwable) {
+        }
+
+        // Accurate non-double-counted metrics
         $counts = $this->db->fetchOne(
             'SELECT 
                 COUNT(*) as total,
                 SUM(CASE WHEN status = "open" THEN 1 ELSE 0 END) as `open`,
                 SUM(CASE WHEN status = "pending" THEN 1 ELSE 0 END) as `pending`,
                 SUM(CASE WHEN status = "in_progress" THEN 1 ELSE 0 END) as `in_progress`,
-                SUM(CASE WHEN status IN ("waiting_customer", "pending") THEN 1 ELSE 0 END) as `waiting_customer`,
+                SUM(CASE WHEN status = "waiting_customer" THEN 1 ELSE 0 END) as `waiting_customer`,
                 SUM(CASE WHEN status = "resolved" THEN 1 ELSE 0 END) as `resolved`,
                 SUM(CASE WHEN status = "closed" THEN 1 ELSE 0 END) as `closed`,
-                SUM(CASE WHEN priority = "urgent" AND status != "closed" THEN 1 ELSE 0 END) as `urgent`
+                SUM(CASE WHEN priority = "urgent" AND status != "closed" THEN 1 ELSE 0 END) as `urgent`,
+                SUM(CASE WHEN (assigned_to IS NULL OR assigned_to = "") AND status != "closed" THEN 1 ELSE 0 END) as `unassigned`
              FROM support_tickets'
         );
 
         Response::success([
             'tickets' => $tickets,
+            'staff_agents' => $staffAgents,
+            'pagination' => [
+                'page' => $page,
+                'limit' => $limit,
+                'total' => $totalMatched,
+                'total_pages' => max(1, (int)ceil($totalMatched / max(1, $limit))),
+            ],
             'metrics' => [
                 'total' => (int)($counts['total'] ?? 0),
                 'open' => (int)($counts['open'] ?? 0),
@@ -732,6 +781,7 @@ class SupportController
                 'resolved' => (int)($counts['resolved'] ?? 0),
                 'closed' => (int)($counts['closed'] ?? 0),
                 'urgent' => (int)($counts['urgent'] ?? 0),
+                'unassigned' => (int)($counts['unassigned'] ?? 0),
             ],
         ]);
     }
@@ -741,19 +791,27 @@ class SupportController
      */
     public function updateStatus(Request $request, array $params): void
     {
-        Auth::requirePermission($request, 'support');
-        $ticketId = $params['id'] ?? '';
+        $actor = Auth::requirePermission($request, 'support');
+        $ticketId = trim((string)($params['id'] ?? ''));
+        $existing = $this->db->fetchOne('SELECT id, status, priority, assigned_to FROM support_tickets WHERE id = :tid LIMIT 1', ['tid' => $ticketId]);
+        if (!$existing) {
+            Response::error('Support ticket not found.', 404);
+            return;
+        }
+
         $status = $request->input('status');
         $priority = $request->input('priority');
         $assignedTo = $request->input('assigned_to');
 
         $sets = ['updated_at = NOW()'];
         $sqlParams = ['tid' => $ticketId];
+        $assignedName = null;
 
         if ($status !== null && $status !== '') {
             $statusNorm = strtolower(trim((string)$status));
             if (!in_array($statusNorm, ['open', 'pending', 'in_progress', 'waiting_customer', 'resolved', 'closed'], true)) {
                 Response::error('Invalid ticket status.', 422);
+                return;
             }
             $sets[] = 'status = :st';
             $sqlParams['st'] = $statusNorm;
@@ -763,14 +821,34 @@ class SupportController
             $prioNorm = strtolower(trim((string)$priority));
             if (!in_array($prioNorm, ['low', 'medium', 'high', 'urgent'], true)) {
                 Response::error('Invalid ticket priority.', 422);
+                return;
             }
             $sets[] = 'priority = :prio';
             $sqlParams['prio'] = $prioNorm;
         }
 
         if ($assignedTo !== null) {
-            $sets[] = 'assigned_to = :assignee';
-            $sqlParams['assignee'] = (string)$assignedTo;
+            $assigneeId = trim((string)$assignedTo);
+            if ($assigneeId === '') {
+                $sets[] = 'assigned_to = NULL';
+            } else {
+                $staff = $this->db->fetchOne(
+                    'SELECT id, full_name, role FROM users WHERE id = :aid AND status = "active" AND role IN ("support", "staff", "manager", "admin", "superadmin") LIMIT 1',
+                    ['aid' => $assigneeId]
+                );
+                if (!$staff) {
+                    Response::error('Invalid assignee: ticket can only be assigned to active authorized support staff.', 422);
+                    return;
+                }
+                $sets[] = 'assigned_to = :assignee';
+                $sqlParams['assignee'] = $assigneeId;
+                $assignedName = (string)($staff['full_name'] ?? '');
+            }
+        }
+
+        if (count($sets) === 1) {
+            Response::error('No valid ticket update fields provided.', 422);
+            return;
         }
 
         try {
@@ -778,41 +856,76 @@ class SupportController
                 'UPDATE support_tickets SET ' . implode(', ', $sets) . ' WHERE id = :tid',
                 $sqlParams
             );
-        } catch (Exception $e) {
-            if (isset($sqlParams['st']) && in_array($sqlParams['st'], ['in_progress', 'waiting_customer'], true)) {
-                $sqlParams['st'] = 'pending';
-                $this->db->execute(
-                    'UPDATE support_tickets SET status = :st, updated_at = NOW() WHERE id = :tid',
-                    ['st' => $sqlParams['st'], 'tid' => $ticketId]
-                );
-            } else {
-                throw $e;
-            }
+        } catch (Throwable $e) {
+            Response::error('Failed to update support ticket: ' . $e->getMessage(), 500);
+            return;
+        }
+
+        try {
+            $this->db->execute(
+                'INSERT INTO audit_logs (id, user_id, user_email, action, details, ip_address, created_at)
+                 VALUES (:id, :uid, :email, "SUPPORT_TICKET_UPDATED", :details, :ip, NOW())',
+                [
+                    'id' => Security::generateUuid(),
+                    'uid' => (string)($actor['id'] ?? ''),
+                    'email' => (string)($actor['email'] ?? ''),
+                    'details' => json_encode([
+                        'ticket_id' => $ticketId,
+                        'status' => $sqlParams['st'] ?? $existing['status'],
+                        'priority' => $sqlParams['prio'] ?? $existing['priority'],
+                        'assigned_to' => array_key_exists('assignee', $sqlParams) ? $sqlParams['assignee'] : ($assignedTo === '' ? null : $existing['assigned_to']),
+                    ], JSON_UNESCAPED_SLASHES),
+                    'ip' => $request->getIp(),
+                ]
+            );
+        } catch (Throwable) {
         }
 
         Response::success([
-            'status' => $sqlParams['st'] ?? null,
-            'priority' => $sqlParams['prio'] ?? null,
+            'status' => $sqlParams['st'] ?? $existing['status'],
+            'priority' => $sqlParams['prio'] ?? $existing['priority'],
+            'assigned_to' => array_key_exists('assignee', $sqlParams) ? $sqlParams['assignee'] : ($assignedTo === '' ? null : $existing['assigned_to']),
+            'assigned_to_name' => $assignedName,
         ], "Ticket {$ticketId} updated successfully.");
     }
 
     /**
-     * 7. DELETE /api/admin/support/tickets/:id (Delete support ticket & replies)
+     * 7. DELETE /api/admin/support/tickets/:id (Controlled archival — preserves ticket & reply audit history)
      */
     public function deleteTicket(Request $request, array $params): void
     {
-        Auth::requireRole($request, ['admin', 'superadmin']);
+        $actor = Auth::requirePermission($request, 'support');
         $ticketId = trim((string)($params['id'] ?? ''));
 
-        $ticket = $this->db->fetchOne('SELECT id, subject FROM support_tickets WHERE id = :tid', ['tid' => $ticketId]);
+        $ticket = $this->db->fetchOne('SELECT id, subject, status FROM support_tickets WHERE id = :tid', ['tid' => $ticketId]);
         if (!$ticket) {
             Response::error('Support ticket not found.', 404);
+            return;
         }
 
-        $this->db->execute('DELETE FROM support_replies WHERE ticket_id = :tid', ['tid' => $ticketId]);
-        $this->db->execute('DELETE FROM support_tickets WHERE id = :tid', ['tid' => $ticketId]);
+        $this->db->execute('UPDATE support_tickets SET status = "closed", updated_at = NOW() WHERE id = :tid', ['tid' => $ticketId]);
 
-        Response::success(['deleted_id' => $ticketId], "Support ticket {$ticketId} removed.");
+        try {
+            $this->db->execute(
+                'INSERT INTO audit_logs (id, user_id, user_email, action, details, ip_address, created_at)
+                 VALUES (:id, :uid, :email, "SUPPORT_TICKET_ARCHIVED", :details, :ip, NOW())',
+                [
+                    'id' => Security::generateUuid(),
+                    'uid' => (string)($actor['id'] ?? ''),
+                    'email' => (string)($actor['email'] ?? ''),
+                    'details' => json_encode(['ticket_id' => $ticketId, 'previous_status' => $ticket['status'], 'preserved_replies' => true], JSON_UNESCAPED_SLASHES),
+                    'ip' => $request->getIp(),
+                ]
+            );
+        } catch (Throwable) {
+        }
+
+        Response::success([
+            'archived_id' => $ticketId,
+            'deleted_id' => $ticketId,
+            'status' => 'closed',
+            'history_preserved' => true,
+        ], "Support ticket {$ticketId} archived and closed. Reply history preserved.");
     }
 
     /**

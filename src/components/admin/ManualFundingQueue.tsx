@@ -232,27 +232,45 @@ export function ManualFundingQueue() {
           <div>
             <div className="inline-flex items-center gap-2 px-3 py-1 bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/20 text-emerald-700 dark:text-emerald-400 text-xs font-semibold rounded-full mb-3">
               <Wallet className="w-3.5 h-3.5" />
-              <span>Phase 07 Treasury, Ledger &amp; Paystack Controls</span>
+              <span>Treasury, Ledger &amp; Paystack Controls</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
               Wallet Controls &amp; Paystack Gateway
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-xl">
-              Exercise audited administrative wallet adjustments, review financial yield, and verify Paystack gateway status. Paystack is the sole active customer funding gateway.
+              Exercise audited administrative wallet adjustments, review financial yield, and reconcile pending Paystack records. Paystack is the sole active customer funding gateway.
             </p>
           </div>
-          <button
-            onClick={() => {
-              loadReports();
-              loadGateways();
-              loadCustomers();
-              loadDvaStatus();
-            }}
-            className="p-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl transition flex items-center gap-2 text-xs font-semibold self-start sm:self-auto"
-          >
-            <RefreshCw className={`w-4 h-4 ${reportsLoading || dvaLoading ? 'animate-spin' : ''}`} />
-            <span>Refresh Ledger</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            <button
+              onClick={async () => {
+                try {
+                  setMessage({ type: 'success', text: 'Reconciling pending Paystack transactions...' });
+                  const res = await api.reconcilePaystackPending();
+                  setMessage({ type: 'success', text: res?.message || 'Paystack reconciliation completed.' });
+                  await loadReports();
+                } catch (err: any) {
+                  setMessage({ type: 'error', text: err?.message || 'Paystack reconciliation failed.' });
+                }
+              }}
+              className="p-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl transition flex items-center gap-2 text-xs font-semibold"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>Reconcile Paystack</span>
+            </button>
+            <button
+              onClick={() => {
+                loadReports();
+                loadGateways();
+                loadCustomers();
+                loadDvaStatus();
+              }}
+              className="p-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl transition flex items-center gap-2 text-xs font-semibold"
+            >
+              <RefreshCw className={`w-4 h-4 ${reportsLoading || dvaLoading ? 'animate-spin' : ''}`} />
+              <span>Refresh Ledger</span>
+            </button>
+          </div>
         </div>
 
         {/* Sub-tab Navigation */}

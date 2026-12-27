@@ -2,17 +2,21 @@
   "available": true,
   "android": {
     "available": true,
-    "version_code": 2,
-    "version_name": "1.0.1",
-    "download_url": "https://hambaktech.com.ng/downloads/hambaktech-v1.0.1.apk",
-    "size_label": "77 KB",
+    "version_code": 3,
+    "latest_version_code": 3,
+    "min_version_code": 3,
+    "version_name": "1.0.2",
+    "download_url": "https://hambaktech.com.ng/downloads/hambaktech-v1.0.2.apk",
+    "size_label": "81 KB",
     "min_android": "Android 7.0+",
-    "force_update": false,
-    "release_notes": "HAMBAKTECH v1.0.1: Native Android printing for NIN/BVN slips & receipts, improved camera/file upload support, same-window payment callback verification, hardened WebView & bridge security, and automatic offline-to-online recovery.",
-    "size_bytes": 79239,
-    "sha256": "32f914fea648a9b4c5122225416ebcf4b53d1df01b517c8713b917563e612982"
+    "force_update": true,
+    "reinstall_required": true,
+    "cert_sha256": "2A:1A:C0:0D:69:48:0B:7B:0A:99:FB:F5:82:27:25:A4:11:6C:6C:72:47:20:4A:16:75:CB:2F:73:62:56:24:0C",
+    "release_notes": "HAMBAKTECH v1.0.2: Full camera, microphone, speech dictation, notification, and media/file permission support on Android 7-15, improved offline recovery, and security hardening. One-time upgrade: download v1.0.2 first, uninstall the old app, then install v1.0.2 and log back in (all server-side account data, wallet balances, and history stay completely safe).",
+    "size_bytes": 83311,
+    "sha256": "ac274f04de8e790ef98f2d2a9833a677f6c16037dd2f0fbe1143d8f9ec5c83ce"
   },
   "pwa": {
-    "version": "1.0.2"
+    "version": "1.0.4"
   }
 }

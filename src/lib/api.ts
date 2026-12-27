@@ -2413,10 +2413,19 @@ export const api = {
     role?: string;
     kyc_status?: string;
     filter?: string;
+    page?: number;
+    limit?: number;
   }): Promise<{
     success: boolean;
     count: number;
     customers: User[];
+    pagination?: {
+      page: number;
+      limit: number;
+      total: number;
+      total_pages: number;
+      has_more: boolean;
+    };
     summary?: {
       total: number;
       active: number;
@@ -2478,6 +2487,24 @@ export const api = {
   async deleteAdminCustomer(id: string, force: boolean = false): Promise<{ success: boolean; message: string; deleted_id: string }> {
     return request(`/api/admin/customers/${id}${force ? '?force=true' : ''}`, {
       method: 'DELETE',
+    });
+  },
+
+  async revealCustomerIdentity(
+    id: string,
+    field: 'nin' | 'bvn' | 'both' = 'both',
+    reason = 'Authorized customer verification review'
+  ): Promise<{ success: boolean; nin?: string | null; bvn?: string | null; message?: string }> {
+    return request(`/api/admin/customers/${encodeURIComponent(id)}/reveal-identity`, {
+      method: 'POST',
+      body: JSON.stringify({ field, reason }),
+    });
+  },
+
+  async reconcilePaystackPending(): Promise<{ success: boolean; message?: string; [key: string]: any }> {
+    return request('/api/admin/wallet/paystack/reconcile', {
+      method: 'POST',
+      body: JSON.stringify({}),
     });
   },
 
@@ -3960,6 +3987,8 @@ export const api = {
   }): Promise<{
     success: boolean;
     tickets: any[];
+    staff_agents?: Array<{ id: string | number; full_name: string; email: string; role: string }>;
+    pagination?: { page: number; limit: number; total: number; total_pages: number };
     metrics: {
       total: number;
       open: number;
@@ -3967,6 +3996,8 @@ export const api = {
       waiting_customer: number;
       resolved: number;
       closed: number;
+      urgent?: number;
+      unassigned?: number;
     };
   }> {
     const q = new URLSearchParams();

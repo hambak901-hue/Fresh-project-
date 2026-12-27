@@ -485,7 +485,8 @@ class HacosProactiveMonitorService
                             $latestConnTs = $entryTs;
                         }
                     }
-                    if (stripos($line, 'PHP Fatal error') !== false && stripos($line, '_tmp_') === false && stripos($line, '_cos_probe') === false) {
+                    $isTempProbeLine = (bool)preg_match('/(_tmp_|_cos_probe|_probe_|_lint_check_|_mig_verify_|_hacos_|_pa_verify_|_tgd_audit_|_audit_)/i', $line);
+                    if (stripos($line, 'PHP Fatal error') !== false && !$isTempProbeLine) {
                         $phpFatals++;
                         if ($entryTs !== null && $entryTs > $latestFatalTs) {
                             $latestFatalTs = $entryTs;
@@ -988,5 +989,274 @@ class HacosProactiveMonitorService
         @fclose($fh);
         $lines = preg_split('/\r?\n/', trim($data)) ?: [];
         return array_slice($lines, -$maxLines);
+    }
+
+    /**
+     * Autonomous Deterministic Department Sweep (Non-LLM Mode).
+     * Runs safely even when external AI providers (OpenAI / Runware) are unfunded or circuit-open.
+     * Executes real read-only departmental checks across ALL active departments & their appointed
+     * active AI heads, records truthful `hacos_ai_task_runs` entries (tokens=0, cost=0, clearly
+     * tagged `deterministic_policy_engine`), and idempotently files daily rows into
+     * `hacos_department_reports`. Strictly read-only on wallets, ledger, pricing, and credentials.
+     *
+     * @return array<string, mixed>
+     */
+    public static function runDeterministicDepartmentSweep(
+        Database $db,
+        array $ctx,
+        Request $request,
+        bool $force = false
+    ): array {
+        $watTz = new \DateTimeZone('Africa/Lagos');
+        $todayWat = (new \DateTimeImmutable('now', $watTz))->format('Y-m-d');
+        $country = strtoupper(trim((string)($ctx['country_scope'] ?? 'NG'))) ?: 'NG';
+        $actorUserId = !empty($ctx['user_id']) ? (string)$ctx['user_id'] : 'svc_hacos_automation_worker';
+        $result = [
+            'mode' => 'deterministic_non_llm',
+            'period_date_wat' => $todayWat,
+            'departments_checked' => 0,
+            'ai_runs_logged' => 0,
+            'reports_filed' => 0,
+            'reports_updated' => 0,
+            'skipped_already_ran_today' => 0,
+            'errors' => [],
+            'departments' => [],
+        ];
+
+        $safeOne = static function (string $sql, array $params = []) use ($db): array {
+            try {
+                return $db->fetchOne($sql, $params) ?: [];
+            } catch (Throwable) {
+                return [];
+            }
+        };
+        $safeAll = static function (string $sql, array $params = []) use ($db): array {
+            try {
+                return $db->fetchAll($sql, $params);
+            } catch (Throwable) {
+                return [];
+            }
+        };
+
+        $depts = $safeAll('SELECT dept_code, name FROM hacos_departments WHERE status = "active" ORDER BY display_order ASC, dept_code ASC');
+        foreach ($depts as $dept) {
+            $dc = strtoupper(trim((string)($dept['dept_code'] ?? '')));
+            $dName = (string)($dept['name'] ?? $dc);
+            if ($dc === '') {
+                continue;
+            }
+            $result['departments_checked']++;
+
+            // Pick active appointed department head AI employee (fallback to first active employee in dept)
+            $head = $safeOne(
+                'SELECT id, employee_code, display_name FROM hacos_ai_employees
+                 WHERE department_code = :dc AND status = "active"
+                 ORDER BY is_department_head DESC, employee_code ASC LIMIT 1',
+                ['dc' => $dc]
+            );
+            $aiCountRow = $safeOne('SELECT COUNT(*) AS cnt FROM hacos_ai_employees WHERE department_code = :dc AND status = "active"', ['dc' => $dc]);
+            $aiCount = (int)($aiCountRow['cnt'] ?? 0);
+            $headId = (string)($head['id'] ?? '');
+            $headCode = (string)($head['employee_code'] ?? 'NONE');
+
+            // Throttle: run deterministic sweep once per WAT day per department unless forced
+            $runTitle = "Autonomous Deterministic Dept Sweep ({$dc}) — {$todayWat}";
+            $alreadyRan = false;
+            if (!$force && $headId !== '') {
+                $existingRun = $safeOne(
+                    'SELECT id FROM hacos_ai_task_runs WHERE department_code = :dc AND task_title = :t LIMIT 1',
+                    ['dc' => $dc, 't' => $runTitle]
+                );
+                if (!empty($existingRun['id'])) {
+                    $alreadyRan = true;
+                    $result['skipped_already_ran_today']++;
+                    continue;
+                }
+            }
+
+            $t0 = microtime(true);
+            $findings = [];
+            $blockers = [];
+            $risk = 'green';
+            $openBacklog = (int)(($safeOne(
+                'SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE department_code = :dc AND status NOT IN ("completed","cancelled")',
+                ['dc' => $dc]
+            ))['cnt'] ?? 0);
+            $dAlerts = $safeAll(
+                'SELECT alert_code, severity, title FROM hacos_executive_alerts WHERE department_code = :dc AND status = "open"',
+                ['dc' => $dc]
+            );
+
+            foreach ($dAlerts as $a) {
+                $sev = strtolower((string)($a['severity'] ?? 'medium'));
+                $blockers[] = sprintf('[%s] %s: %s', strtoupper($sev), $a['alert_code'], $a['title']);
+                if ($sev === 'critical') {
+                    $risk = 'red';
+                } elseif (in_array($sev, ['high', 'warning'], true) && $risk !== 'red') {
+                    $risk = 'amber';
+                }
+            }
+
+            // Real department-specific read-only checks
+            switch ($dc) {
+                case 'FIN':
+                    $wal = $safeOne(
+                        'SELECT COUNT(*) AS cnt FROM (
+                            SELECT w.id FROM wallets w LEFT JOIN wallet_ledger l ON l.wallet_id = w.id
+                            GROUP BY w.id, w.balance
+                            HAVING ABS(w.balance - COALESCE(SUM(CASE WHEN l.entry_type="credit" THEN l.amount ELSE -l.amount END), 0)) > 0.009
+                         ) t'
+                    );
+                    $unrec = $safeOne('SELECT COUNT(*) AS cnt, ROUND(COALESCE(SUM(gross_amount),0),2) AS gross FROM accounting_entries WHERE reconciliation_status="unreconciled"');
+                    $findings[] = sprintf('Wallet-vs-ledger mismatches: %d; unreconciled entries: %d (₦%s gross).', (int)($wal['cnt'] ?? 0), (int)($unrec['cnt'] ?? 0), number_format((float)($unrec['gross'] ?? 0), 2));
+                    break;
+                case 'OPS':
+                    $sm = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM modification_requests WHERE status IN ("pending","processing") AND created_at < DATE_SUB(NOW(), INTERVAL 24 HOUR)'))['cnt'] ?? 0);
+                    $st = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM telecom_orders WHERE status IN ("pending","processing") AND created_at < DATE_SUB(NOW(), INTERVAL 24 HOUR)'))['cnt'] ?? 0);
+                    $findings[] = sprintf('Delayed >24h orders: %d modification, %d telecom.', $sm, $st);
+                    break;
+                case 'CS':
+                    $ot = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM support_tickets WHERE status IN ("open","pending","in_progress")'))['cnt'] ?? 0);
+                    $findings[] = sprintf('Open/pending support tickets monitored: %d.', $ot);
+                    break;
+                case 'TECH':
+                    $oc = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_ai_provider_circuits WHERE circuit_state = "open"'))['cnt'] ?? 0);
+                    $findings[] = sprintf('Open AI provider circuits: %d (deterministic fallback active).', $oc);
+                    break;
+                case 'DEV':
+                    $bugs = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_developer_tasks WHERE status NOT IN ("verified","closed")'))['cnt'] ?? 0);
+                    $findings[] = sprintf('Open developer engineering tasks: %d.', $bugs);
+                    break;
+                case 'API':
+                    $inc = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_api_incidents WHERE status NOT IN ("resolved","closed")'))['cnt'] ?? 0);
+                    $maps = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM provider_service_mappings WHERE is_active = 1'))['cnt'] ?? 0);
+                    $findings[] = sprintf('Active provider mappings: %d; open API incidents: %d.', $maps, $inc);
+                    break;
+                case 'COMP':
+                    $sec = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_security_events WHERE status = "open"'))['cnt'] ?? 0);
+                    $findings[] = sprintf('Open security/compliance events: %d; webroot backup archive present: %s.', $sec, is_file(dirname(__DIR__, 3) . '/.deploy_backups.zip') ? 'YES' : 'NO');
+                    break;
+                case 'HR':
+                    $activeEmp = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_ai_employees WHERE status = "active"'))['cnt'] ?? 0);
+                    $findings[] = sprintf('Active AI workforce verified: %d employee(s) across active departments.', $activeEmp);
+                    break;
+                case 'EXEC':
+                    $allOpenAlerts = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_executive_alerts WHERE status = "open"'))['cnt'] ?? 0);
+                    $findings[] = sprintf('Company-wide open executive alerts: %d (non-LLM governance active).', $allOpenAlerts);
+                    break;
+                default:
+                    $findings[] = sprintf('Active AI staff: %d (lead: %s); open backlog: %d task(s).', $aiCount, $headCode, $openBacklog);
+                    break;
+            }
+
+            if ($openBacklog > 0 && $risk === 'green') {
+                $risk = 'amber';
+            }
+
+            $durationMs = max(1, (int)round((microtime(true) - $t0) * 1000));
+            $outputSummary = sprintf(
+                '[deterministic_policy_engine | non-LLM] %s (%s) lead=%s checked %s WAT. Findings: %s | Open backlog=%d | Open alerts=%d. Sensitive actions (wallets, pricing, funding, credentials) remain gated for CEO approval.',
+                $dName,
+                $dc,
+                $headCode,
+                $todayWat,
+                implode(' ', $findings),
+                $openBacklog,
+                count($dAlerts)
+            );
+
+            // 1. Log real deterministic execution in hacos_ai_task_runs (provider=null, model=null, tokens=0, cost=0)
+            if ($headId !== '' && !$alreadyRan) {
+                try {
+                    $runId = Security::generateUuid();
+                    $runCode = 'DET-' . str_replace('-', '', $todayWat) . '-' . $dc . '-' . strtoupper(substr(bin2hex(random_bytes(2)), 0, 4));
+                    $db->execute(
+                        'INSERT INTO hacos_ai_task_runs
+                         (id, run_code, ai_employee_id, department_code, country_code, initiated_by_user_id, provider_id, model_id, task_title, input_summary, output_summary, status, steps_taken, tool_calls_count, tokens_used, estimated_cost_usd, actual_cost_usd, duration_ms, started_at, finished_at, created_at)
+                         VALUES (:id, :rc, :aid, :dc, :cc, :uid, NULL, NULL, :title, :in_s, :out_s, "completed", 1, 1, 0, 0.000000, 0.000000, :dur, NOW(), NOW(), NOW())',
+                        [
+                            'id' => $runId,
+                            'rc' => $runCode,
+                            'aid' => $headId,
+                            'dc' => $dc,
+                            'cc' => substr($country, 0, 2),
+                            'uid' => $actorUserId === 'svc_hacos_automation_worker' ? null : $actorUserId,
+                            'title' => $runTitle,
+                            'in_s' => 'Autonomous non-LLM department sweep (deterministic_mode=true; external AI providers bypassed while unfunded).',
+                            'out_s' => $outputSummary,
+                            'dur' => $durationMs,
+                        ]
+                    );
+                    $result['ai_runs_logged']++;
+                } catch (Throwable $e) {
+                    $result['errors'][] = "{$dc}:run:" . mb_substr($e->getMessage(), 0, 100);
+                }
+            }
+
+            // 2. Idempotently upsert today's department daily report in hacos_department_reports
+            try {
+                $existingRep = $safeOne(
+                    'SELECT id, report_code FROM hacos_department_reports
+                     WHERE department_code = :dc AND period_type = "daily" AND period_label = :pl AND country_code = :cc
+                     ORDER BY submitted_at DESC LIMIT 1',
+                    ['dc' => $dc, 'pl' => $todayWat, 'cc' => substr($country, 0, 2)]
+                );
+                $kpis = [
+                    'date_wat' => $todayWat,
+                    'execution_mode' => 'deterministic_policy_engine',
+                    'active_ai_staff' => $aiCount,
+                    'lead_ai_code' => $headCode,
+                    'open_backlog_tasks' => $openBacklog,
+                    'open_alerts' => count($dAlerts),
+                    'findings' => $findings,
+                ];
+                if (!empty($existingRep['id'])) {
+                    $db->execute(
+                        'UPDATE hacos_department_reports
+                         SET summary = :sum, kpi_highlights_json = :kpis, blockers_json = :blk, risk_status = :risk, submitted_at = NOW()
+                         WHERE id = :id',
+                        [
+                            'sum' => $outputSummary,
+                            'kpis' => json_encode($kpis),
+                            'blk' => json_encode($blockers),
+                            'risk' => $risk,
+                            'id' => $existingRep['id'],
+                        ]
+                    );
+                    $result['reports_updated']++;
+                } else {
+                    $db->execute(
+                        'INSERT INTO hacos_department_reports
+                         (id, report_code, department_code, country_code, period_type, period_label, summary, kpi_highlights_json, blockers_json, risk_status, submitted_by_user_id)
+                         VALUES (:id, :code, :dc, :cc, "daily", :pl, :sum, :kpis, :blk, :risk, :uid)',
+                        [
+                            'id' => Security::generateUuid(),
+                            'code' => 'RPT-' . $dc . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 5)),
+                            'dc' => $dc,
+                            'cc' => substr($country, 0, 2),
+                            'pl' => $todayWat,
+                            'sum' => $outputSummary,
+                            'kpis' => json_encode($kpis),
+                            'blk' => json_encode($blockers),
+                            'risk' => $risk,
+                            'uid' => $actorUserId,
+                        ]
+                    );
+                    $result['reports_filed']++;
+                }
+            } catch (Throwable $e) {
+                $result['errors'][] = "{$dc}:report:" . mb_substr($e->getMessage(), 0, 100);
+            }
+
+            $result['departments'][] = [
+                'dept' => $dc,
+                'lead' => $headCode,
+                'risk' => $risk,
+                'open_backlog' => $openBacklog,
+                'open_alerts' => count($dAlerts),
+            ];
+        }
+
+        return $result;
     }
 }

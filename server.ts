@@ -239,17 +239,21 @@ async function startServer() {
       available: true,
       android: {
         available: true,
-        version_code: 2,
-        version_name: '1.0.1',
-        download_url: '/downloads/hambaktech-v1.0.1.apk',
-        size_label: 'Signed Release APK',
+        version_code: 3,
+        latest_version_code: 3,
+        min_version_code: 2,
+        version_name: '1.0.2',
+        download_url: '/downloads/hambaktech-v1.0.2.apk',
+        size_label: '82 KB',
         min_android: 'Android 7.0+',
         force_update: false,
+        reinstall_required: true,
+        cert_sha256: '2A:1A:C0:0D:69:48:0B:7B:0A:99:FB:F5:82:27:25:A4:11:6C:6C:72:47:20:4A:16:75:CB:2F:73:62:56:24:0C',
         release_notes:
-          'Official HAMBAK TECH & SERVICES Android App with native printing support, instant wallet funding, NIN/BVN verification & PDF slip downloads, Telecom VTU, Printing Services, and KYC document uploads.',
+          'HAMBAKTECH v1.0.2: Full camera, microphone, speech dictation, notification, and media/file permission support on Android 7-15, improved offline recovery, and security hardening. One-time upgrade: uninstall the old app first, then install v1.0.2 and log back in (all server-side account data, wallet balances, and history stay completely safe).',
       },
       pwa: {
-        version: '1.0.1',
+        version: '1.0.3',
       },
     });
   });

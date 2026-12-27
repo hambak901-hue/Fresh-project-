@@ -64,6 +64,7 @@ use HambakTech\Controllers\HacosOperationsController;
 use HambakTech\Controllers\HacosScaleMultiTenantController;
 use HambakTech\Controllers\HacosApiOpsController;
 use HambakTech\Controllers\HacosGovernanceOpsController;
+use HambakTech\Controllers\HacosProviderDocIntakeController;
 
 $request = new Request();
 RateLimitMiddleware::handle($request);
@@ -420,6 +421,7 @@ $router->post('/api/admin/customers/create', [AdminController::class, 'createCus
 $router->post('/api/admin/customers/:id/role', [AdminController::class, 'assignCustomerRole']);
 $router->put('/api/admin/customers/:id/role', [AdminController::class, 'assignCustomerRole']);
 $router->post('/api/admin/customers/:id/reset-password', [AdminController::class, 'superAdminResetUserPassword']);
+$router->post('/api/admin/customers/:id/reveal-identity', [AdminController::class, 'revealCustomerIdentity']);
 $router->post('/api/admin/users/:id/reset-password', [AdminController::class, 'superAdminResetUserPassword']);
 $router->delete('/api/admin/customers/:id', [AdminController::class, 'deleteCustomer']);
 
@@ -1193,6 +1195,15 @@ $router->get('/api/v1/hacos/knowledge/runbooks/:code', [HacosKnowledgeController
 $router->get('/api/v1/hacos/knowledge/workflows', [HacosKnowledgeController::class, 'listWorkflows']);
 $router->get('/api/v1/hacos/knowledge/workflows/executions', [HacosKnowledgeController::class, 'workflowExecutions']);
 $router->post('/api/v1/hacos/knowledge/workflows/:code/execute', [HacosKnowledgeController::class, 'executeWorkflow']);
+
+// HACOS — AI-Independent Provider & API Documentation Intake (Assessment, Plan, DEV Task, KB Draft, CEO Gate)
+$router->get('/api/v1/hacos/provider-intake/overview', [HacosProviderDocIntakeController::class, 'overview']);
+$router->get('/api/v1/hacos/provider-intake/intakes', [HacosProviderDocIntakeController::class, 'listIntakes']);
+$router->post('/api/v1/hacos/provider-intake/intakes', [HacosProviderDocIntakeController::class, 'createIntake']);
+$router->get('/api/v1/hacos/provider-intake/intakes/:id', [HacosProviderDocIntakeController::class, 'getDetail']);
+$router->post('/api/v1/hacos/provider-intake/intakes/:id/dev-task', [HacosProviderDocIntakeController::class, 'createDevTask']);
+$router->post('/api/v1/hacos/provider-intake/intakes/:id/approve', [HacosProviderDocIntakeController::class, 'approve']);
+$router->post('/api/v1/hacos/provider-intake/intakes/:id/publish-kb', [HacosProviderDocIntakeController::class, 'publishKb']);
 
 // HACOS Phase I — Chief of Staff & CEO Command Centre
 $router->get('/api/v1/hacos/command-centre/overview', [HacosCommandCentreController::class, 'overview']);

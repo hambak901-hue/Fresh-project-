@@ -27,9 +27,13 @@ export type AppBrowser = 'safari' | 'chrome' | 'edge' | 'firefox' | 'samsung' | 
 
 export interface AndroidReleaseInfo {
   version_code: number;
+  latest_version_code?: number;
+  min_version_code?: number;
   version_name: string;
   download_url: string;
   sha256?: string;
+  cert_sha256?: string;
+  reinstall_required?: boolean;
   size_label: string;
   min_android: string;
   force_update: boolean;
@@ -47,17 +51,20 @@ export interface AppVersionMetadata {
 const DEFAULT_VERSION_METADATA: AppVersionMetadata = {
   available: true,
   android: {
-    version_code: 2,
-    version_name: '1.0.1',
-    download_url: '/downloads/hambaktech-v1.0.1.apk',
-    size_label: 'Signed Release APK',
+    version_code: 3,
+    latest_version_code: 3,
+    min_version_code: 3,
+    version_name: '1.0.2',
+    download_url: '/downloads/hambaktech-v1.0.2.apk',
+    size_label: '81 KB',
     min_android: 'Android 7.0+',
-    force_update: false,
+    force_update: true,
+    reinstall_required: true,
     release_notes:
-      'Official HAMBAK TECH & SERVICES Android App with native printing support, instant wallet funding, NIN/BVN verification & PDF slip downloads, Telecom VTU, Printing Services, and KYC document uploads.',
+      'HAMBAKTECH v1.0.2: Full camera, microphone, speech dictation, notification, and media/file permission support on Android 7-15, improved offline recovery, and security hardening. One-time upgrade: download v1.0.2 first, uninstall the old app, then install v1.0.2 and log back in (all server-side account data, wallet balances, and history stay completely safe).',
   },
   pwa: {
-    version: '1.0.1',
+    version: '1.0.4',
   },
 };
 
@@ -195,19 +202,18 @@ export function usePWAInstall() {
         return;
       }
 
-      // If an older cached PWA shell was replaced right as the app opened, allow at most ONE reload per SW version
-      if (Date.now() - bootTimestamp < 6000) {
-        try {
-          const reloadedForVer = localStorage.getItem('hambak_sw_reloaded_version') || '';
-          if (reloadedForVer !== activeVersion && navigator.onLine) {
-            localStorage.setItem('hambak_sw_reloaded_version', activeVersion);
-            recordStartupDiagnostic('recovery_action', `sw_upgrade_reload:${activeVersion}`);
-            window.location.reload();
-            return;
-          }
-        } catch {
-          // Fallback to non-disruptive prompt
+      // When a newer SW build replaces an outdated cached shell (e.g. v1.0.1 -> v1.0.2),
+      // perform at most ONE clean reload per SW version so returning users stop seeing stale UI.
+      try {
+        const reloadedForVer = localStorage.getItem('hambak_sw_reloaded_version') || '';
+        if (reloadedForVer !== activeVersion && navigator.onLine && Date.now() - bootTimestamp < 60000) {
+          localStorage.setItem('hambak_sw_reloaded_version', activeVersion);
+          recordStartupDiagnostic('recovery_action', `sw_upgrade_reload:${activeVersion}`);
+          window.location.reload();
+          return;
         }
+      } catch {
+        // Fallback to non-disruptive prompt
       }
       setNeedRefresh(true);
     };
@@ -315,59 +321,74 @@ export function usePWAInstall() {
     };
   }, []);
 
-  // Fetch live Android APK / App version metadata (and re-fetch when reconnecting)
+  const refreshVersionMetadata = useCallback(async () => {
+    if (typeof window === 'undefined') return;
+    const cacheBust = `?_t=${Date.now()}`;
+    const applyPayload = (raw: any): boolean => {
+      const payload = raw?.android ? raw : raw?.data?.android ? raw.data : null;
+      if (!payload?.android?.download_url) return false;
+      setVersionInfo({
+        available: payload.android.available !== false,
+        android: {
+          ...DEFAULT_VERSION_METADATA.android,
+          ...payload.android,
+        },
+        pwa: payload.pwa || DEFAULT_VERSION_METADATA.pwa,
+      });
+      return true;
+    };
+
+    try {
+      const res = await fetch(`/api/app/version${cacheBust}`, {
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (applyPayload(data)) return;
+      }
+    } catch {
+      // Fallback to static metadata JSON
+    }
+    try {
+      const resStatic = await fetch(`/downloads/app-version.json${cacheBust}`, {
+        cache: 'no-store',
+        headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+      });
+      if (resStatic.ok) {
+        const dataStatic = await resStatic.json();
+        applyPayload(dataStatic);
+      }
+    } catch {
+      // Keep built-in defaults
+    }
+  }, []);
+
+  // Fetch live Android APK / App version metadata on mount, reconnect, focus, visibility, and every 5 minutes
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    let active = true;
-    const loadVersion = async () => {
-      try {
-        const res = await fetch('/api/app/version', { cache: 'no-store' });
-        if (res.ok) {
-          const data = await res.json();
-          if (active && data?.android?.download_url) {
-            setVersionInfo({
-              available: data.android.available !== false,
-              android: {
-                ...DEFAULT_VERSION_METADATA.android,
-                ...data.android,
-              },
-              pwa: data.pwa || DEFAULT_VERSION_METADATA.pwa,
-            });
-            return;
-          }
-        }
-      } catch {
-        // Fallback to static metadata JSON
-      }
-      try {
-        const resStatic = await fetch('/downloads/app-version.json', { cache: 'no-store' });
-        if (resStatic.ok) {
-          const dataStatic = await resStatic.json();
-          if (active && dataStatic?.android?.download_url) {
-            setVersionInfo({
-              available: dataStatic.android.available !== false,
-              android: {
-                ...DEFAULT_VERSION_METADATA.android,
-                ...dataStatic.android,
-              },
-              pwa: dataStatic.pwa || DEFAULT_VERSION_METADATA.pwa,
-            });
-          }
-        }
-      } catch {
-        // Keep built-in defaults
+    void refreshVersionMetadata();
+    const intervalId = window.setInterval(() => {
+      void refreshVersionMetadata();
+    }, 5 * 60 * 1000);
+    const onRefresh = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshVersionMetadata();
       }
     };
-    void loadVersion();
     const onOnlineRefreshVersion = () => {
-      void loadVersion();
+      void refreshVersionMetadata();
     };
     window.addEventListener('online', onOnlineRefreshVersion);
+    window.addEventListener('focus', onRefresh);
+    document.addEventListener('visibilitychange', onRefresh);
     return () => {
-      active = false;
+      window.clearInterval(intervalId);
       window.removeEventListener('online', onOnlineRefreshVersion);
+      window.removeEventListener('focus', onRefresh);
+      document.removeEventListener('visibilitychange', onRefresh);
     };
-  }, []);
+  }, [refreshVersionMetadata]);
 
   // Smart non-intrusive delayed popup for un-installed visitors
   useEffect(() => {
@@ -408,7 +429,9 @@ export function usePWAInstall() {
   const openInstallModal = useCallback(() => {
     setBannerVisible(false);
     setModalOpen(true);
-  }, []);
+    void refreshVersionMetadata();
+    checkServiceWorkerUpdate();
+  }, [refreshVersionMetadata, checkServiceWorkerUpdate]);
 
   const closeInstallModal = useCallback((suppressDays?: number) => {
     setModalOpen(false);

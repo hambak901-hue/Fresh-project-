@@ -26,6 +26,7 @@ import {
   Info,
 } from 'lucide-react';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
+import { ForceAndroidUpdateGate } from './ForceAndroidUpdateGate';
 
 type PwaContextValue = ReturnType<typeof usePWAInstall>;
 
@@ -37,6 +38,7 @@ export const PwaInstallProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     <PwaInstallContext.Provider value={value}>
       {children}
       <InstallSystemOverlays />
+      <ForceAndroidUpdateGate androidRelease={value.versionInfo.android} />
     </PwaInstallContext.Provider>
   );
 };
@@ -432,12 +434,22 @@ const InstallSystemOverlays: React.FC = () => {
                   <div className="p-3 rounded-xl bg-white dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 space-y-1.5 text-[11px]">
                     <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                       <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                      <span>How to install on Android:</span>
+                      <span>
+                        {androidRelease.reinstall_required
+                          ? 'How to install or upgrade on Android (one-time step):'
+                          : 'How to install on Android:'}
+                      </span>
                     </div>
                     <ol className="list-decimal list-inside space-y-1 text-slate-600 dark:text-slate-300">
                       <li>Tap <strong>Download Android App</strong> above and wait for download to finish.</li>
-                      <li>Tap <strong>Open</strong> on the downloaded <code className="font-mono">hambaktech-v{androidRelease.version_name}.apk</code> file.</li>
-                      <li>If prompted, allow <strong>&ldquo;Install unknown apps&rdquo;</strong> for your browser, then tap <strong>Install</strong>.</li>
+                      {androidRelease.reinstall_required ? (
+                        <li>
+                          If you already have an older HAMBAKTECH app (v1.0.0 / v1.0.1), <strong>uninstall the old app first</strong> (your account, wallet balance &amp; history stay safe on our servers).
+                        </li>
+                      ) : null}
+                      <li>
+                        Tap <strong>Open</strong> on <code className="font-mono">hambaktech-v{androidRelease.version_name}.apk</code>, allow <strong>&ldquo;Install unknown apps&rdquo;</strong> if prompted, then tap <strong>Install</strong>{androidRelease.reinstall_required ? ' and sign back in.' : '.'}
+                      </li>
                     </ol>
                   </div>
 

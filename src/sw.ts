@@ -35,15 +35,15 @@ interface SWGlobal {
 
 const sw = self as unknown as SWGlobal;
 const BUILD_VERSION = typeof __HAMBAK_BUILD_VERSION__ !== 'undefined' ? __HAMBAK_BUILD_VERSION__ : '1.0.2';
-const CACHE_PAGES = 'hambak-pages-v2';
-const CACHE_ASSETS = 'hambak-assets-v2';
-const CACHE_MEDIA = 'hambak-media-v2';
-const CACHE_FONTS_CSS = 'hambak-fonts-css-v2';
-const CACHE_FONTS_BIN = 'hambak-fonts-webfonts-v2';
+const CACHE_PAGES = 'hambak-pages-v3';
+const CACHE_ASSETS = 'hambak-assets-v3';
+const CACHE_MEDIA = 'hambak-media-v3';
+const CACHE_FONTS_CSS = 'hambak-fonts-css-v3';
+const CACHE_FONTS_BIN = 'hambak-fonts-webfonts-v3';
 
 setCacheNameDetails({
   prefix: 'hambak',
-  suffix: 'v2',
+  suffix: 'v3',
   precache: 'precache',
   runtime: 'runtime',
 });
@@ -52,14 +52,14 @@ setCacheNameDetails({
 precacheAndRoute((self as unknown as SWGlobal).__WB_MANIFEST || []);
 cleanupOutdatedCaches();
 
-// Safe activation: clean obsolete HAMBAK/Workbox v1 caches without touching unrelated browser storage
+// Safe activation: clean obsolete HAMBAK/Workbox v1 & v2 caches without touching unrelated browser storage
 sw.addEventListener('install', () => {
   void sw.skipWaiting();
 });
 
 sw.addEventListener('activate', (event: any) => {
   const activeNames = new Set([
-    'hambak-precache-v2',
+    'hambak-precache-v3',
     CACHE_PAGES,
     CACHE_ASSETS,
     CACHE_MEDIA,
@@ -101,7 +101,7 @@ sw.addEventListener('message', (event: any) => {
     const payload = {
       type: 'SW_VERSION',
       buildVersion: BUILD_VERSION,
-      cachePrefix: 'hambak-v2',
+      cachePrefix: 'hambak-v3',
     };
     if (replyPort && typeof replyPort.postMessage === 'function') {
       replyPort.postMessage(payload);

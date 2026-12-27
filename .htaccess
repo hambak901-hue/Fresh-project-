@@ -17,6 +17,7 @@ Options -Indexes +FollowSymLinks
         Header always set X-Frame-Options "SAMEORIGIN"
         Header always set X-XSS-Protection "1; mode=block"
         Header always set Referrer-Policy "strict-origin-when-cross-origin"
+        Header always set Permissions-Policy "camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(self)"
         Header always set Strict-Transport-Security "max-age=15768000; includeSubDomains" env=HTTPS
         <FilesMatch "\.(html|htm)$">
             Header set Cache-Control "no-cache, no-store, must-revalidate"

@@ -229,7 +229,7 @@ class AdminController
             'SELECT 
                 COALESCE(SUM(CASE WHEN type = "credit" AND category = "funding" AND status = "successful" THEN amount ELSE 0 END), 0) as total_wallet_funding,
                 COALESCE(SUM(CASE WHEN type = "credit" AND (category IN ("refund", "modification_refund", "enrolment_refund", "printing_refund") OR reference LIKE "REFUND\_%" OR reference LIKE "MREF\_%" OR reference LIKE "PRT\_REF\_%") AND status = "successful" THEN amount ELSE 0 END), 0) as total_refunds,
-                COALESCE(SUM(CASE WHEN type = "debit" AND status = "successful" THEN amount ELSE 0 END), 0) as total_service_sales,
+                COALESCE(SUM(CASE WHEN type = "debit" AND status = "successful" AND COALESCE(category, "") NOT IN ("withdrawal", "manual_adjustment", "reversal", "refund", "referral_withdrawal") AND reference NOT LIKE "REFUND\_%" AND reference NOT LIKE "REV\_%" THEN amount ELSE 0 END), 0) as total_service_sales,
                 COUNT(CASE WHEN status = "successful" THEN 1 END) as successful_transactions,
                 COUNT(CASE WHEN status = "pending" THEN 1 END) as pending_transactions,
                 COUNT(CASE WHEN status = "failed" THEN 1 END) as failed_transactions
@@ -355,14 +355,56 @@ class AdminController
              FROM providers'
         );
 
+        // 4b. Additional business verticals (Printing, NECO, Academy) — read-only safe queries
+        $extraVerticals = [
+            'printing' => ['revenue' => 0.0, 'cost' => 0.0, 'profit' => 0.0, 'included' => false],
+            'neco' => ['revenue' => 0.0, 'cost' => 0.0, 'profit' => 0.0, 'included' => false],
+            'academy' => ['revenue' => 0.0, 'cost' => 0.0, 'profit' => 0.0, 'included' => false],
+            'store' => ['revenue' => 0.0, 'cost' => 0.0, 'profit' => 0.0, 'included' => false, 'note' => 'No settled store_orders table yet'],
+        ];
+        try {
+            $prRev = $this->db->fetchOne(
+                'SELECT COALESCE(SUM(CASE WHEN status = "Completed" THEN GREATEST(amount_paid, total_amount) ELSE amount_paid END), 0) AS rev,
+                        COALESCE(SUM(internal_production_cost), 0) AS cost
+                 FROM printing_orders WHERE status NOT IN ("Rejected", "Cancelled", "Refunded")'
+            );
+            if ($prRev) {
+                $rVal = (float)$prRev['rev']; $cVal = (float)$prRev['cost'];
+                $extraVerticals['printing'] = ['revenue' => $rVal, 'cost' => $cVal, 'profit' => $rVal - $cVal, 'included' => true];
+            }
+        } catch (Throwable) {
+        }
+        try {
+            $necoRev = $this->db->fetchOne(
+                'SELECT COALESCE(SUM(amount), 0) AS rev FROM neco_batch_payments WHERE status IN ("paid", "confirmed", "successful", "verified", "approved")'
+            );
+            if ($necoRev) {
+                $rVal = (float)$necoRev['rev'];
+                $extraVerticals['neco'] = ['revenue' => $rVal, 'cost' => 0.0, 'profit' => $rVal, 'included' => true];
+            }
+        } catch (Throwable) {
+        }
+        try {
+            $acadRev = $this->db->fetchOne(
+                'SELECT COALESCE(SUM(amount), 0) AS rev FROM academy_payments WHERE status IN ("paid", "confirmed", "successful", "verified", "approved")'
+            );
+            if ($acadRev) {
+                $rVal = (float)$acadRev['rev'];
+                $extraVerticals['academy'] = ['revenue' => $rVal, 'cost' => 0.0, 'profit' => $rVal, 'included' => true];
+            }
+        } catch (Throwable) {
+        }
+
         $totalSales = (float)($txStats['total_service_sales'] ?? 0);
         $identityExternalCost = (float)($vrfStats['vrf_external_cost'] ?? 0) + (float)$modOverview['ext'] + (float)$enrOverview['ext'];
         $identityInternalCost = (float)($vrfStats['vrf_internal_cost'] ?? 0) + (float)$modOverview['int'] + (float)$enrOverview['int'];
         $identityWholesale = (float)($vrfStats['vrf_wholesale'] ?? 0) + (float)$modOverview['cost'] + (float)$enrOverview['cost'];
         $identityRevenue = (float)($vrfStats['vrf_revenue'] ?? 0) + (float)$modOverview['rev'] + (float)$enrOverview['rev'];
+        $extraRevSum = $extraVerticals['printing']['revenue'] + $extraVerticals['neco']['revenue'] + $extraVerticals['academy']['revenue'];
+        $extraCostSum = $extraVerticals['printing']['cost'] + $extraVerticals['neco']['cost'] + $extraVerticals['academy']['cost'];
         $totalExternalExpenditure = (float)($orderStats['provider_expenditure'] ?? 0) + $identityExternalCost;
-        $totalExpenditure = (float)($orderStats['provider_expenditure'] ?? 0) + $identityWholesale;
-        $grossProfit = (float)($orderStats['gross_profit'] ?? 0) + ($identityRevenue - $identityWholesale);
+        $totalExpenditure = (float)($orderStats['provider_expenditure'] ?? 0) + $identityWholesale + $extraCostSum;
+        $grossProfit = (float)($orderStats['gross_profit'] ?? 0) + ($identityRevenue - $identityWholesale) + ($extraRevSum - $extraCostSum);
 
         $printingSummary = null;
         if ($canPrinting) {
@@ -541,8 +583,10 @@ class AdminController
         $scopedProviders = $canServices ? $providers : [];
 
         Response::success([
+            'generated_at' => gmdate('c'),
             'metrics' => $metrics,
             'stats' => $metrics,
+            'vertical_breakdown' => $canFinance ? $extraVerticals : null,
             'recent_registrations' => $scopedRegistrations,
             'recentRegistrations' => $scopedRegistrations,
             'pending_fundings' => $scopedFundings,
@@ -567,7 +611,9 @@ class AdminController
         $roleFilter = strtolower(trim((string)$request->query('role', '')));
         $includeAll = (string)$request->query('include_all', '') === '1' || $roleFilter === 'all';
         $filter = trim((string)$request->query('filter', ''));
-        $limit = min(250, max(1, (int)$request->query('limit', 150)));
+        $page = max(1, (int)$request->query('page', 1));
+        $limit = min(200, max(1, (int)$request->query('limit', 50)));
+        $offset = ($page - 1) * $limit;
 
         $params = [];
         if ($roleFilter === 'all' || $roleFilter === 'all_users' || $includeAll) {
@@ -613,6 +659,16 @@ class AdminController
             $where .= 'AND u.created_at >= DATE_SUB(NOW(), INTERVAL 72 HOUR) ';
         }
 
+        $totalMatched = 0;
+        try {
+            $cntRow = $this->db->fetchOne(
+                'SELECT COUNT(*) as total FROM users u LEFT JOIN user_profiles p ON p.user_id = u.id ' . $where,
+                $params
+            );
+            $totalMatched = (int)($cntRow['total'] ?? 0);
+        } catch (Throwable) {
+        }
+
         try {
             $sql = 'SELECT u.id, u.email, u.full_name, u.phone_number, u.role, u.assigned_dashboard, u.assigned_permissions, u.wallet_balance, 
                            u.kyc_status, u.tier, u.kyc_level, u.referral_code, u.status, u.avatar_url, u.email_verified,
@@ -625,7 +681,7 @@ class AdminController
                            (SELECT COUNT(*) FROM verification_records vr WHERE vr.user_id = u.id) as verifications_count
                     FROM users u
                     LEFT JOIN wallets w ON w.user_id = u.id
-                    LEFT JOIN user_profiles p ON p.user_id = u.id ' . $where . 'ORDER BY u.created_at DESC LIMIT ' . (int)$limit;
+                    LEFT JOIN user_profiles p ON p.user_id = u.id ' . $where . 'ORDER BY u.created_at DESC LIMIT ' . (int)$limit . ' OFFSET ' . (int)$offset;
             $rows = $this->db->fetchAll($sql, $params);
         } catch (Throwable) {
             $sql = 'SELECT u.id, u.email, u.full_name, u.phone_number, u.role, u.wallet_balance, 
@@ -635,7 +691,7 @@ class AdminController
                            p.nin, p.bvn, p.address, p.state, p.lga
                     FROM users u
                     LEFT JOIN wallets w ON w.user_id = u.id
-                    LEFT JOIN user_profiles p ON p.user_id = u.id ' . $where . 'ORDER BY u.created_at DESC LIMIT ' . (int)$limit;
+                    LEFT JOIN user_profiles p ON p.user_id = u.id ' . $where . 'ORDER BY u.created_at DESC LIMIT ' . (int)$limit . ' OFFSET ' . (int)$offset;
             $rows = $this->db->fetchAll($sql, $params);
         }
 
@@ -658,6 +714,15 @@ class AdminController
             $r['must_change_password'] = !empty($r['must_change_password']);
             $r['password_reset_required_at'] = $r['password_reset_required_at'] ?? null;
             $r['password_last_changed_at'] = $r['password_last_changed_at'] ?? null;
+            // Mask sensitive NIN / BVN in list payloads — use authorized click-to-reveal endpoint
+            $rawNin = trim((string)($r['nin'] ?? ''));
+            $rawBvn = trim((string)($r['bvn'] ?? ''));
+            $r['has_nin'] = $rawNin !== '';
+            $r['has_bvn'] = $rawBvn !== '';
+            $r['nin'] = $rawNin !== '' ? Security::maskId($rawNin) : null;
+            $r['bvn'] = $rawBvn !== '' ? Security::maskId($rawBvn) : null;
+            $r['nin_masked'] = $r['nin'];
+            $r['bvn_masked'] = $r['bvn'];
             $createdTs = !empty($r['created_at']) ? strtotime((string)$r['created_at']) : false;
             $r['is_new'] = $createdTs !== false && $createdTs >= $nowCutoff;
             unset($r['live_balance']);
@@ -679,9 +744,17 @@ class AdminController
              FROM users'
         );
 
+        $totalOut = $totalMatched > 0 ? $totalMatched : count($rows);
         Response::success([
             'customers' => $rows,
             'count' => count($rows),
+            'pagination' => [
+                'page' => $page,
+                'limit' => $limit,
+                'total' => $totalOut,
+                'total_pages' => max(1, (int)ceil($totalOut / max(1, $limit))),
+                'has_more' => ($offset + count($rows)) < $totalOut,
+            ],
             'summary' => [
                 'total' => (int)($summary['total'] ?? count($rows)),
                 'active' => (int)($summary['active'] ?? 0),
@@ -1324,7 +1397,12 @@ class AdminController
      */
     public function financialReports(Request $request): void
     {
-        Auth::requirePermission($request, 'reports');
+        $actor = Auth::requireRole($request, Auth::CONSOLE_ROLES);
+        $isSuper = ($actor['role'] === 'superadmin') || in_array('*', $actor['permissions'] ?? [], true);
+        if (!$isSuper && !Auth::hasPermission($actor, 'reports') && !Auth::hasPermission($actor, 'wallet')) {
+            Response::error('Forbidden: reports or wallet permission required.', 403);
+            return;
+        }
 
         $fundingStats = $this->db->fetchOne(
             'SELECT 
@@ -1863,6 +1941,8 @@ class AdminController
                 COALESCE(SUM(amount), 0) as total_amount,
                 SUM(CASE WHEN status = "successful" THEN 1 ELSE 0 END) as successful_count,
                 SUM(CASE WHEN status = "pending" THEN 1 ELSE 0 END) as pending_count,
+                SUM(CASE WHEN status = "abandoned" THEN 1 ELSE 0 END) as abandoned_count,
+                COALESCE(SUM(CASE WHEN status = "abandoned" THEN amount ELSE 0 END), 0) as abandoned_amount,
                 SUM(CASE WHEN status = "failed" THEN 1 ELSE 0 END) as failed_count
              FROM payment_records
              WHERE NOT EXISTS (SELECT 1 FROM paystack_dva_settlements s WHERE s.paystack_reference = payment_records.reference)
@@ -1930,6 +2010,8 @@ class AdminController
                 'total_amount' => round((float)($gwRow['total_amount'] ?? 0), 2),
                 'successful_count' => $succCnt,
                 'pending_count' => (int)($gwRow['pending_count'] ?? 0),
+                'abandoned_count' => (int)($gwRow['abandoned_count'] ?? 0),
+                'abandoned_amount' => round((float)($gwRow['abandoned_amount'] ?? 0), 2),
                 'failed_count' => (int)($gwRow['failed_count'] ?? 0),
             ];
             if ($gwKey === 'paystack_checkout') {
@@ -2497,6 +2579,14 @@ class AdminController
                 );
                 $kMap = array_flip($kycIds);
                 usort($kycSubmissions, static fn($a, $b) => ($kMap[$a['id']] ?? PHP_INT_MAX) <=> ($kMap[$b['id']] ?? PHP_INT_MAX));
+                foreach ($kycSubmissions as &$ksRow) {
+                    foreach (['nin', 'bvn', 'id_number'] as $idField) {
+                        if (!empty($ksRow[$idField]) && is_string($ksRow[$idField])) {
+                            $ksRow[$idField] = Security::maskId($ksRow[$idField]);
+                        }
+                    }
+                }
+                unset($ksRow);
             }
         }
         $kyc = $kycSubmissions[0] ?? null;
@@ -2526,6 +2616,30 @@ class AdminController
             ['uid' => $customerId]
         );
 
+        // True aggregate counts (never capped at LIMIT 30)
+        $ordersTotal = (int)($this->db->fetchOne('SELECT COUNT(*) as c FROM telecom_orders WHERE user_id = :uid', ['uid' => $customerId])['c'] ?? 0);
+        $verifsTotal = (int)($this->db->fetchOne('SELECT COUNT(*) as c FROM verification_records WHERE user_id = :uid', ['uid' => $customerId])['c'] ?? 0);
+        $ticketsTotal = (int)($this->db->fetchOne('SELECT COUNT(*) as c FROM support_tickets WHERE user_id = :uid', ['uid' => $customerId])['c'] ?? 0);
+        $modsTotal = 0; $enrolsTotal = 0; $printsTotal = 0; $dvasTotal = 0;
+        $virtualAccounts = [];
+        try { $modsTotal = (int)($this->db->fetchOne('SELECT COUNT(*) as c FROM modification_requests WHERE user_id = :uid', ['uid' => $customerId])['c'] ?? 0); } catch (Throwable) {}
+        try { $enrolsTotal = (int)($this->db->fetchOne('SELECT COUNT(*) as c FROM enrolment_orders WHERE user_id = :uid', ['uid' => $customerId])['c'] ?? 0); } catch (Throwable) {}
+        try { $printsTotal = (int)($this->db->fetchOne('SELECT COUNT(*) as c FROM printing_orders WHERE user_id = :uid', ['uid' => $customerId])['c'] ?? 0); } catch (Throwable) {}
+        try {
+            $virtualAccounts = $this->db->fetchAll('SELECT id, bank_name, account_number, account_name, account_status, assignment_status, provisioning_status, created_at FROM customer_virtual_accounts WHERE user_id = :uid', ['uid' => $customerId]);
+            $dvasTotal = count($virtualAccounts);
+        } catch (Throwable) {}
+
+        // Mask sensitive NIN / BVN by default; authorized click-to-reveal uses /reveal-identity
+        $rawNin = trim((string)($user['nin'] ?? ''));
+        $rawBvn = trim((string)($user['bvn'] ?? ''));
+        $user['has_nin'] = $rawNin !== '';
+        $user['has_bvn'] = $rawBvn !== '';
+        $user['nin'] = $rawNin !== '' ? Security::maskId($rawNin) : null;
+        $user['bvn'] = $rawBvn !== '' ? Security::maskId($rawBvn) : null;
+        $user['nin_masked'] = $user['nin'];
+        $user['bvn_masked'] = $user['bvn'];
+
         Response::success([
             'customer' => $user,
             'user' => $user,
@@ -2533,6 +2647,7 @@ class AdminController
             'transactions' => $txns,
             'verifications' => $verifications,
             'orders' => $orders,
+            'virtual_accounts' => $virtualAccounts,
             'kyc' => $kyc,
             'kyc_submissions' => $kycSubmissions,
             'support_tickets' => $supportTickets,
@@ -2541,11 +2656,58 @@ class AdminController
                 'total_funded' => (float)($statTotals['total_funded'] ?? 0),
                 'total_spent' => (float)($statTotals['total_spent'] ?? 0),
                 'tx_count' => (int)($statTotals['tx_count'] ?? count($txns)),
-                'orders_count' => count($orders),
-                'verifications_count' => count($verifications),
-                'tickets_count' => count($supportTickets),
+                'orders_count' => $ordersTotal,
+                'verifications_count' => $verifsTotal,
+                'modifications_count' => $modsTotal,
+                'enrolments_count' => $enrolsTotal,
+                'printing_orders_count' => $printsTotal,
+                'dva_count' => $dvasTotal,
+                'tickets_count' => $ticketsTotal,
             ],
         ]);
+    }
+
+    public function revealCustomerIdentity(Request $request, array $params): void
+    {
+        $admin = Auth::requirePermission($request, 'customers');
+        $customerId = trim((string)($params['id'] ?? ''));
+        $field = strtolower(trim((string)$request->input('field', 'both')));
+        $reason = trim((string)$request->input('reason', 'Authorized customer verification review'));
+        if ($customerId === '' || !in_array($field, ['nin', 'bvn', 'both'], true)) {
+            Response::error('Customer ID and valid field (nin|bvn|both) are required.', 422);
+            return;
+        }
+        $row = $this->db->fetchOne('SELECT nin, bvn FROM user_profiles WHERE user_id = :uid LIMIT 1', ['uid' => $customerId]);
+        if (!$row) {
+            Response::error('Customer identity profile not found.', 404);
+            return;
+        }
+        $data = [];
+        if ($field === 'nin' || $field === 'both') $data['nin'] = $row['nin'] ?? null;
+        if ($field === 'bvn' || $field === 'both') $data['bvn'] = $row['bvn'] ?? null;
+
+        // Immutable audit record — NEVER log raw NIN/BVN values
+        $this->recordAdminAudit($admin, 'CUSTOMER_IDENTITY_REVEALED', [
+            'customer_id' => $customerId,
+            'field' => $field,
+            'reason' => substr($reason, 0, 200),
+        ], $request, 'user_profile', $customerId);
+
+        FootprintService::record(
+            'admin',
+            'CUSTOMER_IDENTITY_REVEALED',
+            $admin,
+            'customer_management',
+            $customerId,
+            null,
+            'successful',
+            0,
+            null,
+            ['field' => $field, 'reason' => substr($reason, 0, 120)],
+            $request->getIp()
+        );
+
+        Response::success($data, 'Identity field revealed and audit-logged.');
     }
 
     public function updateCustomer(Request $request, array $params): void
@@ -2578,8 +2740,14 @@ class AdminController
         $state = $body['state'] ?? null;
         $lga = $body['lga'] ?? null;
         $dob = $body['date_of_birth'] ?? $body['dob'] ?? null;
-        $nin = isset($body['nin']) ? preg_replace('/\D/', '', (string)$body['nin']) : null;
-        $bvn = isset($body['bvn']) ? preg_replace('/\D/', '', (string)$body['bvn']) : null;
+        $rawNinInput = isset($body['nin']) ? trim((string)$body['nin']) : null;
+        $rawBvnInput = isset($body['bvn']) ? trim((string)$body['bvn']) : null;
+        $nin = ($rawNinInput !== null && $rawNinInput !== '' && !str_contains($rawNinInput, '*'))
+            ? (preg_match('/^\d{11}$/', preg_replace('/\D/', '', $rawNinInput)) ? preg_replace('/\D/', '', $rawNinInput) : null)
+            : null;
+        $bvn = ($rawBvnInput !== null && $rawBvnInput !== '' && !str_contains($rawBvnInput, '*'))
+            ? (preg_match('/^\d{11}$/', preg_replace('/\D/', '', $rawBvnInput)) ? preg_replace('/\D/', '', $rawBvnInput) : null)
+            : null;
         $bio = $body['bio'] ?? null;
 
         $updates = [];
@@ -3173,14 +3341,13 @@ class AdminController
     {
         $admin = Auth::requirePermission($request, 'customers');
         $customerId = trim((string)($params['id'] ?? ''));
-        $force = (bool)($request->input('force', false) || $request->query('force', '') === 'true' || $request->query('force', '') === '1');
 
         if (empty($customerId)) {
             Response::error('Customer ID is required.', 422);
         }
 
         if ($customerId === $admin['id']) {
-            Response::error('You cannot delete your own active administrator session account.', 403);
+            Response::error('You cannot archive your own active administrator session account.', 403);
         }
 
         $target = $this->db->fetchOne('SELECT u.*, COALESCE(w.balance, u.wallet_balance, 0) as live_balance FROM users u LEFT JOIN wallets w ON w.user_id = u.id WHERE u.id = :id', ['id' => $customerId]);
@@ -3189,64 +3356,37 @@ class AdminController
         }
 
         if (in_array(strtolower((string)$target['role']), ['superadmin', 'admin'], true)) {
-            Response::error('Administrator accounts cannot be deleted from Customer Management.', 403);
+            Response::error('Administrator accounts cannot be archived from Customer Management.', 403);
         }
 
         $balance = (float)($target['live_balance'] ?? 0);
-        if ($balance > 0 && !$force) {
-            Response::error('Customer has a positive wallet balance of ₦' . number_format($balance, 2) . '. Debit the wallet first or confirm forced deletion.', 409);
+        if ($balance > 0) {
+            Response::error('Customer has a positive wallet balance of ₦' . number_format($balance, 2) . '. Financial records cannot be erased — reconcile and settle the wallet through Treasury before archiving.', 409);
         }
 
-        $this->db->withTransaction(function (Database $db) use ($customerId, $target) {
-            $ticketRows = $db->fetchAll('SELECT id FROM support_tickets WHERE user_id = :uid', ['uid' => $customerId]);
-            foreach ($ticketRows as $tr) {
-                $db->execute('DELETE FROM support_replies WHERE ticket_id = :tid', ['tid' => $tr['id']]);
-            }
-            $db->execute('DELETE FROM support_replies WHERE user_id = :uid', ['uid' => $customerId]);
-            $db->execute('DELETE FROM support_tickets WHERE user_id = :uid', ['uid' => $customerId]);
-            $db->execute('DELETE FROM manual_funding_requests WHERE user_id = :uid', ['uid' => $customerId]);
-            $db->execute('DELETE FROM telecom_orders WHERE user_id = :uid', ['uid' => $customerId]);
-            $db->execute('DELETE FROM verification_records WHERE user_id = :uid', ['uid' => $customerId]);
-            $db->execute('DELETE FROM kyc_submissions WHERE user_id = :uid', ['uid' => $customerId]);
-            $db->execute('DELETE FROM transactions WHERE user_id = :uid', ['uid' => $customerId]);
+        // Controlled deactivation/archival: NEVER permanently erase financial, KYC, payment, or ledger history
+        $this->db->withTransaction(function (Database $db) use ($customerId) {
             $db->execute(
-                'DELETE FROM wallet_ledger WHERE user_id = :uid1 OR wallet_id IN (SELECT id FROM wallets WHERE user_id = :uid2)',
-                ['uid1' => $customerId, 'uid2' => $customerId]
+                'UPDATE users SET status = "suspended", token_version = COALESCE(token_version, 0) + 1, updated_at = NOW() WHERE id = :uid',
+                ['uid' => $customerId]
             );
-            $db->execute('DELETE FROM wallets WHERE user_id = :uid', ['uid' => $customerId]);
-            $db->execute('DELETE FROM customer_virtual_accounts WHERE user_id = :uid', ['uid' => $customerId]);
-            $db->execute('DELETE FROM payment_records WHERE user_id = :uid', ['uid' => $customerId]);
-            $db->execute('DELETE FROM bulk_sms_records WHERE user_id = :uid', ['uid' => $customerId]);
-            $db->execute('DELETE FROM customer_messages WHERE user_id = :uid', ['uid' => $customerId]);
-            $db->execute('DELETE FROM user_profiles WHERE user_id = :uid', ['uid' => $customerId]);
-            $db->execute('DELETE FROM notifications WHERE user_id = :uid', ['uid' => $customerId]);
-            foreach (['user_sessions', 'mfa_challenges', 'user_mfa_configs', 'pin_reset_requests', 'referral_balances', 'referral_points_ledger', 'referral_withdrawals'] as $tbl) {
-                try {
-                    $db->execute("DELETE FROM {$tbl} WHERE user_id = :uid", ['uid' => $customerId]);
-                } catch (Throwable) {
-                }
-            }
             try {
-                $db->execute('DELETE FROM referral_rewards WHERE referrer_user_id = :u1 OR referred_user_id = :u2', ['u1' => $customerId, 'u2' => $customerId]);
-                $db->execute('DELETE FROM referrals WHERE referrer_user_id = :u1 OR referred_user_id = :u2', ['u1' => $customerId, 'u2' => $customerId]);
+                $db->execute('DELETE FROM user_sessions WHERE user_id = :uid', ['uid' => $customerId]);
             } catch (Throwable) {
             }
-            if (!empty($target['email'])) {
-                $db->execute('DELETE FROM password_resets WHERE email = :em', ['em' => strtolower((string)$target['email'])]);
-            }
-            $db->execute('DELETE FROM users WHERE id = :uid', ['uid' => $customerId]);
         });
 
-        $this->recordAdminAudit($admin, 'CUSTOMER_DELETED', [
-            'deleted_id' => $customerId,
-            'deleted_email' => $target['email'] ?? null,
-            'deleted_name' => $target['full_name'] ?? null,
-            'balance_at_delete' => $balance,
+        $this->recordAdminAudit($admin, 'CUSTOMER_ARCHIVED', [
+            'archived_id' => $customerId,
+            'archived_email' => $target['email'] ?? null,
+            'archived_name' => $target['full_name'] ?? null,
+            'balance_at_archive' => $balance,
+            'financial_records_preserved' => true,
         ], $request, 'user', $customerId);
 
         FootprintService::record(
             'admin',
-            'CUSTOMER_DELETED',
+            'CUSTOMER_ARCHIVED',
             $admin,
             'customer_management',
             $customerId,
@@ -3254,11 +3394,16 @@ class AdminController
             'successful',
             $balance,
             null,
-            ['deleted_email' => $target['email'], 'deleted_name' => $target['full_name']],
+            ['archived_email' => $target['email'], 'financial_records_preserved' => true],
             $request->getIp()
         );
 
-        Response::success(['deleted_id' => $customerId], "Customer account {$target['email']} permanently deleted.");
+        Response::success([
+            'archived_id' => $customerId,
+            'deleted_id' => $customerId,
+            'status' => 'suspended',
+            'financial_records_preserved' => true,
+        ], "Customer account {$target['email']} deactivated and archived. All financial, ledger, KYC, and transaction records were preserved.");
     }
 
     public function customerWalletAdjust(Request $request, array $params): void
@@ -7838,10 +7983,10 @@ class AdminController
 
         // Persist strictly in dedicated kyc_auto_verify_provider key — never mutate active_verification_provider or other services.
         $this->db->execute(
-            'INSERT INTO system_settings (setting_key, setting_value, description, updated_at)
-             VALUES ("kyc_auto_verify_provider", :val, "Dedicated provider for automated KYC verification (no automatic fallback)", NOW())
-             ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()',
-            ['val' => $provider]
+            'INSERT INTO system_settings (id, setting_key, setting_value, category, description, updated_at)
+             VALUES ("set_kyc_auto_provider", "kyc_auto_verify_provider", :val, "kyc", "Dedicated provider for automated KYC verification (no automatic fallback)", NOW())
+             ON DUPLICATE KEY UPDATE setting_value = :val_dup, category = "kyc", updated_at = NOW()',
+            ['val' => $provider, 'val_dup' => $provider]
         );
 
         $this->recordAdminAudit($admin, 'ADMIN_KYC_PROVIDER_CHANGED', [

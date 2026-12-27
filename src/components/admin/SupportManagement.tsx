@@ -18,7 +18,8 @@ import {
   Inbox,
   Check,
   X,
-  FileText
+  FileText,
+  Archive,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 
@@ -34,7 +35,8 @@ interface SupportTicket {
   priority?: 'low' | 'medium' | 'high' | 'urgent' | string | null;
   status?: 'open' | 'in_progress' | 'waiting_customer' | 'resolved' | 'closed' | string | null;
   assigned_to?: number | string | null;
-  assigned_staff_name?: string;
+  assigned_to_name?: string | null;
+  assigned_staff_name?: string | null;
   created_at?: string | null;
   updated_at?: string | null;
 }
@@ -58,6 +60,7 @@ interface TicketReply {
 
 export const SupportManagement: React.FC = () => {
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [staffAgents, setStaffAgents] = useState<Array<{ id: string | number; full_name: string; email: string; role: string }>>([]);
   const [metrics, setMetrics] = useState({
     total: 0,
     open: 0,
@@ -65,6 +68,7 @@ export const SupportManagement: React.FC = () => {
     waiting_customer: 0,
     resolved: 0,
     closed: 0,
+    unassigned: 0,
   });
   const [loading, setLoading] = useState(true);
   const [selectedTicket, setSelectedTicket] = useState<SupportTicket | null>(null);
@@ -94,8 +98,11 @@ export const SupportManagement: React.FC = () => {
       });
       if (res && res.success) {
         setTickets(res.tickets || []);
+        if (Array.isArray(res.staff_agents)) {
+          setStaffAgents(res.staff_agents);
+        }
         if (res.metrics) {
-          setMetrics(res.metrics);
+          setMetrics(prev => ({ ...prev, ...res.metrics }));
         }
       }
     } catch (err: any) {
@@ -183,6 +190,48 @@ export const SupportManagement: React.FC = () => {
     }
   };
 
+  const handleAssigneeChange = async (newAssigneeId: string) => {
+    if (!selectedTicket) return;
+    const assignedTo = newAssigneeId === '' ? null : newAssigneeId;
+    try {
+      const res = await api.updateSupportTicketStatus(selectedTicket.id, { assigned_to: assignedTo });
+      if (res && res.success) {
+        const matched = staffAgents.find(a => String(a.id) === String(newAssigneeId));
+        setSelectedTicket(prev =>
+          prev
+            ? {
+                ...prev,
+                assigned_to: assignedTo,
+                assigned_to_name: matched?.full_name || null,
+                assigned_staff_name: matched?.full_name || null,
+              }
+            : null
+        );
+        setFeedback({
+          type: 'success',
+          message: matched ? `Assigned ticket to ${matched.full_name}` : 'Ticket unassigned',
+        });
+        fetchTickets();
+      }
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to update ticket assignee' });
+    }
+  };
+
+  const handleArchiveTicket = async () => {
+    if (!selectedTicket) return;
+    try {
+      const res = await api.deleteAdminSupportTicket(selectedTicket.id);
+      if (res && res.success) {
+        setSelectedTicket(prev => (prev ? { ...prev, status: 'closed' } : null));
+        setFeedback({ type: 'success', message: res.message || 'Ticket archived and closed. Full thread preserved.' });
+        fetchTickets();
+      }
+    } catch (err: any) {
+      setFeedback({ type: 'error', message: err.message || 'Failed to archive ticket' });
+    }
+  };
+
   const getPriorityBadge = (priority?: string | null) => {
     const p = String(priority || 'medium').toLowerCase();
     switch (p) {
@@ -222,7 +271,7 @@ export const SupportManagement: React.FC = () => {
         <div>
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/20 text-indigo-700 dark:text-indigo-400 text-xs font-semibold uppercase tracking-wider mb-2">
             <LifeBuoy className="w-3.5 h-3.5" />
-            Support Administration &bull; Stage 8
+            Support Operations &amp; Ticket Desk
           </div>
           <h2 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">Support Centre Management</h2>
           <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm mt-1">
@@ -257,7 +306,7 @@ export const SupportManagement: React.FC = () => {
       )}
 
       {/* Metrics Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl">
           <p className="text-[11px] font-medium text-slate-600 dark:text-slate-400">Total Tickets</p>
           <p className="text-xl font-bold text-slate-900 dark:text-white mt-1">{metrics.total}</p>
@@ -273,6 +322,10 @@ export const SupportManagement: React.FC = () => {
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl">
           <p className="text-[11px] font-medium text-purple-700 dark:text-purple-400">Waiting Customer</p>
           <p className="text-xl font-bold text-purple-700 dark:text-purple-400 mt-1">{metrics.waiting_customer}</p>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl">
+          <p className="text-[11px] font-medium text-amber-700 dark:text-amber-400">Unassigned</p>
+          <p className="text-xl font-bold text-amber-700 dark:text-amber-400 mt-1">{metrics.unassigned || 0}</p>
         </div>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-xl">
           <p className="text-[11px] font-medium text-green-700 dark:text-green-400">Resolved</p>
@@ -407,8 +460,10 @@ export const SupportManagement: React.FC = () => {
                       <span className="capitalize px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                         {formatLabel(ticket.category, 'general')}
                       </span>
-                      {ticket.assigned_staff_name ? (
-                        <span className="text-indigo-700 dark:text-indigo-400">Assigned: {ticket.assigned_staff_name}</span>
+                      {(ticket.assigned_to_name || ticket.assigned_staff_name) ? (
+                        <span className="text-indigo-700 dark:text-indigo-400">
+                          Assigned: {ticket.assigned_to_name || ticket.assigned_staff_name}
+                        </span>
                       ) : (
                         <span className="text-amber-500/80">Unassigned</span>
                       )}
@@ -441,9 +496,25 @@ export const SupportManagement: React.FC = () => {
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {/* Assignee dropdown */}
+                    <select
+                      aria-label="Assign staff agent"
+                      value={selectedTicket.assigned_to ? String(selectedTicket.assigned_to) : ''}
+                      onChange={e => handleAssigneeChange(e.target.value)}
+                      className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 focus:outline-none max-w-[160px]"
+                    >
+                      <option value="">Unassigned</option>
+                      {staffAgents.map(agent => (
+                        <option key={agent.id} value={String(agent.id)}>
+                          {agent.full_name || agent.email}
+                        </option>
+                      ))}
+                    </select>
+
                     {/* Status change dropdown */}
                     <select
+                      aria-label="Ticket status"
                       value={selectedTicket.status || 'open'}
                       onChange={e => handleStatusChange(e.target.value)}
                       className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 focus:outline-none"
@@ -457,6 +528,7 @@ export const SupportManagement: React.FC = () => {
 
                     {/* Priority change dropdown */}
                     <select
+                      aria-label="Ticket priority"
                       value={selectedTicket.priority || 'medium'}
                       onChange={e => handlePriorityChange(e.target.value)}
                       className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 focus:outline-none"
@@ -466,6 +538,19 @@ export const SupportManagement: React.FC = () => {
                       <option value="high">High Priority</option>
                       <option value="urgent">Urgent</option>
                     </select>
+
+                    {/* Archive & Close (preserves history) */}
+                    {selectedTicket.status !== 'closed' && (
+                      <button
+                        type="button"
+                        onClick={handleArchiveTicket}
+                        className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-100 dark:hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 flex items-center gap-1"
+                        title="Archive and close ticket while keeping full conversation history"
+                      >
+                        <Archive className="w-3.5 h-3.5" />
+                        <span>Archive &amp; Close</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -522,6 +607,38 @@ export const SupportManagement: React.FC = () => {
                         <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
                           {reply.message}
                         </p>
+
+                        {Array.isArray(reply.attachments) && reply.attachments.length > 0 && (
+                          <div className="mt-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-800/60 flex flex-wrap gap-2">
+                            {reply.attachments.map((att: any, idx: number) => {
+                              const href = typeof att === 'string' ? att : (att?.url || att?.path || '');
+                              const label = typeof att === 'string'
+                                ? att.split('/').pop() || `Attachment ${idx + 1}`
+                                : (att?.name || att?.filename || `Attachment ${idx + 1}`);
+                              const safeHref = /^(https?:\/\/|\/)/i.test(String(href)) ? String(href) : '';
+                              return safeHref ? (
+                                <a
+                                  key={idx}
+                                  href={safeHref}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] font-medium text-indigo-700 dark:text-indigo-400 hover:underline"
+                                >
+                                  <Paperclip className="w-3 h-3 shrink-0" />
+                                  <span className="truncate max-w-[180px]">{label}</span>
+                                </a>
+                              ) : (
+                                <span
+                                  key={idx}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-[11px] text-slate-600 dark:text-slate-400"
+                                >
+                                  <Paperclip className="w-3 h-3 shrink-0" />
+                                  <span className="truncate max-w-[180px]">{label}</span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     );
                   })

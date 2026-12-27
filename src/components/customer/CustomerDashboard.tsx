@@ -73,6 +73,10 @@ import {
   saveSeenNotificationIds,
   urlBase64ToUint8Array,
 } from '../../lib/notificationAlerts';
+import {
+  hasNativePermissionBridge,
+  requestAndroidNativePermission,
+} from '../../lib/hacos/mediaPermissions';
 import { RoleDashboardConfig, User } from '../../types';
 import type { InstructorSectionKey } from '../instructor/InstructorDashboard';
 
@@ -708,6 +712,15 @@ export function CustomerDashboard({
     setEnablingPush(true);
     setPushPromptMsg(null);
     try {
+      if (hasNativePermissionBridge()) {
+        const statuses = await requestAndroidNativePermission('notifications');
+        if (statuses && statuses.notifications && statuses.notifications !== 'granted') {
+          setPushPromptMsg('Android notification permission was denied. Enable it in Settings → Apps → HAMBAKTECH.');
+          setShowPushPrompt(false);
+          dismissPushPrompt();
+          return;
+        }
+      }
       const perm = await Notification.requestPermission();
       if (perm !== 'granted') {
         setPushPromptMsg('Permission was not granted. You can enable alerts anytime in Notifications.');

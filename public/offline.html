@@ -101,13 +101,18 @@
         HAMBAK TECH &amp; SERVICES needs an active internet connection for live wallet transactions,
         identity verification, and VTU services. Check mobile data or Wi-Fi and try again.
       </p>
-      <button type="button" onclick="window.location.reload()">Try Connecting Again</button>
+      <button type="button" onclick="retryConnect()">Try Connecting Again</button>
       <div class="meta">HAMBAK TECH &amp; SERVICES &bull; hambaktech.com.ng</div>
     </main>
     <script>
-      window.addEventListener('online', function() {
-        window.location.reload();
-      });
+      function retryConnect() {
+        if (window.location.protocol === 'file:') {
+          window.location.replace('https://hambaktech.com.ng/');
+        } else {
+          window.location.reload();
+        }
+      }
+      window.addEventListener('online', retryConnect);
     </script>
   </body>
 </html>

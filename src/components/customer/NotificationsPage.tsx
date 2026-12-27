@@ -30,6 +30,10 @@ import {
   setNotificationSoundMuted,
   urlBase64ToUint8Array,
 } from '../../lib/notificationAlerts';
+import {
+  hasNativePermissionBridge,
+  requestAndroidNativePermission,
+} from '../../lib/hacos/mediaPermissions';
 
 const CATEGORY_FILTERS: Array<{ id: string; label: string }> = [
   { id: 'all', label: 'All Categories' },
@@ -162,6 +166,16 @@ export function NotificationsPage() {
     setPushBusy(true);
     setPushFeedback(null);
     try {
+      if (hasNativePermissionBridge()) {
+        const statuses = await requestAndroidNativePermission('notifications');
+        if (statuses && statuses.notifications && statuses.notifications !== 'granted') {
+          setPushFeedback({
+            type: 'error',
+            text: 'Android notification permission was denied. Enable notifications in Android Settings → Apps → HAMBAKTECH → Permissions.',
+          });
+          return;
+        }
+      }
       const perm = await Notification.requestPermission();
       if (perm !== 'granted') {
         setPushFeedback({

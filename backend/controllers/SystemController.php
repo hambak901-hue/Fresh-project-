@@ -74,16 +74,19 @@ class SystemController
             'available' => true,
             'android' => [
                 'available' => true,
-                'version_code' => 1,
-                'version_name' => '1.0.0',
-                'download_url' => 'https://hambaktech.com.ng/downloads/hambaktech-v1.0.0.apk',
-                'size_label' => 'Signed Release APK',
+                'version_code' => 3,
+                'latest_version_code' => 3,
+                'min_version_code' => 3,
+                'version_name' => '1.0.2',
+                'download_url' => 'https://hambaktech.com.ng/downloads/hambaktech-v1.0.2.apk',
+                'size_label' => '81 KB',
                 'min_android' => 'Android 7.0+',
-                'force_update' => false,
-                'release_notes' => 'Official HAMBAK TECH & SERVICES Android App with instant wallet funding, NIN/BVN verification & PDF slip downloads, Telecom VTU, Printing Services, and KYC uploads.',
+                'force_update' => true,
+                'reinstall_required' => true,
+                'release_notes' => 'HAMBAKTECH v1.0.2: Full camera, microphone, speech dictation, notification, and media/file permission support on Android 7-15, improved offline recovery, and security hardening. One-time upgrade: download v1.0.2 first, uninstall the old app, then install v1.0.2 and log back in (all server-side account data, wallet balances, and history stay completely safe).',
             ],
             'pwa' => [
-                'version' => '1.0.0',
+                'version' => '1.0.4',
             ],
         ];
 
@@ -105,7 +108,7 @@ class SystemController
             }
         }
 
-        $apkUrlPath = parse_url((string)($meta['android']['download_url'] ?? ''), PHP_URL_PATH) ?: '/downloads/hambaktech-v1.0.0.apk';
+        $apkUrlPath = parse_url((string)($meta['android']['download_url'] ?? ''), PHP_URL_PATH) ?: '/downloads/hambaktech-v1.0.2.apk';
         $apkFilename = basename($apkUrlPath);
         $apkPath = $docRoot . '/downloads/' . $apkFilename;
         if (!is_file($apkPath)) {

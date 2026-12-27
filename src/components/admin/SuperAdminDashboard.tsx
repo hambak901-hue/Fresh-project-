@@ -1293,8 +1293,8 @@ export function SuperAdminDashboard({
         { id: 'customers', label: '2. Customer Management', icon: Users, permission: 'customers' },
         { id: 'funding', label: '3. Wallet & Paystack', icon: Wallet, badge: 'Paystack', permission: 'wallet' },
         { id: 'paystack_dva', label: 'Paystack Virtual Accounts', icon: Landmark, badge: 'DVA', permission: 'wallet' },
-        { id: 'support_admin', label: 'Support Centre', icon: LifeBuoy, badge: 'Stage 8', permission: 'support' },
-        { id: 'reports_admin', label: 'Reports & Analytics (11)', icon: BarChart3, badge: '11 Reports', permission: 'reports' },
+        { id: 'support_admin', label: 'Support Centre', icon: LifeBuoy, permission: 'support' },
+        { id: 'reports_admin', label: 'Reports & Analytics (12)', icon: BarChart3, badge: '12 Reports', permission: 'reports' },
       ],
     },
     {
@@ -1352,7 +1352,7 @@ export function SuperAdminDashboard({
     {
       title: 'Communication & Delivery',
       items: [
-        { id: 'notifications_admin', label: 'Broadcasts & Announcements', icon: Bell, badge: 'Stage 8', permission: 'notifications' },
+        { id: 'notifications_admin', label: 'Broadcasts & Announcements', icon: Bell, permission: 'notifications' },
         { id: 'smtp', label: 'SMTP Server Settings', icon: Server, badge: 'Phase 8', permission: 'settings' },
         { id: 'email_templates', label: 'Email Templates (12)', icon: Mail, permission: 'settings' },
         { id: 'sms', label: 'SMS Gateway & Templates', icon: MessageSquare, permission: 'settings' },

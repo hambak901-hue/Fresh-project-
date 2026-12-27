@@ -107,21 +107,37 @@ export function PaystackDvaManagement() {
   });
   const [savingPolicy, setSavingPolicy] = useState(false);
 
-  const loadData = useCallback(async (syncForm = false) => {
+  const loadData = useCallback(async (
+    syncForm = false,
+    overrides?: Partial<{
+      txCustomer: string;
+      txRef: string;
+      txStatus: string;
+      dateFrom: string;
+      dateTo: string;
+      txPage: number;
+    }>
+  ) => {
     setLoading(true);
     try {
+      const effTxCustomer = overrides?.txCustomer !== undefined ? overrides.txCustomer : txCustomer;
+      const effTxRef = overrides?.txRef !== undefined ? overrides.txRef : txRef;
+      const effTxStatus = overrides?.txStatus !== undefined ? overrides.txStatus : txStatus;
+      const effDateFrom = overrides?.dateFrom !== undefined ? overrides.dateFrom : dateFrom;
+      const effDateTo = overrides?.dateTo !== undefined ? overrides.dateTo : dateTo;
+      const effTxPage = overrides?.txPage !== undefined ? overrides.txPage : txPage;
       const res = await api.getAdminPaystackDvaStatus({
         search: dirSearch.trim() || undefined,
         status: dirStatus !== 'all' ? dirStatus : undefined,
         kyc_status: dirKyc !== 'all' ? dirKyc : undefined,
         page: dirPage,
         limit: 15,
-        tx_customer: txCustomer.trim() || undefined,
-        tx_reference: txRef.trim() || undefined,
-        tx_status: txStatus !== 'all' ? txStatus : undefined,
-        date_from: dateFrom || undefined,
-        date_to: dateTo || undefined,
-        tx_page: txPage,
+        tx_customer: effTxCustomer.trim() || undefined,
+        tx_reference: effTxRef.trim() || undefined,
+        tx_status: effTxStatus !== 'all' ? effTxStatus : undefined,
+        date_from: effDateFrom || undefined,
+        date_to: effDateTo || undefined,
+        tx_page: effTxPage,
         tx_limit: 20,
       });
       setData(res);
@@ -495,7 +511,10 @@ export function PaystackDvaManagement() {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setSubTab(tab.id)}
+              onClick={() => {
+                setSubTab(tab.id);
+                setFeedback(null);
+              }}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition ${
                 active
                   ? 'bg-indigo-600 text-white shadow'
@@ -829,7 +848,14 @@ export function PaystackDvaManagement() {
                   setDateFrom('');
                   setDateTo('');
                   setTxPage(1);
-                  setTimeout(() => loadData(false), 0);
+                  loadData(false, {
+                    txCustomer: '',
+                    txRef: '',
+                    txStatus: 'all',
+                    dateFrom: '',
+                    dateTo: '',
+                    txPage: 1,
+                  });
                 }}
                 className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-semibold"
               >

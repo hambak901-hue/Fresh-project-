@@ -27,6 +27,7 @@ namespace HambakTech\Services;
 use Throwable;
 use HambakTech\Core\Database;
 use HambakTech\Core\SchemaSync;
+use HambakTech\Core\Security;
 
 class AvailabilityNotificationService
 {
@@ -190,7 +191,10 @@ class AvailabilityNotificationService
         if ($exists) {
             $this->db->execute("UPDATE system_settings SET setting_value = ?, updated_at = NOW() WHERE setting_key = ?", [$val, $key]);
         } else {
-            $this->db->execute("INSERT INTO system_settings (setting_key, setting_value) VALUES (?, ?)", [$key, $val]);
+            $this->db->execute(
+                "INSERT INTO system_settings (id, setting_key, setting_value, category, description, updated_at) VALUES (?, ?, ?, 'availability', 'Availability notification setting', NOW())",
+                [Security::generateUuid(), $key, $val]
+            );
         }
     }
 

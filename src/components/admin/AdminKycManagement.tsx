@@ -193,6 +193,7 @@ export function AdminKycManagement() {
   const handleSaveProvider = async () => {
     if (!selectedProviderDraft) return;
     setSavingProvider(true);
+    setFeedback(null);
     try {
       const res: any = await api.updateAdminKycProviderConfig(selectedProviderDraft);
       const payload: KycProviderConfigState | null = res?.data?.providers

@@ -93,6 +93,9 @@ class WalletController
             }
         } catch (Throwable) {
         }
+        $dbManualFundingEnabled = !empty($walletCfg['manual_funding_enabled']);
+        $walletCfg['manual_funding_policy_drift'] = $dbManualFundingEnabled;
+        $walletCfg['db_manual_funding_enabled'] = $dbManualFundingEnabled;
         $walletCfg['manual_funding_enabled'] = false;
         $walletCfg['bank_name'] = '';
         $walletCfg['bank_account_number'] = '';
@@ -237,7 +240,7 @@ class WalletController
      */
     public function switchGateway(Request $request): void
     {
-        Auth::requireRole($request, ['admin', 'superadmin']);
+        $actor = Auth::requirePermission($request, 'wallet');
         $gatewayId = strtolower((string)$request->input('gatewayId', ''));
 
         if ($gatewayId !== 'paystack') {
@@ -247,6 +250,7 @@ class WalletController
 
         $policy = $this->getWalletPolicy();
         $gCfg = $policy['gateways'];
+        $previousGateway = strtolower((string)($gCfg['active_gateway'] ?? 'paystack'));
         if ($gatewayId === 'paystack' && empty($gCfg['enable_paystack'])) {
             Response::error('Paystack is currently disabled in Payment Gateway settings.', 422);
             return;
@@ -268,8 +272,38 @@ class WalletController
             ['id' => Security::generateUuid(), 'val' => $gJson, 'val2' => $gJson]
         );
 
+        // Immutable audit trail for sensitive payment gateway changes
+        try {
+            $this->db->execute(
+                'INSERT INTO audit_logs (id, user_id, user_email, action, details, ip_address, created_at)
+                 VALUES (:id, :uid, :email, "PAYMENT_GATEWAY_SWITCHED", :details, :ip, NOW())',
+                [
+                    'id' => Security::generateUuid(),
+                    'uid' => (string)($actor['id'] ?? ''),
+                    'email' => (string)($actor['email'] ?? ''),
+                    'details' => json_encode(['previous_gateway' => $previousGateway, 'new_gateway' => $gatewayId], JSON_UNESCAPED_SLASHES),
+                    'ip' => $request->getIp(),
+                ]
+            );
+            FootprintService::record(
+                'admin',
+                'PAYMENT_GATEWAY_SWITCHED',
+                $actor,
+                'payment_gateways',
+                $gatewayId,
+                null,
+                'successful',
+                0,
+                null,
+                ['previous_gateway' => $previousGateway, 'new_gateway' => $gatewayId],
+                $request->getIp()
+            );
+        } catch (Throwable) {
+        }
+
         Response::success([
             'activeGateway' => $gatewayId,
+            'previousGateway' => $previousGateway,
         ], "Active payment gateway switched to {$gatewayId}");
     }
 

@@ -28,6 +28,11 @@ import {
   Megaphone,
   Mail,
   RotateCcw,
+  Eye,
+  EyeOff,
+  Archive,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { SuperAdminPasswordResetModal } from './SuperAdminPasswordResetModal';
 import { api } from '../../lib/api';
@@ -212,11 +217,23 @@ export function CustomerManagement() {
   const [statusModalReason, setStatusModalReason] = useState('');
   const [statusModalSaving, setStatusModalSaving] = useState(false);
 
-  // Delete Confirmation Modal
+  // Archive / Deactivate Confirmation Modal
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
-  const [deleteForce, setDeleteForce] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  // Pagination & authorized identity reveal state
+  const [page, setPage] = useState(1);
+  const [pagination, setPagination] = useState<{
+    page: number;
+    limit: number;
+    total: number;
+    total_pages: number;
+    has_more: boolean;
+  } | null>(null);
+  const [revealedIds, setRevealedIds] = useState<{ nin?: string | null; bvn?: string | null }>({});
+  const [revealingField, setRevealingField] = useState<'nin' | 'bvn' | null>(null);
+  const [revealError, setRevealError] = useState<string | null>(null);
 
   // Publish Announcement Modal (User Management)
   const [isAnnounceModalOpen, setIsAnnounceModalOpen] = useState(false);
@@ -341,9 +358,10 @@ export function CustomerManagement() {
     }
   };
 
-  const fetchCustomers = async () => {
+  const fetchCustomers = async (overridePage?: number) => {
     setLoading(true);
     try {
+      const targetPage = overridePage ?? page;
       const res = await api.getAdminCustomers({
         search: search.trim() || undefined,
         status: statusFilter !== 'all' ? statusFilter : undefined,
@@ -351,8 +369,13 @@ export function CustomerManagement() {
         kyc_status: kycStatusFilter !== 'all' ? kycStatusFilter : undefined,
         filter: newFilter === 'new' ? 'new' : undefined,
         role: roleFilter !== 'portal' ? roleFilter : undefined,
+        page: targetPage,
+        limit: 50,
       });
       setCustomers(res.customers || []);
+      if (res.pagination) {
+        setPagination(res.pagination);
+      }
       if (res.summary) {
         setSummary(res.summary);
       }
@@ -364,7 +387,8 @@ export function CustomerManagement() {
   };
 
   useEffect(() => {
-    fetchCustomers();
+    setPage(1);
+    fetchCustomers(1);
   }, [search, statusFilter, tierFilter, kycStatusFilter, newFilter, roleFilter]);
 
   useEffect(() => {
@@ -390,14 +414,18 @@ export function CustomerManagement() {
     setEditAddress(u.address || kyc?.residential_address || '');
     setEditState(u.state || kyc?.state || '');
     setEditLga(u.lga || kyc?.lga || '');
-    setEditNin(u.nin || kyc?.nin || '');
-    setEditBvn(u.bvn || kyc?.bvn || '');
+    const rawNin = String(u.nin || kyc?.nin || '');
+    const rawBvn = String(u.bvn || kyc?.bvn || '');
+    setEditNin(rawNin.includes('*') ? '' : rawNin);
+    setEditBvn(rawBvn.includes('*') ? '' : rawBvn);
     setRoleSuccess(null);
     setRoleError(null);
   };
 
   const openCustomerDetail = async (user: User, preserveTab?: DrawerTab) => {
     setSelectedUser(user);
+    setRevealedIds({});
+    setRevealError(null);
     setDetailLoading(true);
     setActiveDrawerTab(preserveTab || 'profile');
     populateEditFields(user);
@@ -470,19 +498,43 @@ export function CustomerManagement() {
     setDeleteLoading(true);
     setDeleteError(null);
     try {
-      const res = await api.deleteAdminCustomer(deleteTarget.id, deleteForce);
-      setTableFeedback({ type: 'success', message: res.message || 'Customer account deleted permanently.' });
+      const res = await api.deleteAdminCustomer(deleteTarget.id, false);
+      setTableFeedback({
+        type: 'success',
+        message: res.message || 'Customer account archived and deactivated. All financial and KYC history preserved.',
+      });
       if (selectedUser && selectedUser.id === deleteTarget.id) {
         setSelectedUser(null);
         setCustomerDetail(null);
+        setRevealedIds({});
       }
       setDeleteTarget(null);
-      setDeleteForce(false);
       await fetchCustomers();
     } catch (err: any) {
-      setDeleteError(err?.message || 'Unable to delete customer.');
+      setDeleteError(err?.message || 'Unable to archive customer account.');
     } finally {
       setDeleteLoading(false);
+    }
+  };
+
+  const handleRevealIdentity = async (field: 'nin' | 'bvn') => {
+    if (!selectedUser) return;
+    if (revealedIds[field]) {
+      setRevealedIds(prev => ({ ...prev, [field]: undefined }));
+      return;
+    }
+    setRevealingField(field);
+    setRevealError(null);
+    try {
+      const res = await api.revealCustomerIdentity(selectedUser.id, field, 'Authorized KYC review');
+      setRevealedIds(prev => ({
+        ...prev,
+        [field]: field === 'nin' ? (res.nin || null) : (res.bvn || null),
+      }));
+    } catch (err: any) {
+      setRevealError(err?.message || `Unable to reveal ${field.toUpperCase()}.`);
+    } finally {
+      setRevealingField(null);
     }
   };
 
@@ -662,8 +714,12 @@ export function CustomerManagement() {
         address: editAddress.trim(),
         state: editState.trim(),
         lga: editLga.trim(),
-        nin: editNin.replace(/\D/g, '') || undefined,
-        bvn: editBvn.replace(/\D/g, '') || undefined,
+        nin: editNin && !editNin.includes('*') && /^\d{11}$/.test(editNin.replace(/\D/g, ''))
+          ? editNin.replace(/\D/g, '')
+          : undefined,
+        bvn: editBvn && !editBvn.includes('*') && /^\d{11}$/.test(editBvn.replace(/\D/g, ''))
+          ? editBvn.replace(/\D/g, '')
+          : undefined,
       });
       if (res.customer) {
         setSelectedUser(res.customer);
@@ -786,7 +842,7 @@ export function CustomerManagement() {
 
             <button
               type="button"
-              onClick={fetchCustomers}
+              onClick={() => fetchCustomers()}
               className="p-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-xl transition flex items-center gap-2 text-xs font-semibold"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -1092,13 +1148,12 @@ export function CustomerManagement() {
                             type="button"
                             onClick={() => {
                               setDeleteTarget(user);
-                              setDeleteForce(false);
                               setDeleteError(null);
                             }}
-                            className="p-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-500/30 text-rose-700 dark:text-rose-400 transition"
-                            title="Delete Account"
+                            className="p-1.5 rounded-lg bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-500/30 text-amber-700 dark:text-amber-400 transition"
+                            title="Archive / Deactivate Account"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Archive className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </td>
@@ -1107,6 +1162,42 @@ export function CustomerManagement() {
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {pagination && pagination.total_pages > 1 && (
+          <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
+            <span>
+              Page {pagination.page} of {pagination.total_pages} ({pagination.total} accounts)
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={pagination.page <= 1 || loading}
+                onClick={() => {
+                  const nextPage = Math.max(1, pagination.page - 1);
+                  setPage(nextPage);
+                  fetchCustomers(nextPage);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-800 dark:text-slate-200 flex items-center gap-1"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>Prev</span>
+              </button>
+              <button
+                type="button"
+                disabled={!pagination.has_more || loading}
+                onClick={() => {
+                  const nextPage = pagination.page + 1;
+                  setPage(nextPage);
+                  fetchCustomers(nextPage);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-40 text-slate-800 dark:text-slate-200 flex items-center gap-1"
+              >
+                <span>Next</span>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -1565,13 +1656,12 @@ export function CustomerManagement() {
                         type="button"
                         onClick={() => {
                           setDeleteTarget(selectedUser);
-                          setDeleteForce(false);
                           setDeleteError(null);
                         }}
-                        className="px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-500/15 hover:bg-rose-500/25 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-500/30 font-semibold flex items-center gap-1.5"
+                        className="px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-500/15 hover:bg-amber-500/25 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 font-semibold flex items-center gap-1.5"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Delete Account</span>
+                        <Archive className="w-3.5 h-3.5" />
+                        <span>Archive Account</span>
                       </button>
                     </div>
 
@@ -1597,12 +1687,61 @@ export function CustomerManagement() {
                     </div>
                     <div>
                       <span className="text-slate-600 dark:text-slate-400 block">NIN</span>
-                      <span className="font-mono text-slate-900 dark:text-white">{selectedUser.nin || customerDetail?.kyc?.nin || 'Not provided'}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-slate-900 dark:text-white">
+                          {revealedIds.nin || (selectedUser as any).nin_masked || selectedUser.nin || customerDetail?.kyc?.nin || 'Not provided'}
+                        </span>
+                        {((selectedUser as any).has_nin || selectedUser.nin || customerDetail?.kyc?.nin) && (
+                          <button
+                            type="button"
+                            disabled={revealingField === 'nin'}
+                            onClick={() => handleRevealIdentity('nin')}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 text-slate-700 dark:text-slate-300 text-[10px] font-semibold"
+                            title={revealedIds.nin ? 'Hide NIN' : 'Reveal NIN (audit-logged)'}
+                          >
+                            {revealingField === 'nin' ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : revealedIds.nin ? (
+                              <EyeOff className="w-3 h-3" />
+                            ) : (
+                              <Eye className="w-3 h-3" />
+                            )}
+                            <span>{revealedIds.nin ? 'Hide' : 'Reveal'}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <div>
                       <span className="text-slate-600 dark:text-slate-400 block">BVN</span>
-                      <span className="font-mono text-slate-900 dark:text-white">{selectedUser.bvn || customerDetail?.kyc?.bvn || 'Not provided'}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-slate-900 dark:text-white">
+                          {revealedIds.bvn || (selectedUser as any).bvn_masked || selectedUser.bvn || customerDetail?.kyc?.bvn || 'Not provided'}
+                        </span>
+                        {((selectedUser as any).has_bvn || selectedUser.bvn || customerDetail?.kyc?.bvn) && (
+                          <button
+                            type="button"
+                            disabled={revealingField === 'bvn'}
+                            onClick={() => handleRevealIdentity('bvn')}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 text-slate-700 dark:text-slate-300 text-[10px] font-semibold"
+                            title={revealedIds.bvn ? 'Hide BVN' : 'Reveal BVN (audit-logged)'}
+                          >
+                            {revealingField === 'bvn' ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : revealedIds.bvn ? (
+                              <EyeOff className="w-3 h-3" />
+                            ) : (
+                              <Eye className="w-3 h-3" />
+                            )}
+                            <span>{revealedIds.bvn ? 'Hide' : 'Reveal'}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
+                    {revealError && (
+                      <div className="col-span-2 sm:col-span-3 text-[11px] text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 rounded-lg px-2.5 py-1.5">
+                        {revealError}
+                      </div>
+                    )}
                     <div>
                       <span className="text-slate-600 dark:text-slate-400 block">Date of Birth</span>
                       <span className="font-mono text-slate-900 dark:text-white">{selectedUser.date_of_birth || customerDetail?.kyc?.date_of_birth || '—'}</span>
@@ -2527,14 +2666,14 @@ export function CustomerManagement() {
         </div>
       )}
 
-      {/* DELETE CUSTOMER CONFIRMATION MODAL */}
+      {/* ARCHIVE / DEACTIVATE CUSTOMER CONFIRMATION MODAL */}
       {deleteTarget && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-500/30 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl text-xs">
+          <div className="bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-500/30 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl text-xs">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-rose-700 dark:text-rose-400 font-bold text-sm">
-                <Trash2 className="w-4 h-4" />
-                <span>Permanently Delete Customer</span>
+              <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300 font-bold text-sm">
+                <Archive className="w-4 h-4" />
+                <span>Archive / Deactivate Customer</span>
               </div>
               <button
                 type="button"
@@ -2552,23 +2691,15 @@ export function CustomerManagement() {
             )}
 
             <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
-              This will permanently remove <strong className="text-slate-900 dark:text-white">{deleteTarget.full_name}</strong> ({deleteTarget.email}) along with their profile, KYC records, notifications, and ledger history.
+              This will deactivate <strong className="text-slate-900 dark:text-white">{deleteTarget.full_name}</strong> ({deleteTarget.email}) and revoke all active sessions. All financial, wallet ledger, order, ticket, and KYC records are preserved for audit compliance.
             </p>
 
             {(Number(deleteTarget.wallet_balance) || 0) > 0 && (
-              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-300 space-y-2">
-                <p>
-                  Warning: Account holds a wallet balance of <strong className="font-mono">₦{(Number(deleteTarget.wallet_balance) || 0).toLocaleString()}</strong>.
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-300 space-y-1">
+                <p className="font-semibold">
+                  Cannot archive while wallet holds <span className="font-mono">₦{(Number(deleteTarget.wallet_balance) || 0).toLocaleString()}</span>.
                 </p>
-                <label className="flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={deleteForce}
-                    onChange={e => setDeleteForce(e.target.checked)}
-                    className="rounded border-amber-300 dark:border-amber-500/40 bg-white dark:bg-slate-900 text-rose-600"
-                  />
-                  <span>Force delete despite positive wallet balance</span>
-                </label>
+                <p>Settle or reconcile the customer wallet balance to ₦0.00 before archiving this account.</p>
               </div>
             )}
 
@@ -2582,12 +2713,12 @@ export function CustomerManagement() {
               </button>
               <button
                 type="button"
-                disabled={deleteLoading}
+                disabled={deleteLoading || (Number(deleteTarget.wallet_balance) || 0) > 0}
                 onClick={handleConfirmDeleteCustomer}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                className="px-4 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl font-semibold flex items-center gap-1.5 disabled:opacity-50"
               >
-                {deleteLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-                <span>Delete Permanently</span>
+                {deleteLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Archive className="w-3.5 h-3.5" />}
+                <span>Archive &amp; Deactivate</span>
               </button>
             </div>
           </div>
