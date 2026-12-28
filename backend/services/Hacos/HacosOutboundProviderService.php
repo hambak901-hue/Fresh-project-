@@ -672,6 +672,47 @@ class HacosOutboundProviderService
         return self::getSafeProvider($db, $providerKey);
     }
 
+    /**
+     * Check whether an enabled outbound provider route is available BEFORE debiting a customer wallet.
+     */
+    public static function hasEnabledRoute(Database $db, string $serviceKey, string $countryCode = 'NG', string $mode = 'live'): bool
+    {
+        HacosFoundationService::ensureInitialized($db);
+        $serviceKey = strtolower(trim($serviceKey));
+        $countryCode = strtoupper(trim($countryCode)) ?: 'NG';
+        $mode = strtolower(trim($mode));
+
+        $routes = $db->fetchAll(
+            'SELECT p.availability_status, p.environment_assignment, p.circuit_state, p.circuit_opened_at
+             FROM hacos_service_provider_routes r
+             INNER JOIN hacos_outbound_providers p ON p.provider_key = r.provider_key
+             WHERE r.business_service_key = :bsk AND r.country_code = :cc AND r.is_enabled = 1
+             ORDER BY r.is_primary DESC, r.priority_order ASC',
+            ['bsk' => $serviceKey, 'cc' => $countryCode]
+        );
+        foreach ($routes as $row) {
+            $avail = strtolower((string)($row['availability_status'] ?? 'paused'));
+            if ($avail === 'disabled') {
+                continue;
+            }
+            if ($mode === 'live' && in_array($avail, ['paused', 'maintenance'], true)) {
+                continue;
+            }
+            if ($mode === 'live' && strtolower((string)($row['environment_assignment'] ?? 'sandbox')) !== 'production') {
+                continue;
+            }
+            $cState = strtolower((string)($row['circuit_state'] ?? 'closed'));
+            if ($cState === 'open') {
+                $openedAt = !empty($row['circuit_opened_at']) ? strtotime((string)$row['circuit_opened_at']) : 0;
+                if ((time() - $openedAt) < self::CIRCUIT_COOLDOWN_SEC) {
+                    continue;
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
     public static function executeOutbound(Database $db, array $ctx, array $payload, Request $request): array
     {
         HacosFoundationService::ensureInitialized($db);
@@ -682,8 +723,17 @@ class HacosOutboundProviderService
         $countryCode = strtoupper(trim((string)($payload['country_code'] ?? 'NG'))) ?: 'NG';
         $mode = strtolower(trim((string)($payload['mode'] ?? 'sandbox_test')));
         $idempotencyKey = trim((string)($payload['idempotency_key'] ?? '')) ?: null;
+        $returnErrorsOnly = !empty($payload['return_errors_only']);
 
         if ($serviceKey === '' || $operation === '') {
+            if ($returnErrorsOnly) {
+                return [
+                    'ok' => false,
+                    'status' => 'failed',
+                    'normalized_error_code' => 'INVALID_OUTBOUND_REQUEST',
+                    'message' => 'business_service_key and operation are required.',
+                ];
+            }
             Response::error('business_service_key and operation are required.', 422);
         }
 
@@ -707,6 +757,7 @@ class HacosOutboundProviderService
                     'estimated_cost_ngn' => (float)$prior['estimated_cost_ngn'],
                     'estimated_cost_usd' => (float)$prior['estimated_cost_usd'],
                     'response_summary' => $respSum,
+                    'data' => is_array($respSum['data'] ?? null) ? $respSum['data'] : [],
                 ];
             }
         }
@@ -724,7 +775,16 @@ class HacosOutboundProviderService
             ['bsk' => $serviceKey, 'cc' => $countryCode]
         );
         if (empty($routes)) {
-            Response::error("No enabled outbound provider routes found for '{$serviceKey}' ({$countryCode}).", 422, null, 'OUTBOUND_ROUTE_UNAVAILABLE');
+            $msg = "No enabled outbound provider routes found for '{$serviceKey}' ({$countryCode}).";
+            if ($returnErrorsOnly) {
+                return [
+                    'ok' => false,
+                    'status' => 'failed',
+                    'normalized_error_code' => 'OUTBOUND_ROUTE_UNAVAILABLE',
+                    'message' => $msg,
+                ];
+            }
+            Response::error($msg, 422, null, 'OUTBOUND_ROUTE_UNAVAILABLE');
         }
 
         $reqId = 'out_' . bin2hex(random_bytes(6));

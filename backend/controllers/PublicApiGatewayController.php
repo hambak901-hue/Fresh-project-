@@ -84,4 +84,52 @@ class PublicApiGatewayController
         $res = HacosPublicApiService::issueOrRotateKey($this->db, $ctx, $accountId, $request->getBody(), $request);
         Response::success($res, 'Public API consumer key issued', 201);
     }
+
+    public function listRequests(Request $request): void
+    {
+        $ctx = $this->bootAdmin($request);
+        $data = HacosPublicApiService::listAdminRequests($this->db, $ctx, $request);
+        Response::success($data, 'Public API request logs loaded');
+    }
+
+    public function getRequestDetail(Request $request, array $params): void
+    {
+        $ctx = $this->bootAdmin($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $data = HacosPublicApiService::getAdminRequestDetail($this->db, $ctx, $id, $request);
+        Response::success($data, 'Public API request detail loaded');
+    }
+
+    public function listWebhooks(Request $request): void
+    {
+        $ctx = $this->bootAdmin($request);
+        $data = HacosPublicApiService::listAdminWebhooksAndDeliveries($this->db, $ctx, $request);
+        Response::success($data, 'Developer webhooks and delivery logs loaded');
+    }
+
+    public function retryWebhookDelivery(Request $request, array $params): void
+    {
+        $ctx = $this->bootAdmin($request);
+        $deliveryId = trim((string)($params['id'] ?? ''));
+        $res = HacosPublicApiService::retryAdminWebhookDelivery($this->db, $ctx, $deliveryId, $request);
+        if (empty($res['ok'])) {
+            Response::error((string)($res['error'] ?? 'Webhook retry failed.'), (int)($res['status'] ?? 502), $res['delivery'] ?? null);
+        }
+        Response::success($res, 'Webhook delivery retry completed');
+    }
+
+    public function processDueWebhookRetries(Request $request): void
+    {
+        $ctx = $this->bootAdmin($request);
+        $res = HacosPublicApiService::processDueAdminWebhookRetries($this->db, $ctx, $request);
+        Response::success($res, 'Scheduled webhook retries processed');
+    }
+
+    public function clearAbuseCounter(Request $request, array $params): void
+    {
+        $ctx = $this->bootAdmin($request);
+        $counterId = trim((string)($params['id'] ?? ''));
+        $res = HacosPublicApiService::clearAbuseCounter($this->db, $ctx, $counterId, $request);
+        Response::success($res, 'Abuse lockout counter cleared');
+    }
 }

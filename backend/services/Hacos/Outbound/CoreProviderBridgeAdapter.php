@@ -207,7 +207,36 @@ class CoreProviderBridgeAdapter extends AbstractOutboundAdapter
             ];
         }
 
-        $hasCreds = !empty($credentials['api_key']) || !empty($credentials['secret_key']) || !empty($credentials['password']);
+        // Fallback to linked core platform credentials only when vault creds are empty
+        $effectiveCreds = $credentials;
+        $effectiveProvider = $provider;
+        $hasCreds = !empty($effectiveCreds['api_key']) || !empty($effectiveCreds['secret_key']) || !empty($effectiveCreds['password']);
+        if (!$hasCreds && !empty($provider['linked_core_provider_id'])) {
+            try {
+                $coreRow = Database::getInstance()->fetchOne(
+                    'SELECT api_key, secret_key, public_key, base_url, is_active FROM providers WHERE id = :id LIMIT 1',
+                    ['id' => (string)$provider['linked_core_provider_id']]
+                );
+                if ($coreRow && !empty($coreRow['is_active'])) {
+                    $coreKey = trim((string)($coreRow['api_key'] ?? ''));
+                    $coreSecret = trim((string)($coreRow['secret_key'] ?? ''));
+                    $corePub = trim((string)($coreRow['public_key'] ?? ''));
+                    if ($coreKey !== '' || $coreSecret !== '') {
+                        $effectiveCreds = array_filter([
+                            'api_key' => $coreKey,
+                            'secret_key' => $coreSecret,
+                            'public_key' => $corePub,
+                        ], fn($v) => $v !== '');
+                        if (empty($effectiveProvider['base_url']) && !empty($coreRow['base_url'])) {
+                            $effectiveProvider['base_url'] = (string)$coreRow['base_url'];
+                        }
+                        $hasCreds = true;
+                    }
+                }
+            } catch (Throwable) {
+            }
+        }
+
         if (!$hasCreds) {
             return [
                 'ok' => false,
@@ -216,7 +245,7 @@ class CoreProviderBridgeAdapter extends AbstractOutboundAdapter
                 'http_status' => null,
                 'latency_ms' => 1,
                 'normalized_error_code' => 'CREDENTIALS_NOT_CONFIGURED',
-                'message' => "Live execution blocked: '{$provider['provider_key']}' has no active encrypted credentials in vault.",
+                'message' => "Live execution blocked: '{$provider['provider_key']}' has no active encrypted credentials in vault or linked core provider.",
                 'usage_units' => 0.0,
                 'estimated_cost_ngn' => 0.0,
                 'estimated_cost_usd' => 0.0,
@@ -224,12 +253,47 @@ class CoreProviderBridgeAdapter extends AbstractOutboundAdapter
             ];
         }
 
+        // Resolve operation-specific endpoint path & HTTP method (explicit payload -> capabilities_json -> reject unsafe GET /)
+        $path = trim((string)($requestPayload['endpoint_path'] ?? ''));
+        $method = strtoupper(trim((string)($requestPayload['http_method'] ?? '')));
+        if ($path === '') {
+            $caps = is_array($provider['capabilities'] ?? null)
+                ? $provider['capabilities']
+                : (json_decode((string)($provider['capabilities_json'] ?? '{}'), true) ?: []);
+            $opRoutes = is_array($caps['operation_routes'] ?? null) ? $caps['operation_routes'] : [];
+            if (isset($opRoutes[$operation]) && is_array($opRoutes[$operation])) {
+                $path = trim((string)($opRoutes[$operation]['path'] ?? ''));
+                $method = $method ?: strtoupper(trim((string)($opRoutes[$operation]['method'] ?? 'POST')));
+            }
+        }
+        if ($path === '' || $path === '/') {
+            return [
+                'ok' => false,
+                'retryable' => false,
+                'execution_mode' => 'unconfigured',
+                'http_status' => null,
+                'latency_ms' => 1,
+                'normalized_error_code' => 'OPERATION_ENDPOINT_UNCONFIGURED',
+                'message' => "Live execution blocked: no upstream endpoint_path configured for operation '{$operation}'.",
+                'usage_units' => 0.0,
+                'estimated_cost_ngn' => 0.0,
+                'estimated_cost_usd' => 0.0,
+                'data' => ['unconfigured' => true, 'operation' => $operation],
+            ];
+        }
+        if ($method === '') {
+            $method = 'POST';
+        }
+
         // Delegate live execution over safe HTTPS transport
-        $path = trim((string)($requestPayload['endpoint_path'] ?? '/'));
-        $method = strtoupper(trim((string)($requestPayload['http_method'] ?? 'GET')));
-        $httpRes = $this->sendHttpRequest($provider, $credentials, $method, $path, $method === 'GET' ? null : ($requestPayload['payload'] ?? []));
+        $outboundBody = is_array($requestPayload['payload'] ?? null) ? $requestPayload['payload'] : [];
+        $httpRes = $this->sendHttpRequest($effectiveProvider, $effectiveCreds, $method, $path, $method === 'GET' ? null : $outboundBody);
+        $decodedBody = is_array($httpRes['body'] ?? null) ? $httpRes['body'] : [];
+        $innerData = isset($decodedBody['data']) && is_array($decodedBody['data']) ? $decodedBody['data'] : $decodedBody;
+
         if (!$httpRes['ok']) {
             $errCode = $this->normalizeErrorCode($httpRes['http_status'], $httpRes['raw_message']);
+            $upstreamMsg = trim((string)($decodedBody['message'] ?? $decodedBody['error'] ?? $httpRes['raw_message']));
             return [
                 'ok' => false,
                 'retryable' => $this->isRetryableError($httpRes['http_status'], $errCode),
@@ -237,11 +301,54 @@ class CoreProviderBridgeAdapter extends AbstractOutboundAdapter
                 'http_status' => $httpRes['http_status'],
                 'latency_ms' => $httpRes['latency_ms'],
                 'normalized_error_code' => $errCode,
-                'message' => 'Live provider execution failed: ' . $httpRes['raw_message'],
+                'message' => 'Live provider execution failed: ' . mb_substr($upstreamMsg, 0, 200),
                 'usage_units' => 1.0,
                 'estimated_cost_ngn' => 0.0,
                 'estimated_cost_usd' => 0.0,
                 'data' => ['http_status' => $httpRes['http_status']],
+            ];
+        }
+
+        // Extract normalized fulfillment / verification fields honestly — never invent missing values
+        $normalized = [
+            'live' => true,
+            'http_status' => $httpRes['http_status'],
+        ];
+        foreach (['reference', 'transaction_ref', 'tx_ref', 'status', 'match_status', 'full_name', 'first_name', 'last_name', 'token', 'units', 'serial', 'pin', 'verified'] as $field) {
+            if (array_key_exists($field, $innerData) && $innerData[$field] !== null && $innerData[$field] !== '') {
+                $normalized[$field] = $innerData[$field];
+            }
+        }
+        if (isset($normalized['transaction_ref']) && !isset($normalized['reference'])) {
+            $normalized['reference'] = $normalized['transaction_ref'];
+        } elseif (isset($normalized['tx_ref']) && !isset($normalized['reference'])) {
+            $normalized['reference'] = $normalized['tx_ref'];
+        }
+        if (isset($innerData['pins']) && is_array($innerData['pins'])) {
+            $normalized['pins'] = $innerData['pins'];
+        } elseif (isset($innerData['cards']) && is_array($innerData['cards'])) {
+            $normalized['pins'] = $innerData['cards'];
+        }
+        if (!isset($normalized['full_name']) && (!empty($normalized['first_name']) || !empty($normalized['last_name']))) {
+            $normalized['full_name'] = trim(($normalized['first_name'] ?? '') . ' ' . ($normalized['last_name'] ?? ''));
+        }
+        // Treat explicit upstream failure flags inside HTTP 200 JSON honestly
+        $upstreamSuccess = $decodedBody['success'] ?? $innerData['success'] ?? null;
+        $upstreamStatus = strtolower((string)($decodedBody['status'] ?? $innerData['status'] ?? ''));
+        if ($upstreamSuccess === false || in_array($upstreamStatus, ['failed', 'error', 'declined', 'rejected'], true)) {
+            $failMsg = trim((string)($decodedBody['message'] ?? $innerData['message'] ?? 'Provider reported transaction failure.'));
+            return [
+                'ok' => false,
+                'retryable' => false,
+                'execution_mode' => 'live_provider',
+                'http_status' => $httpRes['http_status'],
+                'latency_ms' => $httpRes['latency_ms'],
+                'normalized_error_code' => 'PROVIDER_DECLINED',
+                'message' => mb_substr($failMsg, 0, 200),
+                'usage_units' => 1.0,
+                'estimated_cost_ngn' => 0.0,
+                'estimated_cost_usd' => 0.0,
+                'data' => $normalized,
             ];
         }
 
@@ -256,7 +363,7 @@ class CoreProviderBridgeAdapter extends AbstractOutboundAdapter
             'usage_units' => (float)($requestPayload['usage_units'] ?? 1),
             'estimated_cost_ngn' => round($estNgn, 4),
             'estimated_cost_usd' => round($estUsd, 6),
-            'data' => ['live' => true, 'http_status' => $httpRes['http_status']],
+            'data' => $normalized,
         ];
     }
 }

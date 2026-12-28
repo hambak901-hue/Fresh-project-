@@ -108,8 +108,12 @@ class HacosPublicApiService
             Response::json($health['body'], 200, $health['headers']);
         }
 
-        // 2. Abuse Lockout check per IP BEFORE auth queries
-        self::assertNotAbuseLocked($db, 'ip:' . $ipHash, $requestId);
+        // 2. Abuse Lockout check per IP (or IP + key prefix to avoid blocking shared NAT carriers) BEFORE auth queries
+        $peekKey = self::extractApiKey($request);
+        $abuseKey = ($peekKey !== null && str_starts_with($peekKey, 'hbk_') && strlen($peekKey) >= 12)
+            ? ('ipk:' . $ipHash . ':' . substr(hash('sha256', substr($peekKey, 0, 14)), 0, 12))
+            : ('ip:' . $ipHash);
+        self::assertNotAbuseLocked($db, $abuseKey, $requestId);
 
         // 3. Fail-Closed Master CEO Commercial Gate Check FIRST
         $gate = HacosCommercialService::getAuthorizationGate($db);
@@ -138,7 +142,7 @@ class HacosPublicApiService
         // 4. Reject internal human JWTs; require external hbk_* consumer API key
         $apiKeyRaw = self::extractApiKey($request);
         if ($apiKeyRaw === null || !str_starts_with($apiKeyRaw, 'hbk_')) {
-            self::recordAbuseFailure($db, 'ip:' . $ipHash, 'PUBLIC_API_KEY_REQUIRED');
+            self::recordAbuseFailure($db, $abuseKey, 'PUBLIC_API_KEY_REQUIRED');
             self::logGatewayRequest($db, [
                 'request_id' => $requestId,
                 'http_method' => $method,
@@ -181,7 +185,7 @@ class HacosPublicApiService
         );
 
         if (!$keyRow) {
-            self::recordAbuseFailure($db, 'ip:' . $ipHash, 'INVALID_API_KEY');
+            self::recordAbuseFailure($db, $abuseKey, 'INVALID_API_KEY');
             self::logGatewayRequest($db, [
                 'request_id' => $requestId,
                 'http_method' => $method,
@@ -242,13 +246,22 @@ class HacosPublicApiService
             self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'IP_NOT_ALLOWLISTED', 'Source IP address is not in the authorized API IP allowlist.');
         }
 
-        // 6. Match exposed endpoint STRICTLY from hacos_public_api_endpoints (including /transactions/:reference)
+        // 6. Match exposed endpoint STRICTLY from hacos_public_api_endpoints (including /transactions/:reference and /receipt)
         $routeParams = [];
         $endpoint = $db->fetchOne(
             'SELECT * FROM hacos_public_api_endpoints WHERE http_method = :hm AND path_pattern = :pp LIMIT 1',
             ['hm' => $method, 'pp' => $path]
         );
-        if (!$endpoint && $method === 'GET' && preg_match('#^/api/v1/public/transactions/([A-Za-z0-9._:-]{3,120})$#', $path, $m)) {
+        if (!$endpoint && $method === 'GET' && preg_match('#^/api/v1/public/transactions/([A-Za-z0-9._:-]{3,120})/receipt$#', $path, $m)) {
+            $endpoint = $db->fetchOne(
+                'SELECT * FROM hacos_public_api_endpoints WHERE http_method = "GET" AND path_pattern = "/api/v1/public/transactions/:reference" LIMIT 1'
+            );
+            if ($endpoint) {
+                $endpoint['endpoint_key'] = 'public.transactions.receipt';
+                $endpoint['summary'] = 'Retrieve Transaction Receipt / Slip';
+            }
+            $routeParams['reference'] = $m[1];
+        } elseif (!$endpoint && $method === 'GET' && preg_match('#^/api/v1/public/transactions/([A-Za-z0-9._:-]{3,120})$#', $path, $m)) {
             $endpoint = $db->fetchOne(
                 'SELECT * FROM hacos_public_api_endpoints WHERE http_method = "GET" AND path_pattern = "/api/v1/public/transactions/:reference" LIMIT 1'
             );
@@ -298,10 +311,14 @@ class HacosPublicApiService
             self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'INSUFFICIENT_API_SCOPE', "API key lacks required scope '{$reqScope}'.", $endpointKey);
         }
 
-        // Service allowlist check
+        // Service allowlist check (ignore legacy scope strings mistakenly seeded into allowed_service_codes_json)
         $keyServices = json_decode((string)($keyRow['allowed_service_codes_json'] ?? 'null'), true);
         $acctServices = json_decode((string)($keyRow['acct_services_json'] ?? '[]'), true) ?: [];
-        $effectiveServices = is_array($keyServices) && !empty($keyServices) ? $keyServices : $acctServices;
+        $effectiveServicesRaw = is_array($keyServices) && !empty($keyServices) ? $keyServices : $acctServices;
+        $effectiveServices = array_values(array_filter(
+            array_map('strval', $effectiveServicesRaw),
+            fn(string $code) => $code !== '' && !str_contains($code, ':')
+        ));
         $linkedSvc = trim((string)($endpoint['linked_commercial_service_code'] ?? ''));
         if ($linkedSvc !== '' && !empty($effectiveServices) && !in_array($linkedSvc, $effectiveServices, true)) {
             self::rejectAndLog($db, $startedAt, $requestId, $method, $path, $rawLen, $ipHash, $accountId, $keyId, $appId, $userId, $keyEnv, 403, 'SERVICE_NOT_ALLOWLISTED_FOR_KEY', "Commercial service '{$linkedSvc}' is not allowlisted for this key.", $endpointKey);
@@ -549,7 +566,7 @@ class HacosPublicApiService
             ];
         }
 
-        if ($endpointKey === 'public.transactions.status') {
+        if ($endpointKey === 'public.transactions.status' || $endpointKey === 'public.transactions.receipt') {
             $ref = trim((string)($routeParams['reference'] ?? $request->query('reference', '')));
             if ($ref === '') {
                 return ['ok' => false, 'http_status' => 422, 'error_code' => 'INVALID_INPUT', 'message' => 'Transaction reference is required.'];
@@ -567,6 +584,52 @@ class HacosPublicApiService
             }
             $snap = json_decode((string)($row['response_snapshot_json'] ?? 'null'), true) ?: [];
             unset($snap['execution']['provider_used'], $snap['execution']['failover_used'], $snap['provider_used'], $snap['failover_used']);
+            $txPayload = [
+                'reference' => (string)$row['request_id'],
+                'idempotency_key' => $row['idempotency_key'],
+                'endpoint_key' => $row['endpoint_key'],
+                'environment' => $row['environment'],
+                'billing_mode' => $row['billing_mode'],
+                'sandbox_simulated' => !empty($row['sandbox_simulated']),
+                'status' => $snap['status'] ?? $row['status'],
+                'http_status' => (int)$row['http_status'],
+                'charged_amount_ngn' => (float)$row['charged_amount_ngn'],
+                'wallet_transaction_id' => $row['wallet_transaction_id'],
+                'error_code' => $row['error_code'],
+                'fulfillment' => $snap['fulfillment'] ?? null,
+                'verification' => $snap['verification'] ?? null,
+                'created_at' => $row['created_at'],
+            ];
+            if ($endpointKey === 'public.transactions.receipt') {
+                return [
+                    'ok' => true,
+                    'units_consumed' => 1,
+                    'charged_amount_ngn' => 0.0,
+                    'wallet_transaction_id' => null,
+                    'payload' => [
+                        'success' => true,
+                        'receipt' => [
+                            'receipt_number' => 'RCPT-' . strtoupper(substr(hash('sha256', (string)$row['request_id']), 0, 10)),
+                            'issuer' => 'HAMBAK TECH & SERVICES',
+                            'issued_at' => gmdate('c'),
+                            'transaction_date' => $row['created_at'],
+                            'account_code' => $keyRow['account_code'],
+                            'currency' => 'NGN',
+                            'amount_charged_ngn' => (float)$row['charged_amount_ngn'],
+                            'billing_mode' => $row['billing_mode'],
+                            'sandbox_simulated' => !empty($row['sandbox_simulated']),
+                            'status' => $txPayload['status'],
+                            'service' => $row['endpoint_key'],
+                            'reference' => $txPayload['reference'],
+                            'wallet_transaction_id' => $row['wallet_transaction_id'],
+                            'details' => $txPayload['fulfillment'] ?? $txPayload['verification'] ?? new \stdClass(),
+                            'disclaimer' => !empty($row['sandbox_simulated'])
+                                ? 'SANDBOX RECEIPT — Not a valid proof of live payment or sovereign verification.'
+                                : 'Official API Transaction Receipt.',
+                        ],
+                    ],
+                ];
+            }
             return [
                 'ok' => true,
                 'units_consumed' => 1,
@@ -574,21 +637,7 @@ class HacosPublicApiService
                 'wallet_transaction_id' => null,
                 'payload' => [
                     'success' => true,
-                    'transaction' => [
-                        'reference' => (string)$row['request_id'],
-                        'idempotency_key' => $row['idempotency_key'],
-                        'endpoint_key' => $row['endpoint_key'],
-                        'environment' => $row['environment'],
-                        'billing_mode' => $row['billing_mode'],
-                        'sandbox_simulated' => !empty($row['sandbox_simulated']),
-                        'status' => $snap['status'] ?? $row['status'],
-                        'http_status' => (int)$row['http_status'],
-                        'charged_amount_ngn' => (float)$row['charged_amount_ngn'],
-                        'error_code' => $row['error_code'],
-                        'fulfillment' => $snap['fulfillment'] ?? null,
-                        'verification' => $snap['verification'] ?? null,
-                        'created_at' => $row['created_at'],
-                    ],
+                    'transaction' => $txPayload,
                 ],
             ];
         }
@@ -596,11 +645,20 @@ class HacosPublicApiService
         if ($endpointKey === 'public.telecom.plans') {
             $net = strtoupper(trim((string)$request->query('network', '')));
             $plans = [];
-            $source = 'live_data_plans';
+            $source = 'live_telecom_plans';
             try {
-                $cols = self::getTableColumns($db, 'data_plans');
+                // Query authoritative `telecom_plans` table first, fallback to `data_plans` if absent
+                $table = 'telecom_plans';
+                $cols = self::getTableColumns($db, 'telecom_plans');
+                if (empty($cols)) {
+                    $table = 'data_plans';
+                    $cols = self::getTableColumns($db, 'data_plans');
+                    $source = 'live_data_plans';
+                }
                 if (!empty($cols)) {
-                    $codeCol = in_array('plan_code', $cols, true) ? 'COALESCE(NULLIF(plan_code, ""), id)' : 'id';
+                    $codeCol = in_array('plan_code', $cols, true)
+                        ? 'COALESCE(NULLIF(plan_code, ""), id)'
+                        : (in_array('provider_plan_id', $cols, true) ? 'COALESCE(NULLIF(provider_plan_id, ""), id)' : 'id');
                     $nameCol = in_array('name', $cols, true) ? 'name' : 'id';
                     $netCol = in_array('network', $cols, true) ? 'UPPER(network)' : '"UNKNOWN"';
                     $valCol = in_array('validity', $cols, true) ? 'validity' : '""';
@@ -610,7 +668,7 @@ class HacosPublicApiService
                     $rows = $db->fetchAll(
                         "SELECT {$codeCol} AS plan_code, {$netCol} AS network, {$nameCol} AS name, {$valCol} AS validity,
                                 {$priceCol} AS amount_ngn, {$wsCol} AS ws_internal
-                         FROM data_plans {$activeWhere}
+                         FROM `{$table}` {$activeWhere}
                          ORDER BY network ASC, amount_ngn ASC LIMIT 250"
                     );
                     foreach ($rows as $r) {
@@ -745,11 +803,10 @@ class HacosPublicApiService
 
         // Mutating business capability endpoints
         $chargeAmountNgn = 0.0;
+        $externalCostNgn = 0.0;
         $walletTxId = null;
         $svcCode = (string)($endpoint['linked_commercial_service_code'] ?? '');
-        $svc = $svcCode !== ''
-            ? $db->fetchOne('SELECT * FROM hacos_commercial_services WHERE service_code = :sc LIMIT 1', ['sc' => $svcCode])
-            : null;
+        $outboundKey = (string)($endpoint['outbound_service_code'] ?? '');
 
         // Validate endpoint-specific required inputs
         $validation = self::validateEndpointInput($endpointKey, $body);
@@ -762,17 +819,38 @@ class HacosPublicApiService
             ];
         }
 
+        // Pre-check enabled outbound route BEFORE debiting customer wallet (prevents orphaned debits!)
+        if ($billingMode === 'live_wallet' && in_array($outboundKey, ['airtime', 'data', 'cable', 'electricity', 'exam_pin', 'nin_verify', 'bvn_verify'], true)) {
+            if (!HacosOutboundProviderService::hasEnabledRoute($db, $outboundKey, 'NG', 'live')) {
+                return [
+                    'ok' => false,
+                    'http_status' => 503,
+                    'error_code' => 'OUTBOUND_ROUTE_UNAVAILABLE',
+                    'message' => "Live fulfillment route for '{$outboundKey}' is not enabled or is currently unavailable.",
+                ];
+            }
+        }
+
         $debitRef = null;
+        $pricingResolved = null;
         if ($billingMode === 'live_wallet') {
-            $unitNgn = $svc ? (float)($svc['customer_price_ngn'] ?? 0) : 0.0;
-            $reqAmt = isset($body['amount_ngn']) ? (float)$body['amount_ngn'] : 0.0;
-            $chargeAmountNgn = round(max(0.0, $reqAmt > 0 ? $reqAmt + $unitNgn : $unitNgn), 2);
+            $pricingResolved = self::resolveAuthoritativeCharge($db, $endpointKey, $svcCode, $body);
+            if (empty($pricingResolved['ok'])) {
+                return [
+                    'ok' => false,
+                    'http_status' => (int)($pricingResolved['http_status'] ?? 422),
+                    'error_code' => (string)($pricingResolved['error_code'] ?? 'INVALID_TARIFF_AMOUNT'),
+                    'message' => (string)($pricingResolved['message'] ?? 'Unable to resolve approved developer pricing for this request.'),
+                ];
+            }
+            $chargeAmountNgn = round((float)$pricingResolved['charge_amount_ngn'], 2);
+            $externalCostNgn = round((float)($pricingResolved['external_cost_ngn'] ?? 0.0), 2);
             if ($chargeAmountNgn <= 0) {
                 return [
                     'ok' => false,
                     'http_status' => 422,
                     'error_code' => 'INVALID_TARIFF_AMOUNT',
-                    'message' => 'Configured tariff amount must be greater than zero for live wallet billing.',
+                    'message' => 'Approved developer tariff amount must be greater than zero for live wallet billing.',
                 ];
             }
 
@@ -807,6 +885,7 @@ class HacosPublicApiService
                         'endpoint_key' => $endpointKey,
                         'api_account_id' => $accountId,
                         'request_id' => $requestId,
+                        'pricing_source' => $pricingResolved['source'] ?? 'hacos_developer_api_pricing',
                     ],
                     $idempotencyKey
                 );
@@ -819,10 +898,12 @@ class HacosPublicApiService
                     'message' => $e->getMessage(),
                 ];
             }
+
+            // Record idempotent billing usage ledger row so wallet reconciliation matches
+            self::recordBillingUsageSafe($db, $accountId, $userId, $requestId, $svcCode ?: strtoupper($endpointKey), $chargeAmountNgn, $externalCostNgn, $walletTxId, 'live_wallet');
         }
 
         // Dispatch via Phase P outbound provider service (NO fabricated live responses; zero internal provider leaks!)
-        $outboundKey = (string)($endpoint['outbound_service_code'] ?? '');
         $externalExecutionMeta = ['mode' => $isSandbox ? 'sandbox_simulated' : 'live', 'reference' => $requestId];
         $outOutcome = null;
 
@@ -857,6 +938,7 @@ class HacosPublicApiService
                     'country_code' => 'NG',
                     'mode' => $isSandbox ? 'sandbox_test' : 'live',
                     'idempotency_key' => 'pub_' . $requestId,
+                    'return_errors_only' => true,
                     'payload' => $outPayload,
                 ], $request);
                 if (empty($outOutcome['ok'])) {
@@ -887,6 +969,7 @@ class HacosPublicApiService
                             $idempotencyKey !== null ? ('refund:' . $idempotencyKey) : ('refund:' . $requestId)
                         );
                         $refunded = true;
+                        self::reverseBillingUsageSafe($db, $accountId, $requestId);
                     } catch (Throwable $refundErr) {
                         Security::logPrivateError('PublicApiRefundFailure', $refundErr);
                     }
@@ -923,7 +1006,7 @@ class HacosPublicApiService
             ];
         }
 
-        // Build clean, normalized external payload (ZERO internal provider names, zero wholesale cost, masked PII)
+        // Build clean, normalized external payload (ZERO internal provider names, zero wholesale cost, masked PII, zero fabricated live values)
         $resultPayload = [
             'success' => true,
             'endpoint_key' => $endpointKey,
@@ -978,26 +1061,37 @@ class HacosPublicApiService
             }
         } elseif (in_array($endpointKey, ['public.telecom.airtime', 'public.telecom.data'], true)) {
             $phone = (string)($body['phone'] ?? '');
+            $telRef = $isSandbox
+                ? ('SBX-TEL-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)))
+                : (isset($outData['reference']) ? (string)$outData['reference'] : null);
             $resultPayload['fulfillment'] = [
-                'reference' => (string)($outData['reference'] ?? ('PUB-TEL-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)))),
+                'reference' => $telRef,
                 'network' => strtoupper((string)($body['network'] ?? 'MTN')),
                 'phone_masked' => strlen($phone) >= 7 ? substr($phone, 0, 4) . '****' . substr($phone, -3) : $phone,
                 'plan_code' => $body['plan_code'] ?? null,
-                'face_value_ngn' => (float)($body['amount_ngn'] ?? 0),
+                'face_value_ngn' => $endpointKey === 'public.telecom.data'
+                    ? (float)($pricingResolved['unit_price_ngn'] ?? 0)
+                    : (float)($body['amount_ngn'] ?? 0),
                 'sandbox_simulated' => $isSandbox,
             ];
         } elseif ($endpointKey === 'public.bills.cable') {
             $sc = (string)($body['smartcard_number'] ?? '');
+            $cblRef = $isSandbox
+                ? ('SBX-CBL-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)))
+                : (isset($outData['reference']) ? (string)$outData['reference'] : null);
             $resultPayload['fulfillment'] = [
-                'reference' => (string)($outData['reference'] ?? ('PUB-CBL-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)))),
+                'reference' => $cblRef,
                 'provider' => strtoupper((string)($body['provider'] ?? '')),
                 'smartcard_masked' => strlen($sc) >= 6 ? substr($sc, 0, 3) . '****' . substr($sc, -3) : $sc,
                 'package_code' => (string)($body['package_code'] ?? ''),
                 'sandbox_simulated' => $isSandbox,
             ];
         } elseif ($endpointKey === 'public.bills.electricity') {
+            $elcRef = $isSandbox
+                ? ('SBX-ELC-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)))
+                : (isset($outData['reference']) ? (string)$outData['reference'] : null);
             $resultPayload['fulfillment'] = [
-                'reference' => (string)($outData['reference'] ?? ('PUB-ELC-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)))),
+                'reference' => $elcRef,
                 'disco' => strtoupper((string)($body['disco'] ?? '')),
                 'meter_type' => strtolower((string)($body['meter_type'] ?? 'prepaid')),
                 'token' => $isSandbox ? 'SANDBOX-NO-LIVE-TOKEN' : ($outData['token'] ?? null),
@@ -1006,8 +1100,11 @@ class HacosPublicApiService
             ];
         } elseif ($endpointKey === 'public.education.exam_pin') {
             $qty = max(1, min(10, (int)($body['quantity'] ?? 1)));
+            $eduRef = $isSandbox
+                ? ('SBX-EDU-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)))
+                : (isset($outData['reference']) ? (string)$outData['reference'] : null);
             $resultPayload['fulfillment'] = [
-                'reference' => (string)($outData['reference'] ?? ('PUB-EDU-' . strtoupper(substr(bin2hex(random_bytes(4)), 0, 8)))),
+                'reference' => $eduRef,
                 'exam_body' => strtoupper((string)($body['exam_body'] ?? '')),
                 'quantity' => $qty,
                 'pins' => $isSandbox ? [] : (is_array($outData['pins'] ?? null) ? $outData['pins'] : []),
@@ -1040,6 +1137,191 @@ class HacosPublicApiService
             'wallet_transaction_id' => $walletTxId,
             'payload' => $resultPayload,
         ];
+    }
+
+    /**
+     * Resolve authoritative server-side developer pricing (NEVER trusts caller amount_ngn for fixed SKUs).
+     * Blocks unapproved, paused, or loss-protected below-cost items automatically.
+     *
+     * @return array<string, mixed>
+     */
+    private static function resolveAuthoritativeCharge(Database $db, string $endpointKey, string $svcCode, array $body): array
+    {
+        // Load base service row from separate developer pricing table (or reject if unapproved)
+        $baseRow = $svcCode !== ''
+            ? $db->fetchOne(
+                'SELECT * FROM `hacos_developer_api_pricing` WHERE `service_key` = ? LIMIT 1',
+                [strtoupper($svcCode)]
+            )
+            : null;
+        if ($baseRow && (!empty($baseRow['loss_protected']) || strtolower((string)($baseRow['status'] ?? '')) === 'blocked_loss')) {
+            return ['ok' => false, 'http_status' => 422, 'error_code' => 'PLAN_LOSS_PROTECTED', 'message' => 'This service pricing is held for CEO pricing review.'];
+        }
+        $baseApproved = $baseRow && !empty($baseRow['ceo_approved']) && strtolower((string)($baseRow['status'] ?? '')) === 'approved';
+        $devFee = $baseApproved ? round((float)($baseRow['developer_fee_ngn'] ?? 0), 2) : 0.0;
+        $baseWholesale = $baseRow ? round((float)($baseRow['wholesale_cost_ngn'] ?? 0), 2) : 0.0;
+
+        if ($endpointKey === 'public.telecom.data') {
+            $planCode = strtoupper(trim((string)($body['plan_code'] ?? '')));
+            $planRow = $db->fetchOne(
+                'SELECT * FROM `hacos_developer_api_pricing` WHERE `service_domain` = "data" AND UPPER(`service_key`) = ? LIMIT 1',
+                [$planCode]
+            );
+            if ($planRow) {
+                if (!empty($planRow['loss_protected']) || strtolower((string)$planRow['status']) === 'blocked_loss') {
+                    return ['ok' => false, 'http_status' => 422, 'error_code' => 'PLAN_LOSS_PROTECTED', 'message' => 'Selected data plan is blocked pending CEO pricing review.'];
+                }
+                if (empty($planRow['ceo_approved']) || strtolower((string)$planRow['status']) !== 'approved') {
+                    return ['ok' => false, 'http_status' => 422, 'error_code' => 'DEVELOPER_PRICE_NOT_APPROVED', 'message' => 'Developer API price for this plan awaits CEO approval.'];
+                }
+                $unit = round((float)$planRow['developer_unit_price_ngn'], 2);
+                $fee = round((float)$planRow['developer_fee_ngn'], 2);
+                $ws = round((float)$planRow['wholesale_cost_ngn'], 2);
+                $total = round($unit + $fee, 2);
+                if ($ws > 0 && $total < $ws) {
+                    return ['ok' => false, 'http_status' => 422, 'error_code' => 'PLAN_LOSS_PROTECTED', 'message' => 'Calculated developer price is below wholesale cost safeguard.'];
+                }
+                return ['ok' => true, 'charge_amount_ngn' => $total, 'unit_price_ngn' => $unit, 'external_cost_ngn' => $ws, 'source' => 'hacos_developer_api_pricing'];
+            }
+            return ['ok' => false, 'http_status' => 422, 'error_code' => 'PLAN_UNAVAILABLE', 'message' => "No approved developer API pricing found for data plan '{$planCode}'."];
+        }
+
+        if ($endpointKey === 'public.bills.cable') {
+            $pkgCode = strtoupper(trim((string)($body['package_code'] ?? '')));
+            $pkgRow = $db->fetchOne(
+                'SELECT * FROM `hacos_developer_api_pricing` WHERE `service_domain` = "cable" AND UPPER(`service_key`) = ? LIMIT 1',
+                [$pkgCode]
+            );
+            if ($pkgRow) {
+                if (!empty($pkgRow['loss_protected']) || strtolower((string)$pkgRow['status']) === 'blocked_loss') {
+                    return ['ok' => false, 'http_status' => 422, 'error_code' => 'PLAN_LOSS_PROTECTED', 'message' => 'Selected cable package is blocked pending CEO pricing review.'];
+                }
+                if (empty($pkgRow['ceo_approved']) || strtolower((string)$pkgRow['status']) !== 'approved') {
+                    return ['ok' => false, 'http_status' => 422, 'error_code' => 'DEVELOPER_PRICE_NOT_APPROVED', 'message' => 'Developer API price for this cable package awaits CEO approval.'];
+                }
+                $unit = round((float)$pkgRow['developer_unit_price_ngn'], 2);
+                $fee = round((float)$pkgRow['developer_fee_ngn'], 2);
+                $ws = round((float)$pkgRow['wholesale_cost_ngn'], 2);
+                $total = round($unit + $fee, 2);
+                if ($ws > 0 && $total < $ws) {
+                    return ['ok' => false, 'http_status' => 422, 'error_code' => 'PLAN_LOSS_PROTECTED', 'message' => 'Calculated developer price is below wholesale cost safeguard.'];
+                }
+                return ['ok' => true, 'charge_amount_ngn' => $total, 'unit_price_ngn' => $unit, 'external_cost_ngn' => $ws, 'source' => 'hacos_developer_api_pricing'];
+            }
+            return ['ok' => false, 'http_status' => 422, 'error_code' => 'PACKAGE_UNAVAILABLE', 'message' => "No approved developer API pricing found for cable package '{$pkgCode}'."];
+        }
+
+        if ($endpointKey === 'public.telecom.airtime' || $endpointKey === 'public.bills.electricity') {
+            if (!$baseApproved) {
+                return ['ok' => false, 'http_status' => 422, 'error_code' => 'DEVELOPER_PRICE_NOT_APPROVED', 'message' => 'Base developer API tariff awaits CEO approval before live wallet billing.'];
+            }
+            $face = round((float)($body['amount_ngn'] ?? 0), 2);
+            $minAmt = $endpointKey === 'public.telecom.airtime' ? 50.0 : 500.0;
+            $maxAmt = $endpointKey === 'public.telecom.airtime' ? 50000.0 : 500000.0;
+            if ($face < $minAmt || $face > $maxAmt) {
+                return ['ok' => false, 'http_status' => 422, 'error_code' => 'INVALID_AMOUNT_BOUNDS', 'message' => "amount_ngn must be between {$minAmt} and {$maxAmt}."];
+            }
+            return [
+                'ok' => true,
+                'charge_amount_ngn' => round($face + $devFee, 2),
+                'unit_price_ngn' => $face,
+                'external_cost_ngn' => $face,
+                'source' => 'hacos_developer_api_pricing',
+            ];
+        }
+
+        if ($endpointKey === 'public.education.exam_pin') {
+            $examBody = strtoupper(trim((string)($body['exam_body'] ?? '')));
+            $qty = max(1, min(10, (int)($body['quantity'] ?? 1)));
+            $examRow = $db->fetchOne(
+                'SELECT * FROM `hacos_developer_api_pricing` WHERE `service_domain` = "education" AND UPPER(`service_key`) = ? LIMIT 1',
+                [$examBody]
+            );
+            if (!$examRow || empty($examRow['ceo_approved']) || strtolower((string)$examRow['status']) !== 'approved') {
+                return ['ok' => false, 'http_status' => 422, 'error_code' => 'DEVELOPER_PRICE_NOT_APPROVED', 'message' => "Approved developer pricing for '{$examBody}' exam PIN is not configured."];
+            }
+            $unit = round((float)$examRow['developer_unit_price_ngn'], 2);
+            $fee = round((float)$examRow['developer_fee_ngn'], 2);
+            $ws = round((float)$examRow['wholesale_cost_ngn'], 2);
+            $total = round(($unit + $fee) * $qty, 2);
+            if ($ws > 0 && $total < ($ws * $qty)) {
+                return ['ok' => false, 'http_status' => 422, 'error_code' => 'PLAN_LOSS_PROTECTED', 'message' => 'Exam PIN price is below wholesale cost safeguard.'];
+            }
+            return ['ok' => true, 'charge_amount_ngn' => $total, 'unit_price_ngn' => $unit, 'external_cost_ngn' => round($ws * $qty, 2), 'source' => 'hacos_developer_api_pricing'];
+        }
+
+        // Fixed unit-rate endpoints (NIN / BVN verify)
+        if (!$baseApproved) {
+            return ['ok' => false, 'http_status' => 422, 'error_code' => 'DEVELOPER_PRICE_NOT_APPROVED', 'message' => 'Approved developer API unit price awaits CEO approval before live wallet billing.'];
+        }
+        $unit = round((float)($baseRow['developer_unit_price_ngn'] ?? 0), 2);
+        $total = round($unit + $devFee, 2);
+        if ($baseWholesale > 0 && $total < $baseWholesale) {
+            return ['ok' => false, 'http_status' => 422, 'error_code' => 'PLAN_LOSS_PROTECTED', 'message' => 'Verification price is below wholesale cost safeguard.'];
+        }
+        return ['ok' => true, 'charge_amount_ngn' => $total, 'unit_price_ngn' => $unit, 'external_cost_ngn' => $baseWholesale, 'source' => 'hacos_developer_api_pricing'];
+    }
+
+    private static function recordBillingUsageSafe(
+        Database $db,
+        string $accountId,
+        string $userId,
+        string $requestId,
+        string $serviceCode,
+        float $chargedNgn,
+        float $externalCostNgn,
+        ?string $walletTxId,
+        string $billingMode
+    ): void {
+        try {
+            $periodKey = gmdate('Y-m');
+            $existing = $db->fetchOne(
+                'SELECT id FROM `hacos_billing_usage_records` WHERE `api_account_id` = ? AND `source_request_id` = ? LIMIT 1',
+                [$accountId, $requestId]
+            );
+            if ($existing) {
+                return;
+            }
+            $internalCost = 2.50;
+            $margin = round($chargedNgn - $externalCostNgn - $internalCost, 2);
+            $id = 'hbur_' . bin2hex(random_bytes(6));
+            $db->execute(
+                'INSERT INTO `hacos_billing_usage_records`
+                 (`id`, `api_account_id`, `user_id`, `source_request_id`, `service_code`, `period_key`, `units_consumed`,
+                  `covered_by_allowance`, `billing_mode`, `external_provider_cost_ngn`, `internal_operational_cost_ngn`,
+                  `gross_list_price_ngn`, `discount_amount_ngn`, `net_billable_ngn`, `gross_margin_ngn`, `wallet_transaction_id`, `reconciliation_status`)
+                 VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?, ?, ?, ?, 0.00, ?, ?, ?, "settled")',
+                [$id, $accountId, $userId, $requestId, $serviceCode, $periodKey, $billingMode, $externalCostNgn, $internalCost, $chargedNgn, $chargedNgn, $margin, $walletTxId]
+            );
+            $sub = $db->fetchOne(
+                'SELECT id, requests_consumed, included_requests_snapshot FROM `hacos_commercial_subscriptions` WHERE `api_account_id` = ? AND `period_key` = ? AND `status` = "active" LIMIT 1',
+                [$accountId, $periodKey]
+            );
+            if ($sub) {
+                $nextConsumed = ((int)$sub['requests_consumed']) + 1;
+                $nextOverage = max(0, $nextConsumed - (int)$sub['included_requests_snapshot']);
+                $db->execute(
+                    'UPDATE `hacos_commercial_subscriptions` SET `requests_consumed` = ?, `overage_requests` = ? WHERE `id` = ?',
+                    [$nextConsumed, $nextOverage, $sub['id']]
+                );
+            }
+        } catch (Throwable $e) {
+            Security::logPrivateError('PublicApiBillingUsageRecord', $e);
+        }
+    }
+
+    private static function reverseBillingUsageSafe(Database $db, string $accountId, string $requestId): void
+    {
+        try {
+            $db->execute(
+                'UPDATE `hacos_billing_usage_records`
+                 SET `net_billable_ngn` = 0.00, `gross_margin_ngn` = 0.00, `reconciliation_status` = "refunded"
+                 WHERE `api_account_id` = ? AND `source_request_id` = ?',
+                [$accountId, $requestId]
+            );
+        } catch (Throwable $e) {
+            Security::logPrivateError('PublicApiBillingUsageReverse', $e);
+        }
     }
 
     /** @param array<string, mixed> $payload */
@@ -1155,9 +1437,11 @@ class HacosPublicApiService
                     r.endpoint_key, r.http_method, r.request_path, r.environment, r.billing_mode,
                     r.sandbox_simulated, r.status, r.http_status, r.latency_ms, r.request_bytes, r.error_code,
                     r.units_consumed, r.charged_amount_ngn, r.wallet_transaction_id, r.created_at,
-                    a.account_code, u.email AS customer_email
+                    a.account_code, u.email AS customer_email,
+                    k.key_prefix, k.secret_masked, k.key_label
              FROM hacos_public_api_requests r
              LEFT JOIN hacos_customer_api_accounts a ON a.id = r.api_account_id
+             LEFT JOIN hacos_customer_api_keys k ON k.id = r.api_key_id
              LEFT JOIN users u ON u.id = r.user_id
              ORDER BY r.created_at DESC
              LIMIT 100'
@@ -1192,6 +1476,245 @@ class HacosPublicApiService
             'abuse_counters' => $abuse,
             'valid_scopes' => self::VALID_SCOPES,
         ];
+    }
+
+    /**
+     * Paginated, searchable, filterable individual API Request Logs for Admin Governance (zero secrets/PII).
+     */
+    public static function listAdminRequests(Database $db, array $ctx, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.commercial.view', $db, $request);
+
+        $page = max(1, (int)$request->query('page', 1));
+        $limit = max(10, min(100, (int)$request->query('limit', 25)));
+        $offset = ($page - 1) * $limit;
+
+        $where = [];
+        $params = [];
+
+        $q = trim((string)$request->query('q', ''));
+        if ($q !== '') {
+            $like = '%' . $q . '%';
+            $where[] = '(r.request_id LIKE ? OR r.idempotency_key LIKE ? OR r.wallet_transaction_id LIKE ? OR a.account_code LIKE ? OR u.email LIKE ? OR r.request_path LIKE ? OR r.error_code LIKE ? OR k.key_prefix LIKE ?)';
+            array_push($params, $like, $like, $like, $like, $like, $like, $like, $like);
+        }
+        foreach (['status' => 'r.status', 'environment' => 'r.environment', 'billing_mode' => 'r.billing_mode', 'endpoint_key' => 'r.endpoint_key', 'http_method' => 'r.http_method', 'error_code' => 'r.error_code'] as $qp => $col) {
+            $val = trim((string)$request->query($qp, ''));
+            if ($val !== '') {
+                $where[] = "{$col} = ?";
+                $params[] = $val;
+            }
+        }
+        $dateFrom = trim((string)$request->query('date_from', ''));
+        if ($dateFrom !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) {
+            $where[] = 'r.created_at >= ?';
+            $params[] = $dateFrom . ' 00:00:00';
+        }
+        $dateTo = trim((string)$request->query('date_to', ''));
+        if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
+            $where[] = 'r.created_at <= ?';
+            $params[] = $dateTo . ' 23:59:59';
+        }
+
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+        $countRow = $db->fetchOne(
+            "SELECT COUNT(*) AS cnt
+             FROM hacos_public_api_requests r
+             LEFT JOIN hacos_customer_api_accounts a ON a.id = r.api_account_id
+             LEFT JOIN hacos_customer_api_keys k ON k.id = r.api_key_id
+             LEFT JOIN users u ON u.id = r.user_id
+             {$whereSql}",
+            $params
+        );
+        $total = (int)($countRow['cnt'] ?? 0);
+
+        $rows = $db->fetchAll(
+            "SELECT r.id, r.request_id, r.idempotency_key, r.api_account_id, r.api_key_id, r.app_id, r.user_id,
+                    r.endpoint_key, r.http_method, r.request_path, r.environment, r.billing_mode,
+                    r.sandbox_simulated, r.status, r.http_status, r.latency_ms, r.request_bytes, r.error_code,
+                    r.units_consumed, r.charged_amount_ngn, r.wallet_transaction_id, r.created_at,
+                    a.account_code, u.email AS customer_email, u.full_name AS customer_name,
+                    app.app_code, app.app_name,
+                    k.key_prefix, k.secret_masked, k.key_label
+             FROM hacos_public_api_requests r
+             LEFT JOIN hacos_customer_api_accounts a ON a.id = r.api_account_id
+             LEFT JOIN hacos_customer_api_keys k ON k.id = r.api_key_id
+             LEFT JOIN hacos_public_api_apps app ON app.id = r.app_id
+             LEFT JOIN users u ON u.id = r.user_id
+             {$whereSql}
+             ORDER BY r.created_at DESC
+             LIMIT {$limit} OFFSET {$offset}",
+            $params
+        );
+        foreach ($rows as &$rq) {
+            $rq['sandbox_simulated'] = (bool)$rq['sandbox_simulated'];
+            $rq['http_status'] = (int)$rq['http_status'];
+            $rq['latency_ms'] = (int)$rq['latency_ms'];
+            $rq['request_bytes'] = (int)$rq['request_bytes'];
+            $rq['units_consumed'] = (int)$rq['units_consumed'];
+            $rq['charged_amount_ngn'] = (float)$rq['charged_amount_ngn'];
+        }
+        unset($rq);
+
+        return [
+            'requests' => $rows,
+            'pagination' => [
+                'page' => $page,
+                'limit' => $limit,
+                'total' => $total,
+                'total_pages' => max(1, (int)ceil($total / $limit)),
+            ],
+        ];
+    }
+
+    /**
+     * Single API Request inspection record including masked response snapshot & linked webhook deliveries.
+     */
+    public static function getAdminRequestDetail(Database $db, array $ctx, string $idOrRequestId, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.commercial.view', $db, $request);
+
+        $row = $db->fetchOne(
+            'SELECT r.*, a.account_code, a.plan_tier, u.email AS customer_email, u.full_name AS customer_name,
+                    app.app_code, app.app_name, k.key_prefix, k.secret_masked, k.key_label, k.environment AS key_environment
+             FROM hacos_public_api_requests r
+             LEFT JOIN hacos_customer_api_accounts a ON a.id = r.api_account_id
+             LEFT JOIN hacos_customer_api_keys k ON k.id = r.api_key_id
+             LEFT JOIN hacos_public_api_apps app ON app.id = r.app_id
+             LEFT JOIN users u ON u.id = r.user_id
+             WHERE r.id = ? OR r.request_id = ?
+             LIMIT 1',
+            [$idOrRequestId, $idOrRequestId]
+        );
+        if (!$row) {
+            Response::notFound('API request record not found.');
+        }
+
+        $row['sandbox_simulated'] = (bool)$row['sandbox_simulated'];
+        $row['http_status'] = (int)$row['http_status'];
+        $row['latency_ms'] = (int)$row['latency_ms'];
+        $row['request_bytes'] = (int)$row['request_bytes'];
+        $row['units_consumed'] = (int)$row['units_consumed'];
+        $row['charged_amount_ngn'] = (float)$row['charged_amount_ngn'];
+        $snap = json_decode((string)($row['response_snapshot_json'] ?? 'null'), true);
+        $row['response_snapshot'] = is_array($snap) ? $snap : null;
+        unset($row['response_snapshot_json']);
+
+        $deliveries = [];
+        try {
+            $deliveries = $db->fetchAll(
+                'SELECT d.id, d.webhook_id, d.event_type, d.status, d.http_status, d.attempt_count, d.max_attempts,
+                        d.latency_ms, d.last_error, d.next_retry_at, d.delivered_at, d.created_at, w.webhook_url
+                 FROM hacos_developer_webhook_deliveries d
+                 LEFT JOIN hacos_developer_webhooks w ON w.id = d.webhook_id
+                 WHERE d.request_id = ?
+                 ORDER BY d.created_at DESC
+                 LIMIT 20',
+                [(string)$row['request_id']]
+            );
+        } catch (Throwable) {
+        }
+
+        $walletTx = null;
+        if (!empty($row['wallet_transaction_id'])) {
+            try {
+                $walletTx = $db->fetchOne(
+                    'SELECT id, reference, type, category, amount, status, created_at FROM transactions WHERE id = ? LIMIT 1',
+                    [(string)$row['wallet_transaction_id']]
+                );
+            } catch (Throwable) {
+            }
+        }
+
+        return [
+            'request' => $row,
+            'wallet_transaction' => $walletTx,
+            'webhook_deliveries' => $deliveries,
+        ];
+    }
+
+    /**
+     * Admin view of all developer webhooks and delivery logs (secrets strictly masked).
+     */
+    public static function listAdminWebhooksAndDeliveries(Database $db, array $ctx, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.commercial.view', $db, $request);
+
+        $filters = [
+            'status' => trim((string)$request->query('status', '')),
+            'environment' => trim((string)$request->query('environment', '')),
+            'event_type' => trim((string)$request->query('event_type', '')),
+            'q' => trim((string)$request->query('q', '')),
+        ];
+
+        return [
+            'webhooks' => HacosWebhookService::listAllWebhooksForAdmin($db, $filters, 100),
+            'deliveries' => HacosWebhookService::listAllDeliveriesForAdmin($db, $filters, 100),
+        ];
+    }
+
+    public static function retryAdminWebhookDelivery(Database $db, array $ctx, string $deliveryId, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.commercial.manage', $db, $request);
+
+        $res = HacosWebhookService::retryDelivery($db, $deliveryId, null);
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            'HACOS_ADMIN_WEBHOOK_DELIVERY_RETRY',
+            'developer_webhook_delivery',
+            $deliveryId,
+            ['ok' => !empty($res['ok']), 'status' => $res['delivery']['status'] ?? null],
+            !empty($res['ok']) ? 'success' : 'failed',
+            $request
+        );
+        return $res;
+    }
+
+    public static function processDueAdminWebhookRetries(Database $db, array $ctx, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.commercial.manage', $db, $request);
+
+        $res = HacosWebhookService::processDueRetries($db, 50);
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            'HACOS_ADMIN_WEBHOOK_RETRIES_PROCESSED',
+            'developer_webhook_delivery',
+            'batch',
+            $res,
+            'success',
+            $request
+        );
+        return $res;
+    }
+
+    public static function clearAbuseCounter(Database $db, array $ctx, string $counterId, Request $request): array
+    {
+        HacosFoundationService::ensureInitialized($db);
+        HacosPermissionService::requirePermission($ctx, 'hacos.commercial.manage', $db, $request);
+
+        $existing = $db->fetchOne('SELECT id, subject_key, failure_count, blocked_until FROM hacos_public_api_abuse_counters WHERE id = ? LIMIT 1', [$counterId]);
+        if (!$existing) {
+            Response::notFound('Abuse counter entry not found.');
+        }
+        $db->execute('DELETE FROM hacos_public_api_abuse_counters WHERE id = ?', [$counterId]);
+        HacosFoundationService::appendAuditEvent(
+            $db,
+            $ctx['user'],
+            'HACOS_PUBLIC_API_ABUSE_UNLOCKED',
+            'public_api_abuse_counter',
+            $counterId,
+            ['prior_failure_count' => (int)($existing['failure_count'] ?? 0)],
+            'success',
+            $request
+        );
+        return ['cleared' => true, 'id' => $counterId];
     }
 
     public static function savePublicApp(Database $db, array $ctx, array $payload, Request $request, ?string $id = null): array

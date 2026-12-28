@@ -350,17 +350,19 @@ try {
         $kbSyncSummary = ['status' => 'error', 'error' => mb_substr($e->getMessage(), 0, 140)];
     }
 
-    // Autonomous Phases 3, 4 & 5: ensure monthly schedule, refresh stale reconciliation, run CS autopilot & proactive monitor
+    // Autonomous Phases 3, 4 & 5: ensure all 13 department schedules, refresh stale reconciliation, run CS autopilot & proactive monitor
     $monitorCtx = \HambakTech\Services\Hacos\HacosProactiveMonitorService::buildWorkerContext();
     $monthlyScheduleCreated = \HambakTech\Services\Hacos\HacosProactiveMonitorService::ensureMonthlyOpsSchedule($db);
+    $deptSchedulesCreated = \HambakTech\Services\Hacos\HacosProactiveMonitorService::ensureAllDepartmentSchedules($db);
     $reconRefresh = \HambakTech\Services\Hacos\HacosProactiveMonitorService::runScheduledReconciliationIfStale($db, $monitorCtx, $req, 20);
     $csAutopilot = \HambakTech\Services\Hacos\HacosProactiveMonitorService::runCustomerServiceAutopilot($db, $monitorCtx, $req, 5);
     $proactiveMonitor = \HambakTech\Services\Hacos\HacosProactiveMonitorService::runProactiveMonitoring($db, HAMBAKTECH_ROOT);
+    $slaEscalations = \HambakTech\Services\Hacos\HacosProactiveMonitorService::escalateOverdueAlertTasks($db);
 
     // Background continuation for queued long-running agent tasks (capped safely per cron tick)
     $queuedAgentSummary = null;
     try {
-        $queuedAgentSummary = \HambakTech\Services\Hacos\HacosAgentOrchestratorService::processQueuedAgentTasks($db, $monitorCtx, $req, 2, 45, 30);
+        $queuedAgentSummary = \HambakTech\Services\Hacos\HacosAgentOrchestratorService::processQueuedAgentTasks($db, $monitorCtx, $req, 5, 45, 30);
     } catch (Throwable $e) {
         $queuedAgentSummary = ['status' => 'error', 'error' => mb_substr($e->getMessage(), 0, 140)];
     }
@@ -375,8 +377,8 @@ try {
         $deterministicSweep = ['status' => 'error', 'error' => mb_substr($e->getMessage(), 0, 140)];
     }
 
-    // Always-on 24/7 website/API/error-log watchdog, internal DEV auto-triage, 75-AI-staff online pulse,
-    // safe self-healing, and Chief of Staff dual-channel reporting (chat + CEO email + in-app)
+    // Always-on 24/7 website/API/error-log watchdog, internal DEV auto-triage, truthful workforce pulse,
+    // independently verified safe self-healing, and Chief of Staff dual-channel reporting (chat + CEO email + in-app)
     $watchdogSummary = null;
     try {
         $watchdogSummary = \HambakTech\Services\Hacos\HacosAutonomousWatchdogService::runWatchdogCycle($db, $monitorCtx, $req, HAMBAKTECH_ROOT, false);
@@ -396,14 +398,16 @@ try {
         'schedules_dead_lettered' => $schedulesDeadLettered,
         'tasks_unlocked' => $tasksUnlocked,
         'monthly_schedule_created' => $monthlyScheduleCreated,
+        'dept_schedules_created' => $deptSchedulesCreated,
         'reconciliation_refresh' => $reconRefresh,
         'cs_autopilot' => $csAutopilot,
         'proactive_monitor' => $proactiveMonitor,
+        'sla_escalations' => $slaEscalations,
         'deterministic_sweep' => $deterministicSweep,
         'autonomous_watchdog' => $watchdogSummary,
         'knowledge_autosync' => $kbSyncSummary,
         'queued_agent_tasks' => $queuedAgentSummary,
-        'processed' => $schedulesExecuted + $tasksUnlocked + (int)($csAutopilot['triaged'] ?? 0) + (int)($proactiveMonitor['alerts_opened'] ?? 0) + (int)($deterministicSweep['ai_runs_logged'] ?? 0) + (int)(is_array($watchdogSummary['auto_fixes'] ?? null) ? (($watchdogSummary['auto_fixes']['stale_runs_reconciled'] ?? 0) + ($watchdogSummary['auto_fixes']['stale_tasks_reclaimed'] ?? 0)) : 0),
+        'processed' => $schedulesExecuted + $tasksUnlocked + (int)($csAutopilot['triaged'] ?? 0) + (int)($proactiveMonitor['alerts_opened'] ?? 0) + (int)($slaEscalations['escalated'] ?? 0) + (int)($deterministicSweep['ai_runs_logged'] ?? 0) + (int)(is_array($watchdogSummary['auto_fixes'] ?? null) ? (($watchdogSummary['auto_fixes']['stale_runs_reconciled'] ?? 0) + ($watchdogSummary['auto_fixes']['stale_tasks_reclaimed'] ?? 0)) : 0),
         'completed_at_utc' => gmdate('c'),
     ];
     try {

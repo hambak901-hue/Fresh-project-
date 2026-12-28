@@ -2654,7 +2654,22 @@ export const api = {
     roles: import('../types').RoleCatalogItem[];
     configs: Record<string, import('../types').RoleDashboardConfigRecord>;
   }> {
-    return request('/api/admin/dashboard-configs');
+    const res = await request<any>('/api/admin/dashboard-configs');
+    const rawConfigs = res?.configs;
+    const normalizedMap: Record<string, import('../types').RoleDashboardConfigRecord> = {};
+    if (Array.isArray(rawConfigs)) {
+      for (const item of rawConfigs) {
+        if (item && typeof item === 'object' && item.dashboard_key) {
+          normalizedMap[String(item.dashboard_key)] = item;
+        }
+      }
+    } else if (rawConfigs && typeof rawConfigs === 'object') {
+      Object.assign(normalizedMap, rawConfigs);
+    }
+    return {
+      ...res,
+      configs: normalizedMap,
+    };
   },
 
   async saveAdminDashboardDraft(
@@ -2664,6 +2679,7 @@ export const api = {
     success: boolean;
     message: string;
     record: import('../types').RoleDashboardConfigRecord;
+    configs?: Record<string, import('../types').RoleDashboardConfigRecord>;
   }> {
     return request(`/api/admin/dashboard-configs/${encodeURIComponent(dashboardKey)}`, {
       method: 'PUT',
@@ -2678,10 +2694,37 @@ export const api = {
     success: boolean;
     message: string;
     record: import('../types').RoleDashboardConfigRecord;
+    configs?: Record<string, import('../types').RoleDashboardConfigRecord>;
   }> {
     return request(`/api/admin/dashboard-configs/${encodeURIComponent(dashboardKey)}/publish`, {
       method: 'POST',
       body: JSON.stringify(config || {}),
+    });
+  },
+
+  async discardAdminDashboardDraft(
+    dashboardKey: string
+  ): Promise<{
+    success: boolean;
+    message: string;
+    record: import('../types').RoleDashboardConfigRecord;
+    configs?: Record<string, import('../types').RoleDashboardConfigRecord>;
+  }> {
+    return request(`/api/admin/dashboard-configs/${encodeURIComponent(dashboardKey)}/discard-draft`, {
+      method: 'POST',
+    });
+  },
+
+  async resetAdminDashboardDefault(
+    dashboardKey: string
+  ): Promise<{
+    success: boolean;
+    message: string;
+    record: import('../types').RoleDashboardConfigRecord;
+    configs?: Record<string, import('../types').RoleDashboardConfigRecord>;
+  }> {
+    return request(`/api/admin/dashboard-configs/${encodeURIComponent(dashboardKey)}/reset-default`, {
+      method: 'POST',
     });
   },
 
@@ -9239,7 +9282,7 @@ export const api = {
     return request('/api/developer-portal/webhooks');
   },
   async createDeveloperWebhook(payload: {
-    target_url: string;
+    webhook_url: string;
     description?: string;
     subscribed_events: string[];
     environment?: 'sandbox' | 'production';
@@ -9252,7 +9295,7 @@ export const api = {
   },
   async updateDeveloperWebhook(
     id: string,
-    payload: { target_url?: string; subscribed_events?: string[]; status?: string }
+    payload: { webhook_url?: string; subscribed_events?: string[]; status?: string }
   ): Promise<any> {
     return request(`/api/developer-portal/webhooks/${encodeURIComponent(id)}`, {
       method: 'PUT',

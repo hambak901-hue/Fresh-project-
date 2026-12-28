@@ -44,18 +44,81 @@ final class HacosDevPortalService
             'SELECT * FROM `hacos_public_api_endpoints` WHERE `is_runware_derived` = 0 ORDER BY `service_category` ASC, `path_pattern` ASC'
         );
 
+        $errorRef = ['$ref' => '#/components/schemas/ErrorResponse'];
+        $errorResponses = static function (array $codes) use ($errorRef): array {
+            $map = [];
+            foreach ($codes as $code => $desc) {
+                $map[(string)$code] = [
+                    'description' => $desc,
+                    'content' => ['application/json' => ['schema' => $errorRef]],
+                ];
+            }
+            return $map;
+        };
+
         $paths = [];
         foreach ($rows as $row) {
             $method = strtolower((string)($row['http_method'] ?? 'get'));
-            $path = (string)($row['path_pattern'] ?? '');
-            if ($path === '') {
+            $rawPath = (string)($row['path_pattern'] ?? '');
+            if ($rawPath === '') {
                 continue;
             }
+            $endpointKey = (string)$row['endpoint_key'];
+            $openApiPath = str_replace(':reference', '{reference}', $rawPath);
+
+            $responses = array_merge(
+                [
+                    '200' => [
+                        'description' => 'Successful response with X-Request-Id correlation header.',
+                        'content' => [
+                            'application/json' => [
+                                'schema' => self::responseSchemaForEndpoint($endpointKey),
+                            ],
+                        ],
+                    ],
+                ],
+                $errorResponses([
+                    401 => 'Missing, invalid, revoked, or expired hbk_* API key.',
+                    403 => 'Gateway disabled by CEO gate, missing scope, IP blocked, environment mismatch, or live billing disabled.',
+                    413 => 'Request payload exceeded max_payload_bytes.',
+                    422 => 'Validation error, missing Idempotency-Key on POST, or pricing safeguard rejection.',
+                    429 => 'Rate limit, daily/monthly quota, spend cap, or abuse lockout exceeded.',
+                ])
+            );
+            if ($rawPath === '/api/v1/public/health') {
+                $responses = [
+                    '200' => [
+                        'description' => 'Gateway health and coarse commercialization gate posture.',
+                        'content' => ['application/json' => ['schema' => self::responseSchemaForEndpoint($endpointKey)]],
+                    ],
+                ];
+            } elseif ($rawPath === '/api/v1/public/transactions/:reference') {
+                $responses['404'] = [
+                    'description' => 'Transaction not found for this API account.',
+                    'content' => ['application/json' => ['schema' => $errorRef]],
+                ];
+            } elseif ($method === 'post') {
+                $responses['409'] = [
+                    'description' => 'Idempotency-Key was previously used with a different endpoint or payload.',
+                    'content' => ['application/json' => ['schema' => $errorRef]],
+                ];
+                $responses['502'] = [
+                    'description' => 'Fulfillment failed. Live wallet charges are automatically refunded when debited.',
+                    'content' => ['application/json' => ['schema' => $errorRef]],
+                ];
+                $responses['503'] = [
+                    'description' => 'Live outbound fulfillment route is not enabled or currently unavailable.',
+                    'content' => ['application/json' => ['schema' => $errorRef]],
+                ];
+            }
+
             $op = [
-                'operationId' => str_replace('.', '_', (string)$row['endpoint_key']),
+                'operationId' => str_replace('.', '_', $endpointKey),
                 'summary' => (string)$row['summary'],
+                'description' => (string)($row['description'] ?? $row['summary']),
                 'tags' => [ucfirst((string)$row['service_category'])],
-                'x-endpoint-key' => (string)$row['endpoint_key'],
+                'x-endpoint-key' => $endpointKey,
+                'x-route-pattern' => $rawPath,
                 'x-required-scope' => (string)$row['required_scope'],
                 'x-enabled' => ((int)($row['is_enabled'] ?? 0)) === 1,
                 'x-requires-wallet-billing' => ((int)($row['requires_wallet_billing'] ?? 0)) === 1,
@@ -63,55 +126,98 @@ final class HacosDevPortalService
                 'x-production-supported' => ((int)($row['production_supported'] ?? 0)) === 1,
                 'x-rate-limit-rpm' => (int)($row['rate_limit_rpm'] ?? 30),
                 'x-max-payload-bytes' => (int)($row['max_payload_bytes'] ?? 65536),
-                'security' => $path === '/api/v1/public/health'
+                'x-processing-mode' => $method === 'post' ? 'synchronous_adapter' : 'instant_read',
+                'security' => $rawPath === '/api/v1/public/health'
                     ? []
                     : [['ApiKeyHeader' => []], ['BearerApiKey' => []]],
-                'responses' => [
-                    '200' => ['description' => 'Successful response with X-Request-Id correlation header.'],
-                    '401' => ['description' => 'Missing, invalid, revoked, or expired hbk_* API key.'],
-                    '403' => ['description' => 'Gateway disabled by CEO gate, missing scope, IP blocked, or billing disabled.'],
-                    '413' => ['description' => 'Request payload exceeded max_payload_bytes.'],
-                    '422' => ['description' => 'Validation error or missing Idempotency-Key on POST.'],
-                    '429' => ['description' => 'Rate limit, quota, or abuse lockout exceeded.'],
-                ],
+                'responses' => $responses,
             ];
+
             if ($method === 'post') {
                 $op['parameters'] = [[
                     'name' => 'Idempotency-Key',
                     'in' => 'header',
                     'required' => true,
-                    'schema' => ['type' => 'string', 'maxLength' => 120],
-                    'description' => 'Unique idempotency key for safe retries.',
+                    'schema' => ['type' => 'string', 'minLength' => 1, 'maxLength' => 120],
+                    'description' => 'Unique client-generated key (max 120 chars) for safe retries. Can also be supplied as body.idempotency_key.',
                 ]];
                 $op['requestBody'] = [
                     'required' => true,
-                    'content' => ['application/json' => ['schema' => self::schemaForEndpoint((string)$row['endpoint_key'])]],
+                    'content' => ['application/json' => ['schema' => self::schemaForEndpoint($endpointKey)]],
                 ];
             }
-            if ($path === '/api/v1/public/transactions/:reference') {
+            if ($rawPath === '/api/v1/public/transactions/:reference') {
                 $op['parameters'] = [[
                     'name' => 'reference',
                     'in' => 'path',
                     'required' => true,
-                    'schema' => ['type' => 'string'],
-                    'description' => 'Request ID or Idempotency-Key belonging to your API account.',
+                    'schema' => ['type' => 'string', 'pattern' => '^[A-Za-z0-9._:-]{3,120}$'],
+                    'description' => 'Request ID (preq_*) or Idempotency-Key belonging to your API account.',
                 ]];
-            } elseif ($path === '/api/v1/public/telecom/plans') {
-                $op['parameters'] = [['name' => 'network', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string', 'enum' => ['MTN', 'AIRTEL', 'GLO', '9MOBILE']]]];
-            } elseif ($path === '/api/v1/public/cable/packages') {
-                $op['parameters'] = [['name' => 'provider', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string', 'enum' => ['DSTV', 'GOTV', 'STARTIMES']]]];
-            } elseif ($path === '/api/v1/public/pricing') {
-                $op['parameters'] = [['name' => 'domain', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string']]];
+            } elseif ($rawPath === '/api/v1/public/telecom/plans') {
+                $op['parameters'] = [['name' => 'network', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string', 'enum' => ['MTN', 'AIRTEL', 'GLO', '9MOBILE']], 'description' => 'Optional network filter.']];
+            } elseif ($rawPath === '/api/v1/public/cable/packages') {
+                $op['parameters'] = [['name' => 'provider', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string', 'enum' => ['DSTV', 'GOTV', 'STARTIMES']], 'description' => 'Optional cable TV provider filter.']];
+            } elseif ($rawPath === '/api/v1/public/pricing') {
+                $op['parameters'] = [['name' => 'domain', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string'], 'description' => 'Optional service domain filter (e.g. airtime, data, cable, electricity, education, identity).']];
+            } elseif ($rawPath === '/api/v1/public/services') {
+                $op['parameters'] = [['name' => 'category', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string'], 'description' => 'Optional service category filter (e.g. telecom, cable, bills, education, identity, printing).']];
             }
-            $paths[$path][$method] = $op;
+            $paths[$openApiPath][$method] = $op;
         }
+
+        // Tenant-isolated receipt / slip retrieval companion endpoint
+        $paths['/api/v1/public/transactions/{reference}/receipt']['get'] = [
+            'operationId' => 'public_transactions_receipt',
+            'summary' => 'Retrieve Transaction Receipt / Slip JSON',
+            'description' => 'Returns a structured JSON receipt for a completed or sandbox-simulated transaction owned by your API account. Internal provider names and wholesale costs are never exposed.',
+            'tags' => ['Transactions'],
+            'x-endpoint-key' => 'public.transactions.receipt',
+            'x-route-pattern' => '/api/v1/public/transactions/:reference/receipt',
+            'x-required-scope' => 'account:read',
+            'x-enabled' => true,
+            'x-requires-wallet-billing' => false,
+            'x-sandbox-supported' => true,
+            'x-production-supported' => true,
+            'x-rate-limit-rpm' => 60,
+            'x-max-payload-bytes' => 8192,
+            'x-processing-mode' => 'instant_read',
+            'security' => [['ApiKeyHeader' => []], ['BearerApiKey' => []]],
+            'parameters' => [[
+                'name' => 'reference',
+                'in' => 'path',
+                'required' => true,
+                'schema' => ['type' => 'string', 'pattern' => '^[A-Za-z0-9._:-]{3,120}$'],
+                'description' => 'Request ID (preq_*) or Idempotency-Key belonging to your API account.',
+            ]],
+            'responses' => array_merge(
+                [
+                    '200' => [
+                        'description' => 'Structured receipt/slip JSON without internal provider details.',
+                        'content' => ['application/json' => ['schema' => self::responseSchemaForEndpoint('public.transactions.receipt')]],
+                    ],
+                ],
+                $errorResponses([
+                    401 => 'Missing, invalid, revoked, or expired hbk_* API key.',
+                    403 => 'Gateway disabled by CEO gate, missing scope, or IP blocked.',
+                    404 => 'Transaction not found for this API account.',
+                    429 => 'Rate limit or quota exceeded.',
+                ])
+            ),
+        ];
 
         return [
             'openapi' => '3.1.0',
             'info' => [
-                'title' => 'HambakTech Public API Gateway',
-                'version' => '1.1.0',
-                'description' => 'Official consumer API specification driven directly from live approved endpoints. Includes telecom, cable TV, electricity, exam PINs, masked NIN/BVN verification, printing catalog, transaction status, separate developer pricing, and HMAC-SHA256 outbound webhooks. Live access and billing remain governed by CEO commercialization gates.',
+                'title' => 'HAMBAK TECH Public API Gateway',
+                'version' => '1.2.0',
+                'summary' => 'Developer API for telecom, bills, exam PINs, masked NIN/BVN verification, printing catalog, transactions, pricing, and signed webhooks.',
+                'description' => 'Official consumer API specification driven directly from live approved endpoints. Includes telecom, cable TV, electricity, exam PINs, masked NIN/BVN verification, printing catalog, transaction status & receipts, separate developer pricing, and HMAC-SHA256 outbound webhooks. Live access and billing remain governed by CEO commercialization gates.',
+                'contact' => [
+                    'name' => 'HAMBAK TECH & SERVICES Developer Support',
+                    'email' => 'support@hambaktech.com.ng',
+                    'url' => 'https://hambaktech.com.ng',
+                ],
             ],
             'x-governance' => [
                 'gateway_enabled' => ((int)($gate['customer_api_access_enabled'] ?? 0)) === 1,
@@ -119,28 +225,98 @@ final class HacosDevPortalService
                 'runware_standalone_blocked' => ((int)($gate['runware_standalone_api_blocked'] ?? 1)) === 1,
             ],
             'servers' => [
-                ['url' => '/', 'description' => 'Current Environment (Sandbox / Production isolated by hbk_test_* vs hbk_live_*)'],
+                ['url' => 'https://hambaktech.com.ng', 'description' => 'Production Gateway (Sandbox / Production isolated by hbk_test_* vs hbk_live_*)'],
+                ['url' => '/', 'description' => 'Current Origin'],
             ],
             'components' => [
                 'securitySchemes' => [
-                    'ApiKeyHeader' => ['type' => 'apiKey', 'in' => 'header', 'name' => 'X-Api-Key'],
-                    'BearerApiKey' => ['type' => 'http', 'scheme' => 'bearer', 'bearerFormat' => 'hbk_*'],
+                    'ApiKeyHeader' => ['type' => 'apiKey', 'in' => 'header', 'name' => 'X-Api-Key', 'description' => 'Recommended header carrying your hbk_test_* or hbk_live_* API key.'],
+                    'BearerApiKey' => ['type' => 'http', 'scheme' => 'bearer', 'bearerFormat' => 'hbk_*', 'description' => 'Alternative Authorization: Bearer hbk_* header.'],
                 ],
                 'schemas' => [
                     'ErrorResponse' => [
                         'type' => 'object',
+                        'required' => ['success', 'status', 'code', 'message', 'request_id', 'timestamp'],
                         'properties' => [
-                            'success' => ['type' => 'boolean', 'example' => false],
-                            'code' => ['type' => 'string', 'example' => 'PUBLIC_API_DISABLED'],
+                            'success' => ['type' => 'boolean', 'const' => false],
+                            'status' => ['type' => 'string', 'const' => 'error'],
+                            'code' => ['type' => 'string', 'examples' => ['PUBLIC_API_DISABLED', 'INVALID_INPUT', 'IDEMPOTENCY_CONFLICT']],
                             'message' => ['type' => 'string'],
-                            'request_id' => ['type' => 'string'],
+                            'retry_after_seconds' => ['type' => 'integer', 'description' => 'Present on API_AUTH_ABUSE_LOCKOUT (429) responses.'],
+                            'request_id' => ['type' => 'string', 'examples' => ['preq_0123456789abcdef']],
                             'timestamp' => ['type' => 'string', 'format' => 'date-time'],
+                        ],
+                    ],
+                    'FulfillmentResponse' => [
+                        'type' => 'object',
+                        'required' => ['success', 'endpoint_key', 'status', 'environment', 'billing_mode', 'charged_amount_ngn', 'request_id', 'idempotent_replay'],
+                        'properties' => [
+                            'success' => ['type' => 'boolean', 'const' => true],
+                            'endpoint_key' => ['type' => 'string'],
+                            'status' => ['type' => 'string', 'enum' => ['sandbox_simulated', 'completed']],
+                            'environment' => ['type' => 'string', 'enum' => ['sandbox', 'production']],
+                            'billing_mode' => ['type' => 'string', 'enum' => ['sandbox_dry_run', 'live_wallet']],
+                            'charged_amount_ngn' => ['type' => 'number'],
+                            'wallet_transaction_id' => ['type' => ['string', 'null']],
+                            'execution' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'mode' => ['type' => 'string', 'enum' => ['sandbox_simulated', 'live']],
+                                    'reference' => ['type' => 'string'],
+                                ],
+                            ],
+                            'fulfillment' => ['type' => 'object'],
+                            'verification' => ['type' => 'object'],
+                            'request_id' => ['type' => 'string'],
+                            'idempotent_replay' => ['type' => 'boolean'],
+                        ],
+                    ],
+                    'HealthResponse' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'success' => ['type' => 'boolean'],
+                            'status' => ['type' => 'string', 'const' => 'ok'],
+                            'version' => ['type' => 'string', 'const' => 'v1'],
+                            'request_id' => ['type' => 'string'],
+                            'gateway_access' => ['type' => 'string', 'enum' => ['enabled', 'disabled_by_ceo_gate']],
+                            'live_billing' => ['type' => 'string', 'enum' => ['enabled', 'disabled_by_ceo_gate']],
+                            'exposed_endpoints_count' => ['type' => 'integer'],
+                            'timestamp' => ['type' => 'string', 'format' => 'date-time'],
+                        ],
+                    ],
+                    'ReceiptResponse' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'success' => ['type' => 'boolean'],
+                            'receipt' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'receipt_number' => ['type' => 'string', 'examples' => ['RCPT-A1B2C3D4E5']],
+                                    'issuer' => ['type' => 'string', 'const' => 'HAMBAK TECH & SERVICES'],
+                                    'issued_at' => ['type' => 'string', 'format' => 'date-time'],
+                                    'transaction_date' => ['type' => 'string'],
+                                    'account_code' => ['type' => 'string'],
+                                    'currency' => ['type' => 'string', 'const' => 'NGN'],
+                                    'amount_charged_ngn' => ['type' => 'number'],
+                                    'billing_mode' => ['type' => 'string'],
+                                    'sandbox_simulated' => ['type' => 'boolean'],
+                                    'status' => ['type' => 'string'],
+                                    'service' => ['type' => 'string'],
+                                    'reference' => ['type' => 'string'],
+                                    'wallet_transaction_id' => ['type' => ['string', 'null']],
+                                    'details' => ['type' => 'object'],
+                                    'disclaimer' => ['type' => 'string'],
+                                ],
+                            ],
+                            'request_id' => ['type' => 'string'],
+                            'idempotent_replay' => ['type' => 'boolean'],
                         ],
                     ],
                     'WebhookEvent' => [
                         'type' => 'object',
+                        'required' => ['event_id', 'event_type', 'environment', 'request_id', 'timestamp', 'data'],
                         'properties' => [
-                            'event_id' => ['type' => 'string', 'example' => 'evt_abc123'],
+                            'event_id' => ['type' => 'string', 'examples' => ['evt_abc123def456']],
                             'event_type' => ['type' => 'string', 'enum' => HacosWebhookService::VALID_EVENTS],
                             'environment' => ['type' => 'string', 'enum' => ['sandbox', 'production']],
                             'request_id' => ['type' => 'string'],
@@ -153,11 +329,38 @@ final class HacosDevPortalService
             'x-webhooks' => [
                 'signature_header' => 'X-Hambak-Signature',
                 'signature_format' => 't=<unix_timestamp>,v1=<hmac_sha256(signing_secret, timestamp + "." + raw_body)>',
+                'additional_headers' => ['X-Hambak-Event', 'X-Hambak-Event-Id', 'X-Hambak-Idempotency-Key'],
                 'events' => HacosWebhookService::VALID_EVENTS,
-                'security' => 'HTTPS required; private/loopback/metadata IPs blocked; idempotent retries up to 5 attempts.',
+                'retry_schedule_seconds' => [30, 120, 600, 3600],
+                'max_attempts' => 5,
+                'security' => 'HTTPS required; private/loopback/link-local/metadata IPs blocked; signing secrets encrypted with AES-256-GCM at rest.',
             ],
             'paths' => $paths,
         ];
+    }
+
+    /** @return array<string, mixed> */
+    private static function responseSchemaForEndpoint(string $endpointKey): array
+    {
+        return match ($endpointKey) {
+            'public.health' => ['$ref' => '#/components/schemas/HealthResponse'],
+            'public.transactions.receipt' => ['$ref' => '#/components/schemas/ReceiptResponse'],
+            'public.telecom.airtime',
+            'public.telecom.data',
+            'public.bills.cable',
+            'public.bills.electricity',
+            'public.education.exam_pin',
+            'public.identity.nin_verify',
+            'public.identity.bvn_verify' => ['$ref' => '#/components/schemas/FulfillmentResponse'],
+            default => [
+                'type' => 'object',
+                'properties' => [
+                    'success' => ['type' => 'boolean', 'const' => true],
+                    'request_id' => ['type' => 'string'],
+                    'idempotent_replay' => ['type' => 'boolean'],
+                ],
+            ],
+        };
     }
 
     /** @return array<string, mixed> */
@@ -168,60 +371,74 @@ final class HacosDevPortalService
                 'type' => 'object',
                 'required' => ['network', 'phone', 'amount_ngn'],
                 'properties' => [
-                    'network' => ['type' => 'string', 'example' => 'MTN'],
-                    'phone' => ['type' => 'string', 'example' => '08030000000'],
-                    'amount_ngn' => ['type' => 'number', 'minimum' => 50, 'example' => 200],
+                    'network' => ['type' => 'string', 'description' => 'Mobile network code (e.g. MTN, AIRTEL, GLO, 9MOBILE).', 'examples' => ['MTN']],
+                    'phone' => ['type' => 'string', 'description' => 'Recipient Nigerian mobile number.', 'examples' => ['08012345678']],
+                    'amount_ngn' => ['type' => 'number', 'minimum' => 50, 'maximum' => 50000, 'description' => 'Face value in NGN (50 to 50,000).', 'examples' => [200]],
+                    'billing_mode' => ['type' => 'string', 'enum' => ['sandbox_dry_run', 'live_wallet'], 'description' => 'Defaults to sandbox_dry_run for hbk_test_* keys and live_wallet for hbk_live_* keys.'],
+                    'idempotency_key' => ['type' => 'string', 'maxLength' => 120, 'description' => 'Optional body fallback for the Idempotency-Key header.'],
                 ],
             ],
             'public.telecom.data' => [
                 'type' => 'object',
                 'required' => ['network', 'phone', 'plan_code'],
                 'properties' => [
-                    'network' => ['type' => 'string', 'example' => 'MTN'],
-                    'phone' => ['type' => 'string', 'example' => '08030000000'],
-                    'plan_code' => ['type' => 'string', 'example' => 'MTN-1GB-SME'],
+                    'network' => ['type' => 'string', 'examples' => ['MTN']],
+                    'phone' => ['type' => 'string', 'examples' => ['08012345678']],
+                    'plan_code' => ['type' => 'string', 'description' => 'Plan code from GET /api/v1/public/telecom/plans.', 'examples' => ['MTN-1GB-30D']],
+                    'billing_mode' => ['type' => 'string', 'enum' => ['sandbox_dry_run', 'live_wallet']],
+                    'idempotency_key' => ['type' => 'string', 'maxLength' => 120],
                 ],
             ],
             'public.bills.electricity' => [
                 'type' => 'object',
                 'required' => ['disco', 'meter_number', 'amount_ngn'],
                 'properties' => [
-                    'disco' => ['type' => 'string', 'example' => 'IKEDC'],
-                    'meter_number' => ['type' => 'string', 'example' => '45012345678'],
-                    'meter_type' => ['type' => 'string', 'enum' => ['prepaid', 'postpaid'], 'example' => 'prepaid'],
-                    'amount_ngn' => ['type' => 'number', 'minimum' => 500, 'example' => 2000],
+                    'disco' => ['type' => 'string', 'description' => 'Electricity distribution company code (e.g. IKEDC, EKEDC, AEDC, IBEDC, KEDCO).', 'examples' => ['IKEDC']],
+                    'meter_number' => ['type' => 'string', 'examples' => ['45012345678']],
+                    'meter_type' => ['type' => 'string', 'enum' => ['prepaid', 'postpaid'], 'default' => 'prepaid', 'examples' => ['prepaid']],
+                    'amount_ngn' => ['type' => 'number', 'minimum' => 500, 'maximum' => 500000, 'description' => 'Amount in NGN (500 to 500,000).', 'examples' => [2000]],
+                    'billing_mode' => ['type' => 'string', 'enum' => ['sandbox_dry_run', 'live_wallet']],
+                    'idempotency_key' => ['type' => 'string', 'maxLength' => 120],
                 ],
             ],
             'public.bills.cable' => [
                 'type' => 'object',
                 'required' => ['provider', 'smartcard_number', 'package_code'],
                 'properties' => [
-                    'provider' => ['type' => 'string', 'enum' => ['DSTV', 'GOTV', 'STARTIMES'], 'example' => 'DSTV'],
-                    'smartcard_number' => ['type' => 'string', 'example' => '1234567890'],
-                    'package_code' => ['type' => 'string', 'example' => 'DSTV-COMPACT'],
-                    'phone' => ['type' => 'string', 'example' => '08030000000'],
+                    'provider' => ['type' => 'string', 'enum' => ['DSTV', 'GOTV', 'STARTIMES'], 'examples' => ['DSTV']],
+                    'smartcard_number' => ['type' => 'string', 'examples' => ['1234567890']],
+                    'package_code' => ['type' => 'string', 'description' => 'Package code from GET /api/v1/public/cable/packages.', 'examples' => ['DSTV-COMPACT']],
+                    'phone' => ['type' => 'string', 'description' => 'Optional customer phone number for notifications.', 'examples' => ['08012345678']],
+                    'billing_mode' => ['type' => 'string', 'enum' => ['sandbox_dry_run', 'live_wallet']],
+                    'idempotency_key' => ['type' => 'string', 'maxLength' => 120],
                 ],
             ],
             'public.education.exam_pin' => [
                 'type' => 'object',
                 'required' => ['exam_body', 'quantity'],
                 'properties' => [
-                    'exam_body' => ['type' => 'string', 'enum' => ['WAEC', 'NECO', 'JAMB'], 'example' => 'NECO'],
-                    'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 10, 'example' => 1],
+                    'exam_body' => ['type' => 'string', 'enum' => ['WAEC', 'NECO', 'JAMB'], 'examples' => ['NECO']],
+                    'quantity' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 10, 'description' => 'Number of exam PINs to purchase (1 to 10).', 'examples' => [1]],
+                    'billing_mode' => ['type' => 'string', 'enum' => ['sandbox_dry_run', 'live_wallet']],
+                    'idempotency_key' => ['type' => 'string', 'maxLength' => 120],
                 ],
             ],
             'public.identity.nin_verify' => [
                 'type' => 'object',
                 'required' => ['nin'],
                 'properties' => [
-                    'nin' => ['type' => 'string', 'pattern' => '^[0-9]{11}$', 'example' => '12345678901'],
+                    'nin' => ['type' => 'string', 'pattern' => '^[0-9]{11}$', 'description' => '11-digit National Identification Number.', 'examples' => ['12345678901']],
+                    'billing_mode' => ['type' => 'string', 'enum' => ['sandbox_dry_run', 'live_wallet']],
+                    'idempotency_key' => ['type' => 'string', 'maxLength' => 120],
                 ],
             ],
             'public.identity.bvn_verify' => [
                 'type' => 'object',
                 'required' => ['bvn'],
                 'properties' => [
-                    'bvn' => ['type' => 'string', 'pattern' => '^[0-9]{11}$', 'example' => '22345678901'],
+                    'bvn' => ['type' => 'string', 'pattern' => '^[0-9]{11}$', 'description' => '11-digit Bank Verification Number.', 'examples' => ['22345678901']],
+                    'billing_mode' => ['type' => 'string', 'enum' => ['sandbox_dry_run', 'live_wallet']],
+                    'idempotency_key' => ['type' => 'string', 'maxLength' => 120],
                 ],
             ],
             default => ['type' => 'object'],
@@ -377,7 +594,7 @@ final class HacosDevPortalService
             $db->execute(
                 'INSERT INTO `hacos_customer_api_accounts` (`id`, `user_id`, `account_code`, `plan_tier`, `allowed_service_codes_json`, `rpm_limit`, `daily_request_limit`, `monthly_request_limit`, `monthly_spend_cap_ngn`, `status`)
                  VALUES (?, ?, ?, "developer", ?, 30, 500, 10000, 50000.00, "active")',
-                [$acctId, $userId, $acctCode, json_encode(['public:read', 'catalog:read', 'account:read', 'telecom:read', 'printing:read'])]
+                [$acctId, $userId, $acctCode, json_encode([])]
             );
             $acct = $db->fetchOne('SELECT * FROM `hacos_customer_api_accounts` WHERE `id` = ? LIMIT 1', [$acctId]);
             $db->execute('UPDATE `hacos_developer_portal_profiles` SET `api_account_id` = ? WHERE `user_id` = ?', [$acctId, $userId]);

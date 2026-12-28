@@ -138,6 +138,10 @@ const AdminNinBvnOperationsSection = lazyRetry(
   'AdminNinBvnOperationsSection'
 );
 const HacosWorkspace = lazyRetry(() => import('../../pages/admin/hacos/HacosWorkspace'), 'HacosWorkspace');
+const DeveloperApiManagementPage = lazyRetry(
+  () => import('../../pages/admin/DeveloperApiManagementPage'),
+  'DeveloperApiManagementPage'
+);
 
 interface SuperAdminDashboardProps {
   onSwitchToCustomerPortal: () => void;
@@ -230,7 +234,8 @@ export type AdminTabKey =
   | 'hacos_commercial'
   | 'hacos_developer'
   | 'hacos_settings'
-  | 'hacos_audit';
+  | 'hacos_audit'
+  | 'developer_api_mgmt';
 
 interface AdminNavItem {
   id: AdminTabKey;
@@ -411,6 +416,10 @@ function resolveConfiguredConsoleTab(defaultTab?: string): AdminTabKey | null {
     hacos_developer_workforce: 'hacos_developer',
     hacos_settings: 'hacos_settings',
     hacos_audit: 'hacos_audit',
+    developer_api: 'developer_api_mgmt',
+    developer_api_mgmt: 'developer_api_mgmt',
+    developer_api_management: 'developer_api_mgmt',
+    public_api_admin: 'developer_api_mgmt',
   };
   return map[raw] || null;
 }
@@ -467,6 +476,7 @@ const CONSOLE_TAB_MODULE_MAP: Record<string, string> = {
   hacos_developer: 'hacos',
   hacos_settings: 'hacos',
   hacos_audit: 'hacos',
+  developer_api_mgmt: 'hacos',
 };
 
 const CONSOLE_TAB_REQUIRED_PERMS: Record<string, string[]> = {
@@ -537,6 +547,7 @@ const CONSOLE_TAB_REQUIRED_PERMS: Record<string, string[]> = {
   hacos_developer: ['hacos.developer.view', 'hacos.developer.audit', 'hacos.developer.execute', 'hacos.developer.escalate', 'hacos.role.developer', 'hacos.audit.read'],
   hacos_settings: ['hacos.settings.view'],
   hacos_audit: ['hacos.audit.read'],
+  developer_api_mgmt: ['hacos.commercial.view', 'hacos.commercial.manage', 'hacos.audit.read'],
 };
 
 function isConsoleTabAllowedInConfig(
@@ -1400,6 +1411,7 @@ export function SuperAdminDashboard({
         { id: 'hacos_budgets', label: 'AI Budgets & Usage', icon: Wallet, badge: 'Phase E', permissionsAny: ['hacos.budgets.view', 'hacos.budgets.manage', 'hacos.usage.view', 'hacos.audit.read'] },
         { id: 'hacos_knowledge', label: 'Knowledge Repository', icon: BookOpen, badge: 'Phase H', permissionsAny: ['hacos.knowledge.view', 'hacos.knowledge.read', 'hacos.knowledge.write', 'hacos.knowledge.publish', 'hacos.knowledge.manage', 'hacos.audit.read'] },
         { id: 'hacos_commercial', label: 'Commercial AI & Billing', icon: Store, badge: 'Phase F/G', permissionsAny: ['hacos.commercial.view', 'hacos.commercial.manage', 'hacos.audit.read'] },
+        { id: 'developer_api_mgmt', label: 'Developer API Management', icon: KeyRound, badge: 'Unified', permissionsAny: ['hacos.commercial.view', 'hacos.commercial.manage', 'hacos.audit.read'] },
         { id: 'hacos_developer', label: 'Developer Workforce', icon: Terminal, badge: 'Phase G', permissionsAny: ['hacos.developer.view', 'hacos.developer.audit', 'hacos.developer.execute', 'hacos.developer.escalate', 'hacos.role.developer', 'hacos.audit.read'] },
         { id: 'hacos_settings', label: 'HACOS Settings & Flags', icon: Sliders, permission: 'hacos.settings.view' },
         { id: 'hacos_audit', label: 'HACOS Audit Ledger', icon: ShieldCheck, permission: 'hacos.audit.read' },
@@ -1759,6 +1771,8 @@ export function SuperAdminDashboard({
                   onSelectModule={mod => handleSelectTab(`acc_${mod}` as AdminTabKey)}
                 />
               )}
+
+              {safeActiveTab === 'developer_api_mgmt' && <DeveloperApiManagementPage />}
 
               {safeActiveTab.startsWith('hacos_') && (
                 <HacosWorkspace

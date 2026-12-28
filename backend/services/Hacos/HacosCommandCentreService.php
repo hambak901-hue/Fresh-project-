@@ -1686,18 +1686,46 @@ class HacosCommandCentreService
             'SELECT alert_code, severity, title FROM hacos_executive_alerts WHERE status = "open" ORDER BY FIELD(severity,"critical","high","warning","info"), created_at DESC LIMIT 10'
         );
         $openTasksCnt = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status IN ("open","in_progress","blocked","escalated")');
+        $overdueTasksCnt = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status NOT IN ("completed","cancelled") AND due_at IS NOT NULL AND due_at < NOW()');
         $pendingApprovalsCnt = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status = "pending"');
         $totalUsers = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM users');
+        $registeredAiCnt = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_ai_employees WHERE status = "active"');
+        $executed24hCnt = self::safeScalarInt($db, 'SELECT COUNT(DISTINCT ai_employee_id) AS cnt FROM hacos_ai_task_runs WHERE created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)');
+        $idleAiCnt = max(0, $registeredAiCnt - $executed24hCnt);
+        $neverAssignedCnt = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_ai_employees e WHERE e.status = "active" AND NOT EXISTS (SELECT 1 FROM hacos_department_tasks t WHERE t.assigned_ai_employee_id = e.id)');
+        $healthyLlmCnt = self::safeScalarInt($db, 'SELECT COUNT(*) AS cnt FROM hacos_ai_providers p LEFT JOIN hacos_ai_provider_circuits c ON c.provider_id = p.id WHERE p.status = "active" AND p.health_status = "healthy" AND LOWER(COALESCE(c.circuit_state, "closed")) = "closed" AND UPPER(COALESCE(c.last_error_code, "")) NOT IN ("AI_INSUFFICIENT_CREDITS","AI_SPENDING_LIMIT_REACHED","AI_INVALID_PROJECT_CONFIG")');
+        $execMode = $healthyLlmCnt > 0 ? 'llm_plus_deterministic_online' : 'deterministic_non_llm_online';
 
         $verifiedFacts = [
             ['domain' => 'platform', 'metric' => 'registered_users', 'value' => (string)$totalUsers, 'observed_at' => $nowIso],
             ['domain' => 'governance', 'metric' => 'reports_submitted', 'value' => sprintf('%d / %d', count($submittedMap), count($activeDepts)), 'observed_at' => $nowIso],
+            ['domain' => 'workforce', 'metric' => 'ai_execution_mode', 'value' => $execMode, 'observed_at' => $nowIso],
+            ['domain' => 'workforce', 'metric' => 'ai_executed_last_24h', 'value' => sprintf('%d / %d', $executed24hCnt, $registeredAiCnt), 'observed_at' => $nowIso],
+            ['domain' => 'workforce', 'metric' => 'ai_idle_over_24h', 'value' => (string)$idleAiCnt, 'observed_at' => $nowIso],
+            ['domain' => 'workforce', 'metric' => 'ai_never_assigned_task', 'value' => (string)$neverAssignedCnt, 'observed_at' => $nowIso],
             ['domain' => 'tasks', 'metric' => 'active_or_escalated_tasks', 'value' => (string)$openTasksCnt, 'observed_at' => $nowIso],
+            ['domain' => 'tasks', 'metric' => 'overdue_department_tasks', 'value' => (string)$overdueTasksCnt, 'observed_at' => $nowIso],
             ['domain' => 'approvals', 'metric' => 'pending_approvals', 'value' => (string)$pendingApprovalsCnt, 'observed_at' => $nowIso],
             ['domain' => 'alerts', 'metric' => 'open_executive_alerts', 'value' => (string)count($alerts), 'observed_at' => $nowIso],
         ];
 
         $recommendedActions = [];
+        if ($overdueTasksCnt > 0) {
+            $recommendedActions[] = [
+                'priority' => 'high',
+                'department_code' => 'EXEC',
+                'action' => "Escalate and clear {$overdueTasksCnt} overdue department task(s).",
+                'requires_approval' => false,
+            ];
+        }
+        if ($healthyLlmCnt === 0) {
+            $recommendedActions[] = [
+                'priority' => 'high',
+                'department_code' => 'TECH',
+                'action' => 'No billable LLM provider circuit is closed; operating in deterministic_non_llm_online mode until provider credits are restored.',
+                'requires_approval' => true,
+            ];
+        }
         foreach ($missingReports as $mr) {
             $recommendedActions[] = [
                 'priority' => 'medium',
@@ -1716,14 +1744,20 @@ class HacosCommandCentreService
         }
 
         $summary = sprintf(
-            'Executive %s Brief (%s, %s): %d of %d active departments reported (%d missing). %d open tasks, %d pending approvals, and %d open executive alert(s) recorded.',
+            'Executive %s Brief (%s, %s, mode=%s): %d of %d active departments reported (%d missing). Workforce execution: %d/%d AI staff ran in the last 24h (%d idle >24h, %d never assigned a task). %d open tasks (%d overdue), %d pending approvals, and %d open executive alert(s).',
             ucfirst($periodType),
             $periodLabel,
             $country,
+            $execMode,
             count($submittedMap),
             count($activeDepts),
             count($missingReports),
+            $executed24hCnt,
+            $registeredAiCnt,
+            $idleAiCnt,
+            $neverAssignedCnt,
             $openTasksCnt,
+            $overdueTasksCnt,
             $pendingApprovalsCnt,
             count($alerts)
         );

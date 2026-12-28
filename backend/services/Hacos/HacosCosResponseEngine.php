@@ -2291,7 +2291,7 @@ class HacosCosResponseEngine
         if (preg_match('/(?<![\p{L}\p{N}])(all\s+(?:dashboards?|menus?|submenus?|modules?|portals?|pages?)|(?:dashboard|menu|submenu|portal|platform)\s+(?:audit|inventory|list|index|map|structure)|what\s+(?:dashboards?|menus?|modules?|portals?)\s+(?:exist|do\s+we\s+have)|hidden\s+(?:pages?|menus?|modules?)|every\s+dashboard)(?![\p{L}\p{N}])/iu', $prompt)) {
             $dashRows = [];
             try {
-                $dashRows = $db->fetchAll('SELECT dashboard_key, is_enabled FROM role_dashboard_configs ORDER BY dashboard_key ASC');
+                $dashRows = $db->fetchAll('SELECT dashboard_key, category, has_unpublished_changes FROM role_dashboard_configs ORDER BY dashboard_key ASC');
             } catch (Throwable) {
             }
             $dashCount = count($dashRows);

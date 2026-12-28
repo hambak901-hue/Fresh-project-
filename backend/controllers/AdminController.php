@@ -6757,7 +6757,7 @@ class AdminController
             $defaults = [
                 ['nin', 'nin', 'NIN Services', 'NIMC & BVN Sovereign Identity Verification Engine', 'ShieldCheck', 'active', 1, null, 1],
                 ['telecom', 'telecom', 'Telecommunications', 'High-speed automated SME data & airtime top-up', 'Smartphone', 'active', 1, null, 2],
-                ['wallet', 'wallet', 'My Wallet', 'Instant funding via Card, USSD, Moniepoint & Ledger History', 'Wallet', 'active', 1, null, 3],
+                ['wallet', 'wallet', 'My Wallet', 'Instant funding via Paystack, dedicated virtual account & ledger history', 'Wallet', 'active', 1, null, 3],
                 ['store', 'store', 'Commercial Hardware Store', 'Certified biometric scanners, POS terminals and thermal printers', 'ShoppingBag', 'active', 1, 'Hardware devices catalogue open for pre-orders.', 4],
                 ['digital', 'digital', 'Digital Services', 'Cable TV renewal, electricity token vending and scratch cards', 'Tv', 'active', 1, null, 5],
                 ['academy', 'academy', 'Digital Training Academy', 'Practical ICT, design, data analysis & software development training courses', 'GraduationCap', 'active', 1, 'Online admissions and student ID verification available.', 6],
@@ -6786,39 +6786,137 @@ class AdminController
 
     public function updateDashboardModule(Request $request, array $params): void
     {
-        Auth::requirePermission($request, 'settings');
-        $id = $params['id'] ?? '';
+        $actor = Auth::requirePermission($request, 'settings');
+        $id = trim((string)($params['id'] ?? ''));
         $body = $request->getBody();
 
+        $existing = $this->db->fetchOne(
+            'SELECT * FROM dashboard_modules WHERE id = :id OR module_key = :id2 LIMIT 1',
+            ['id' => $id, 'id2' => $id]
+        );
+        if (!$existing) {
+            Response::error('Dashboard module not found.', 404);
+            return;
+        }
+
+        $nextName = array_key_exists('name', $body) && is_string($body['name']) && trim($body['name']) !== ''
+            ? mb_substr(trim($body['name']), 0, 120)
+            : (string)$existing['name'];
+        $nextDesc = array_key_exists('description', $body) && is_string($body['description'])
+            ? mb_substr(trim($body['description']), 0, 300)
+            : (string)($existing['description'] ?? '');
+        $nextIcon = array_key_exists('icon', $body) && is_string($body['icon']) && trim($body['icon']) !== ''
+            ? mb_substr(trim($body['icon']), 0, 60)
+            : (string)($existing['icon'] ?? 'Layers');
+        $nextStatus = (string)($existing['status'] ?? 'active');
+        if (array_key_exists('status', $body) && $body['status'] !== null) {
+            $candStatus = strtolower(trim((string)$body['status']));
+            if (!in_array($candStatus, ['active', 'coming_soon', 'disabled'], true)) {
+                Response::error('Invalid module status. Use active, coming_soon, or disabled.', 422);
+                return;
+            }
+            $nextStatus = $candStatus;
+        }
+        $nextVisible = array_key_exists('visible', $body)
+            ? (filter_var($body['visible'], FILTER_VALIDATE_BOOLEAN) ? 1 : 0)
+            : (int)($existing['is_visible'] ?? 1);
+        $nextComingSoon = array_key_exists('coming_soon_message', $body)
+            ? (trim((string)($body['coming_soon_message'] ?? '')) !== '' ? mb_substr(trim((string)$body['coming_soon_message']), 0, 300) : null)
+            : ($existing['coming_soon_message'] ?? null);
+        $nextOrder = array_key_exists('order', $body) && $body['order'] !== null
+            ? max(1, (int)$body['order'])
+            : (int)($existing['display_order'] ?? 1);
+
         $this->db->execute(
-            'UPDATE dashboard_modules 
-             SET name = COALESCE(:name, name),
-                 description = COALESCE(:desc, description),
-                 icon = COALESCE(:icon, icon),
-                 status = COALESCE(:st, status),
-                 is_visible = CASE WHEN :vis IS NOT NULL THEN :vis2 ELSE is_visible END,
-                 coming_soon_message = COALESCE(:cs, coming_soon_message),
-                 display_order = COALESCE(:ord, display_order)
+            'UPDATE dashboard_modules
+             SET name = :name,
+                 description = :desc,
+                 icon = :icon,
+                 status = :st,
+                 is_visible = :vis,
+                 coming_soon_message = :cs,
+                 display_order = :ord
              WHERE id = :id OR module_key = :id2',
             [
-                'name' => $body['name'] ?? null,
-                'desc' => $body['description'] ?? null,
-                'icon' => $body['icon'] ?? null,
-                'st' => $body['status'] ?? null,
-                'vis' => isset($body['visible']) ? ($body['visible'] ? 1 : 0) : null,
-                'vis2' => isset($body['visible']) ? ($body['visible'] ? 1 : 0) : null,
-                'cs' => $body['coming_soon_message'] ?? null,
-                'ord' => isset($body['order']) ? (int)$body['order'] : null,
-                'id' => $id,
-                'id2' => $id,
+                'name' => $nextName,
+                'desc' => $nextDesc,
+                'icon' => $nextIcon,
+                'st' => $nextStatus,
+                'vis' => $nextVisible,
+                'cs' => $nextComingSoon,
+                'ord' => $nextOrder,
+                'id' => $existing['id'],
+                'id2' => $existing['module_key'],
             ]
         );
 
-        $row = $this->db->fetchOne('SELECT * FROM dashboard_modules WHERE id = :id OR module_key = :id2', ['id' => $id, 'id2' => $id]);
+        // Keep authoritative Customer Portal config aligned when legacy module is edited
+        $moduleKey = (string)($existing['module_key'] ?? $id);
+        try {
+            $custCfg = DashboardConfigService::getConfig($this->db, 'customer', 'published');
+            $changed = false;
+            foreach ($custCfg['modules'] as &$cm) {
+                if (($cm['id'] ?? '') === $moduleKey) {
+                    $cm['label'] = $nextName;
+                    $cm['description'] = $nextDesc;
+                    $cm['status'] = $nextStatus;
+                    $cm['visible'] = (bool)$nextVisible;
+                    if ($nextComingSoon !== null) {
+                        $cm['coming_soon_message'] = $nextComingSoon;
+                    } else {
+                        unset($cm['coming_soon_message']);
+                    }
+                    $changed = true;
+                    break;
+                }
+            }
+            unset($cm);
+            if ($changed) {
+                DashboardConfigService::publish($this->db, 'customer', (string)$actor['email'], $custCfg);
+            }
+        } catch (Throwable) {
+        }
+
+        $row = $this->db->fetchOne('SELECT * FROM dashboard_modules WHERE id = :id LIMIT 1', ['id' => $existing['id']]);
         if ($row) {
             $row['visible'] = (bool)$row['is_visible'];
             $row['order'] = (int)$row['display_order'];
         }
+
+        $this->recordAdminAudit(
+            $actor,
+            'LEGACY_DASHBOARD_MODULE_UPDATED',
+            [
+                'module_key' => $moduleKey,
+                'previous' => [
+                    'name' => $existing['name'] ?? null,
+                    'status' => $existing['status'] ?? null,
+                    'visible' => (bool)($existing['is_visible'] ?? false),
+                ],
+                'next' => [
+                    'name' => $nextName,
+                    'status' => $nextStatus,
+                    'visible' => (bool)$nextVisible,
+                ],
+            ],
+            $request,
+            'dashboard_modules',
+            $moduleKey
+        );
+        FootprintService::record(
+            'admin',
+            'LEGACY_DASHBOARD_MODULE_UPDATED',
+            $actor,
+            'dashboard_management',
+            $moduleKey,
+            null,
+            'successful',
+            null,
+            null,
+            ['module_key' => $moduleKey, 'status' => $nextStatus, 'visible' => (bool)$nextVisible],
+            $request->getIp()
+        );
+
         Response::success(['module' => $row], 'Dashboard module configuration saved');
     }
 
@@ -9773,6 +9871,82 @@ class AdminController
             'record' => $record,
             'configs' => DashboardConfigService::listAllConfigs($this->db),
         ], "{$record['name']} published live to users.");
+    }
+
+    /**
+     * POST /api/admin/dashboard-configs/:role/discard-draft
+     */
+    public function discardDashboardConfigDraft(Request $request, array $params): void
+    {
+        $actor = Auth::requirePermission($request, 'settings');
+        $key = DashboardConfigService::normalizeDashboardKey((string)($params['role'] ?? 'customer'), 'customer');
+
+        $record = DashboardConfigService::discardDraft($this->db, $key, (string)$actor['email']);
+
+        $this->recordAdminAudit(
+            $actor,
+            'DASHBOARD_CONFIG_DRAFT_DISCARDED',
+            ['dashboard_key' => $key],
+            $request,
+            'role_dashboard_configs',
+            $key
+        );
+        FootprintService::record(
+            'admin',
+            'DASHBOARD_CONFIG_DRAFT_DISCARDED',
+            $actor,
+            'dashboard_management',
+            $key,
+            null,
+            'successful',
+            null,
+            null,
+            ['dashboard_key' => $key],
+            $request->getIp()
+        );
+
+        Response::success([
+            'record' => $record,
+            'configs' => DashboardConfigService::listAllConfigs($this->db),
+        ], "Unpublished draft discarded for {$record['name']}. Restored live published version.");
+    }
+
+    /**
+     * POST /api/admin/dashboard-configs/:role/reset-default
+     */
+    public function resetDashboardConfigDefault(Request $request, array $params): void
+    {
+        $actor = Auth::requirePermission($request, 'settings');
+        $key = DashboardConfigService::normalizeDashboardKey((string)($params['role'] ?? 'customer'), 'customer');
+
+        $record = DashboardConfigService::resetToDefault($this->db, $key, (string)$actor['email']);
+
+        $this->recordAdminAudit(
+            $actor,
+            'DASHBOARD_CONFIG_RESET_TO_DEFAULT_DRAFT',
+            ['dashboard_key' => $key],
+            $request,
+            'role_dashboard_configs',
+            $key
+        );
+        FootprintService::record(
+            'admin',
+            'DASHBOARD_CONFIG_RESET_TO_DEFAULT_DRAFT',
+            $actor,
+            'dashboard_management',
+            $key,
+            null,
+            'successful',
+            null,
+            null,
+            ['dashboard_key' => $key],
+            $request->getIp()
+        );
+
+        Response::success([
+            'record' => $record,
+            'configs' => DashboardConfigService::listAllConfigs($this->db),
+        ], "Factory defaults loaded into draft for {$record['name']}. Review and Publish Live to apply.");
     }
 
     /**

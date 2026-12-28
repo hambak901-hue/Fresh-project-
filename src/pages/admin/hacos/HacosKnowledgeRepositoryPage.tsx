@@ -11,6 +11,7 @@ import {
   BookOpen,
   Brain,
   CheckCircle2,
+  Code2,
   Eye,
   FileText,
   FileUp,
@@ -43,6 +44,7 @@ import type {
   HacosLearningStats,
 } from '../../../types/hacos';
 import { HacosDataPanel } from '../../../components/hacos/HacosDataPanel';
+import { HacosProviderDocIntakePanel } from '../../../components/hacos/HacosProviderDocIntakePanel';
 import { HacosStatusBadge, type HacosBadgeTone } from '../../../components/hacos/HacosStatusBadge';
 import {
   HacosAccessDeniedView,
@@ -57,7 +59,7 @@ interface HacosKnowledgeRepositoryPageProps {
   refreshSignal: number;
 }
 
-type KnowledgeTab = 'repository' | 'ingest' | 'governance' | 'learning' | 'sandbox';
+type KnowledgeTab = 'repository' | 'ingest' | 'provider_intake' | 'governance' | 'learning' | 'sandbox';
 
 function statusTone(status: string): HacosBadgeTone {
   switch (status) {
@@ -654,6 +656,7 @@ export function HacosKnowledgeRepositoryPage({
           {[
             { id: 'repository' as const, label: `Repository (${docs.length})`, icon: BookOpen },
             { id: 'ingest' as const, label: `Upload & Ingestion (${data.ingestion_jobs.length})`, icon: FileUp },
+            { id: 'provider_intake' as const, label: 'Provider API Intake', icon: Code2 },
             {
               id: 'governance' as const,
               label: `Governance & Conflicts (${stats.pending_approval_count + stats.open_conflicts})`,
@@ -2033,6 +2036,17 @@ export function HacosKnowledgeRepositoryPage({
             )}
           </HacosDataPanel>
         </div>
+      )}
+
+      {/* TAB 6: PROVIDER & API DOCUMENTATION INTAKE */}
+      {activeTab === 'provider_intake' && (
+        <HacosProviderDocIntakePanel
+          isCeo={Boolean(actor.is_ceo)}
+          canManageProviders={Boolean(hasHacosPermission(actor, 'hacos.providers.manage') || actor.is_ceo)}
+          canManageKnowledge={canManage}
+          onNotice={setNotice}
+          onKbUpdated={loadOverview}
+        />
       )}
     </div>
   );

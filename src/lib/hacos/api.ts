@@ -1733,6 +1733,99 @@ export const hacosApi = {
     return hacosRequest(`/api/v1/knowledge/public${qs ? `?${qs}` : ''}`);
   },
 
+  // ---- PROVIDER & API DOCUMENTATION INTAKE (AI-INDEPENDENT DETERMINISTIC) ----
+  getProviderIntakeOverview(): Promise<{
+    success: boolean;
+    capability_status: string;
+    ai_model_required: boolean;
+    supported_formats: string[];
+    max_file_mb: number;
+    total_intakes: number;
+    by_status: Record<string, number>;
+    recent_intakes: Array<Record<string, any>>;
+  }> {
+    return hacosRequest('/api/v1/hacos/provider-intake/overview');
+  },
+
+  listProviderIntakes(status?: string, limit = 50): Promise<{
+    success: boolean;
+    intakes: Array<Record<string, any>>;
+  }> {
+    const p = new URLSearchParams();
+    if (status?.trim()) p.set('status', status.trim());
+    if (limit) p.set('limit', String(limit));
+    const qs = p.toString();
+    return hacosRequest(`/api/v1/hacos/provider-intake/intakes${qs ? `?${qs}` : ''}`);
+  },
+
+  submitProviderIntake(payload: {
+    provider_name?: string;
+    service_domain?: string;
+    content_text?: string;
+    source_url?: string;
+    filename?: string;
+    file_base64?: string;
+    notes?: string;
+    create_dev_task?: boolean;
+    allow_duplicate?: boolean;
+  }): Promise<{
+    success: boolean;
+    duplicate_document?: boolean;
+    existing_intake?: Record<string, any>;
+    intake?: Record<string, any>;
+    message?: string;
+    governance_notice?: string;
+  }> {
+    return hacosRequest('/api/v1/hacos/provider-intake/intakes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getProviderIntakeDetail(idOrCode: string): Promise<{
+    success: boolean;
+    intake: Record<string, any>;
+  }> {
+    return hacosRequest(`/api/v1/hacos/provider-intake/intakes/${encodeURIComponent(idOrCode)}`);
+  },
+
+  assignProviderIntakeDevTask(idOrCode: string): Promise<{
+    success: boolean;
+    already_assigned: boolean;
+    task_code: string | null;
+  }> {
+    return hacosRequest(`/api/v1/hacos/provider-intake/intakes/${encodeURIComponent(idOrCode)}/dev-task`, {
+      method: 'POST',
+    });
+  },
+
+  approveProviderIntake(
+    idOrCode: string,
+    payload: { decision: 'approve' | 'reject'; notes?: string }
+  ): Promise<{
+    success: boolean;
+    intake_code: string;
+    status: string;
+    production_activated: boolean;
+  }> {
+    return hacosRequest(`/api/v1/hacos/provider-intake/intakes/${encodeURIComponent(idOrCode)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  publishProviderIntakeToKb(idOrCode: string): Promise<{
+    success: boolean;
+    already_published: boolean;
+    doc_code: string;
+    lifecycle_status?: string;
+    chunks_created?: number;
+  }> {
+    return hacosRequest(`/api/v1/hacos/provider-intake/intakes/${encodeURIComponent(idOrCode)}/publish-kb`, {
+      method: 'POST',
+    });
+  },
+
   // ---- HOCOS OPERATIONAL MEMORY, RUNBOOKS & AI-INDEPENDENT WORKFLOWS ----
   getOpsMemoryOverview(): Promise<any> {
     return hacosRequest('/api/v1/hacos/knowledge/ops-memory/overview');
@@ -3109,6 +3202,76 @@ export const hacosApi = {
     return hacosRequest(`/api/v1/hacos/public-gateway/api-accounts/${encodeURIComponent(accountId)}/keys`, {
       method: 'POST',
       body: JSON.stringify(payload),
+    });
+  },
+
+  listPublicGatewayRequests(params: {
+    page?: number;
+    limit?: number;
+    q?: string;
+    status?: string;
+    environment?: string;
+    billing_mode?: string;
+    endpoint_key?: string;
+    http_method?: string;
+    error_code?: string;
+    date_from?: string;
+    date_to?: string;
+  } = {}): Promise<{
+    success: boolean;
+    requests: Array<Record<string, any>>;
+    pagination: { page: number; limit: number; total: number; total_pages: number };
+  }> {
+    const sp = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v).trim() !== '') sp.set(k, String(v));
+    });
+    const qs = sp.toString();
+    return hacosRequest(`/api/v1/hacos/public-gateway/requests${qs ? `?${qs}` : ''}`);
+  },
+
+  getPublicGatewayRequestDetail(idOrRequestId: string): Promise<{
+    success: boolean;
+    request: Record<string, any>;
+    wallet_transaction: Record<string, any> | null;
+    webhook_deliveries: Array<Record<string, any>>;
+  }> {
+    return hacosRequest(`/api/v1/hacos/public-gateway/requests/${encodeURIComponent(idOrRequestId)}`);
+  },
+
+  listPublicGatewayWebhooks(params: {
+    q?: string;
+    status?: string;
+    environment?: string;
+    event_type?: string;
+  } = {}): Promise<{
+    success: boolean;
+    webhooks: Array<Record<string, any>>;
+    deliveries: Array<Record<string, any>>;
+  }> {
+    const sp = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && String(v).trim() !== '') sp.set(k, String(v));
+    });
+    const qs = sp.toString();
+    return hacosRequest(`/api/v1/hacos/public-gateway/webhooks${qs ? `?${qs}` : ''}`);
+  },
+
+  retryPublicGatewayWebhookDelivery(deliveryId: string): Promise<any> {
+    return hacosRequest(`/api/v1/hacos/public-gateway/webhook-deliveries/${encodeURIComponent(deliveryId)}/retry`, {
+      method: 'POST',
+    });
+  },
+
+  processDuePublicGatewayWebhookRetries(): Promise<{ success: boolean; processed: number; delivered: number; failed: number }> {
+    return hacosRequest('/api/v1/hacos/public-gateway/webhook-deliveries/process-retries', {
+      method: 'POST',
+    });
+  },
+
+  clearPublicGatewayAbuseCounter(counterId: string): Promise<{ success: boolean; cleared: boolean; id: string }> {
+    return hacosRequest(`/api/v1/hacos/public-gateway/abuse-counters/${encodeURIComponent(counterId)}`, {
+      method: 'DELETE',
     });
   },
 

@@ -13,9 +13,8 @@ const DEFAULT_EVENTS = [
   'transaction.completed',
   'transaction.failed',
   'transaction.refunded',
-  'incident.opened',
   'incident.resolved',
-  'api.status_changed',
+  'webhook.test',
 ];
 
 export function DeveloperWebhooksTab() {
@@ -28,7 +27,7 @@ export function DeveloperWebhooksTab() {
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({
-    target_url: '',
+    webhook_url: '',
     description: '',
     environment: 'sandbox' as 'sandbox' | 'production',
     subscribed_events: ['transaction.completed', 'transaction.failed', 'transaction.refunded'] as string[],
@@ -71,8 +70,11 @@ export function DeveloperWebhooksTab() {
     try {
       const res = await api.createDeveloperWebhook(form);
       if (!res.success) throw new Error(res.error || 'Failed to register webhook.');
-      setSecretOnce({ secret: res.signing_secret_once, warning: res.one_time_secret_warning });
-      setForm({ ...form, target_url: '', description: '' });
+      setSecretOnce({
+        secret: res.signing_secret_once,
+        warning: res.one_time_secret_warning || 'Copy this signing secret now — it will not be shown again.',
+      });
+      setForm({ ...form, webhook_url: '', description: '' });
       setNotice({ type: 'success', text: 'Webhook endpoint registered. Copy your signing secret below now.' });
       await load();
     } catch (err: any) {
@@ -142,8 +144,8 @@ export function DeveloperWebhooksTab() {
                 type="url"
                 required
                 placeholder="https://api.yourdomain.com/webhooks/hambak"
-                value={form.target_url}
-                onChange={(e) => setForm({ ...form, target_url: e.target.value })}
+                value={form.webhook_url}
+                onChange={(e) => setForm({ ...form, webhook_url: e.target.value })}
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
               />
             </div>
@@ -215,11 +217,11 @@ export function DeveloperWebhooksTab() {
               {webhooks.map((w) => (
                 <div key={w.id} className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[11px] truncate">{w.target_url}</span>
+                    <span className="font-mono text-[11px] truncate">{w.webhook_url || w.target_url}</span>
                     <span className="text-[10px] uppercase font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">{w.environment}</span>
                   </div>
                   <div className="text-[11px] text-slate-500 flex flex-wrap gap-2">
-                    <span>Secret: <code>{w.secret_prefix}…</code></span>
+                    <span>Secret: <code>{w.signing_secret_masked || w.secret_prefix || '••••'}</code></span>
                     <span>Status: <strong>{w.status}</strong></span>
                   </div>
                 </div>

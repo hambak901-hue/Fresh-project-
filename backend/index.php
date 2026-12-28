@@ -744,6 +744,8 @@ $router->put('/api/admin/dashboard-modules/:id', [AdminController::class, 'updat
 $router->get('/api/admin/dashboard-configs', [AdminController::class, 'dashboardConfigs']);
 $router->put('/api/admin/dashboard-configs/:role', [AdminController::class, 'saveDashboardConfigDraft']);
 $router->post('/api/admin/dashboard-configs/:role/publish', [AdminController::class, 'publishDashboardConfig']);
+$router->post('/api/admin/dashboard-configs/:role/discard-draft', [AdminController::class, 'discardDashboardConfigDraft']);
+$router->post('/api/admin/dashboard-configs/:role/reset-default', [AdminController::class, 'resetDashboardConfigDefault']);
 $router->get('/api/admin/dashboard-preview', [AdminController::class, 'previewDashboard']);
 $router->post('/api/admin/dashboard-preview', [AdminController::class, 'previewDashboard']);
 
@@ -1332,6 +1334,7 @@ $router->get('/api/v1/public/openapi.json', [HacosDevPortalController::class, 'o
 $router->get('/api/v1/public/services', [PublicApiGatewayController::class, 'handlePublicDispatch']);
 $router->get('/api/v1/public/pricing', [PublicApiGatewayController::class, 'handlePublicDispatch']);
 $router->get('/api/v1/public/account', [PublicApiGatewayController::class, 'handlePublicDispatch']);
+$router->get('/api/v1/public/transactions/:reference/receipt', [PublicApiGatewayController::class, 'handlePublicDispatch']);
 $router->get('/api/v1/public/transactions/:reference', [PublicApiGatewayController::class, 'handlePublicDispatch']);
 $router->get('/api/v1/public/telecom/plans', [PublicApiGatewayController::class, 'handlePublicDispatch']);
 $router->post('/api/v1/public/telecom/airtime', [PublicApiGatewayController::class, 'handlePublicDispatch']);
@@ -1352,6 +1355,12 @@ $router->post('/api/v1/hacos/public-gateway/apps', [PublicApiGatewayController::
 $router->put('/api/v1/hacos/public-gateway/apps/:id', [PublicApiGatewayController::class, 'savePublicApp']);
 $router->put('/api/v1/hacos/public-gateway/endpoints/:key', [PublicApiGatewayController::class, 'updateEndpoint']);
 $router->post('/api/v1/hacos/public-gateway/api-accounts/:id/keys', [PublicApiGatewayController::class, 'issueOrRotateKey']);
+$router->get('/api/v1/hacos/public-gateway/requests', [PublicApiGatewayController::class, 'listRequests']);
+$router->get('/api/v1/hacos/public-gateway/requests/:id', [PublicApiGatewayController::class, 'getRequestDetail']);
+$router->get('/api/v1/hacos/public-gateway/webhooks', [PublicApiGatewayController::class, 'listWebhooks']);
+$router->post('/api/v1/hacos/public-gateway/webhook-deliveries/process-retries', [PublicApiGatewayController::class, 'processDueWebhookRetries']);
+$router->post('/api/v1/hacos/public-gateway/webhook-deliveries/:id/retry', [PublicApiGatewayController::class, 'retryWebhookDelivery']);
+$router->delete('/api/v1/hacos/public-gateway/abuse-counters/:id', [PublicApiGatewayController::class, 'clearAbuseCounter']);
 
 // HACOS Phase 5A — AI-Operated API Operations, Incidents & Separate Developer Pricing
 $router->get('/api/v1/hacos/api-ops/overview', [HacosApiOpsController::class, 'dashboardOverview']);

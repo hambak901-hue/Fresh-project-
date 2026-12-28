@@ -316,10 +316,11 @@ class HacosApiOpsService
         // 4. Check open outbound provider circuits (CEO approval required for routing change!)
         try {
             $openCircuits = $db->fetchAll(
-                'SELECT provider_key, display_name, last_error_code, consecutive_failures
+                'SELECT provider_key, display_name, last_health_message, consecutive_failures
                  FROM hacos_outbound_providers WHERE circuit_state = "open" LIMIT 10'
             );
             foreach ($openCircuits as $oc) {
+                $lastMsg = mb_substr((string)($oc['last_health_message'] ?? 'Unknown upstream error'), 0, 180);
                 $detected[] = self::upsertIncident($db, [
                     'source' => 'automated_scan',
                     'severity' => 'critical',
@@ -327,14 +328,14 @@ class HacosApiOpsService
                     'service_domain' => 'providers',
                     'endpoint_key' => 'providers.' . $oc['provider_key'],
                     'title' => "Outbound provider circuit OPEN: {$oc['display_name']}",
-                    'description' => "Provider {$oc['provider_key']} tripped circuit breaker after {$oc['consecutive_failures']} failures (last error: {$oc['last_error_code']}).",
+                    'description' => "Provider {$oc['provider_key']} tripped circuit breaker after {$oc['consecutive_failures']} failures (last message: {$lastMsg}).",
                     'business_impact' => 'Live fulfillment requests routed to this provider may fail.',
                     'root_cause' => 'Repeated upstream timeout or auth/wallet failure.',
                     'recommended_fix' => 'Verify provider wallet/credentials and request CEO approval before altering routing.',
                     'repair_classification' => 'ceo_approval_required',
                     'requires_ceo_approval' => true,
                     'assigned_to_code' => 'AIDEV',
-                    'sanitised_trace' => ['provider_key' => $oc['provider_key'], 'last_error_code' => $oc['last_error_code'], 'failures' => (int)$oc['consecutive_failures']],
+                    'sanitised_trace' => ['provider_key' => $oc['provider_key'], 'last_health_message' => $lastMsg, 'failures' => (int)$oc['consecutive_failures']],
                 ]);
             }
         } catch (Throwable) {

@@ -140,15 +140,17 @@ class HacosProactiveMonitorService
                     ['tid' => $tid]
                 );
                 if (!$existingDraft) {
+                    $csAiId = self::selectCsSpecialistId($db, $ticket, $analysis);
                     $draft = HacosCustomerServiceIntelligenceService::createReplyDraft($db, $ctx, [
                         'ticket_id' => $tid,
-                        'ai_employee_id' => 'aie_aie_cs_sup1',
+                        'ai_employee_id' => $csAiId,
                         'idempotency_key' => 'auto_cs_' . $tid,
                         'guidance' => 'Provide a helpful, accurate answer grounded in HambakTech policies. For referral, wallet, refund, or identity issues, clearly outline next steps and note that sensitive changes require supervisor review.',
                     ], $request);
                     $summary['drafts_created']++;
                     $item['draft_id'] = $draft['id'] ?? null;
                     $item['draft_code'] = $draft['draft_code'] ?? null;
+                    $item['draft_owner_ai_id'] = $csAiId;
                     $item['generation_mode'] = $draft['generation_mode'] ?? null;
                 }
 
@@ -427,26 +429,44 @@ class HacosProactiveMonitorService
         } catch (Throwable) {
         }
 
-        // 7b. Unhealthy AI provider circuits (e.g., RUNWARE insufficient credits)
+        // 7b. Unhealthy / credit-exhausted AI provider circuits (open OR half_open with billing error)
         try {
-            $openCircuits = $db->fetchAll(
-                'SELECT c.provider_id, c.circuit_state, c.consecutive_failures, c.last_error_code, p.display_name
+            $problemCircuits = $db->fetchAll(
+                'SELECT c.provider_id, c.circuit_state, c.consecutive_failures, c.last_error_code, p.display_name, p.status AS provider_status
                  FROM hacos_ai_provider_circuits c
-                 LEFT JOIN hacos_ai_providers p ON p.id = c.provider_id
-                 WHERE c.circuit_state = "open"'
+                 LEFT JOIN hacos_ai_providers p ON p.id = c.provider_id'
             );
-            foreach ($openCircuits as $oc) {
+            $activeCircuitAlertCodes = [];
+            foreach ($problemCircuits as $oc) {
                 $pid = (string)$oc['provider_id'];
                 $code = 'MON-AI-CIRCUIT-' . strtoupper(preg_replace('/[^A-Z0-9]/', '', strtoupper($pid)) ?: 'PRV');
-                $findings[] = [
-                    'code' => $code,
-                    'source' => 'proactive_ai_monitor',
-                    'dept' => 'TECH',
-                    'severity' => 'high',
-                    'title' => sprintf('AI provider circuit OPEN: %s (%s)', (string)($oc['display_name'] ?: $pid), (string)($oc['last_error_code'] ?? 'UNHEALTHY')),
-                    'details' => sprintf('Provider %s has %d consecutive failures (last code: %s). Traffic should remain routed to healthy provider(s) until CEO funds or disables.', $pid, (int)($oc['consecutive_failures'] ?? 0), (string)($oc['last_error_code'] ?? 'unknown')),
-                    'incident_component' => 'ai_provider:' . $pid,
-                ];
+                $state = strtolower((string)($oc['circuit_state'] ?? 'closed'));
+                $errCode = strtoupper((string)($oc['last_error_code'] ?? ''));
+                $isActiveProv = strtolower((string)($oc['provider_status'] ?? 'active')) === 'active';
+                $isBillingErr = in_array($errCode, ['AI_INSUFFICIENT_CREDITS', 'AI_SPENDING_LIMIT_REACHED', 'AI_INVALID_PROJECT_CONFIG'], true);
+                if ($isActiveProv && ($state === 'open' || ($state === 'half_open' && $isBillingErr))) {
+                    $activeCircuitAlertCodes[$code] = true;
+                    $findings[] = [
+                        'code' => $code,
+                        'source' => 'proactive_ai_monitor',
+                        'dept' => 'TECH',
+                        'severity' => 'high',
+                        'title' => sprintf('AI provider circuit %s: %s (%s)', strtoupper($state), (string)($oc['display_name'] ?: $pid), $errCode ?: 'UNHEALTHY'),
+                        'details' => sprintf('Provider %s has circuit=%s, %d consecutive failure(s) (last code: %s). Deterministic fallback stays active until provider credits/config recover.', $pid, $state, (int)($oc['consecutive_failures'] ?? 0), $errCode ?: 'unknown'),
+                        'incident_component' => 'ai_provider:' . $pid,
+                    ];
+                } else {
+                    self::resolveStaleAlert($db, $code);
+                }
+            }
+            $openCircuitAlerts = $db->fetchAll(
+                'SELECT alert_code FROM hacos_executive_alerts WHERE alert_code LIKE "MON-AI-CIRCUIT-%" AND status = "open"'
+            );
+            foreach ($openCircuitAlerts as $oca) {
+                $ac = (string)($oca['alert_code'] ?? '');
+                if ($ac !== '' && !isset($activeCircuitAlertCodes[$ac])) {
+                    self::resolveStaleAlert($db, $ac);
+                }
             }
         } catch (Throwable) {
         }
@@ -594,6 +614,8 @@ class HacosProactiveMonitorService
                     'incident_component' => null,
                     'security_event' => 'configuration_hardening',
                 ];
+            } else {
+                self::resolveStaleAlert($db, 'MON-SEC-CRON-SECRET-UNSET');
             }
         } catch (Throwable) {
         }
@@ -614,6 +636,10 @@ class HacosProactiveMonitorService
                     $alertsOpened++;
                 } else {
                     $alertsUpdated++;
+                }
+                // Always ensure critical/high alerts (new, reopened, OR previously taskless) have an active owned task
+                if (in_array($f['severity'], ['critical', 'high'], true)) {
+                    self::ensureDepartmentTaskForAlert($db, $f, $wasClosed);
                 }
             } else {
                 $alertId = Security::generateUuid();
@@ -646,7 +672,7 @@ class HacosProactiveMonitorService
                 );
                 // Auto-assign an internal department task to the responsible department head (deduped by task_code)
                 if (in_array($f['severity'], ['critical', 'high'], true)) {
-                    self::ensureDepartmentTaskForAlert($db, $f);
+                    self::ensureDepartmentTaskForAlert($db, $f, false);
                 }
             }
 
@@ -913,20 +939,182 @@ class HacosProactiveMonitorService
     }
 
     /**
-     * Create a deduplicated internal department task for a critical/high monitoring alert,
-     * automatically assigned to the responsible department head AI employee.
+     * Route a support ticket reply draft to the most appropriate active CS AI specialist
+     * instead of hardcoding a single employee ID.
+     *
+     * @param array<string, mixed> $ticket
+     * @param array<string, mixed> $analysis
+     */
+    private static function selectCsSpecialistId(Database $db, array $ticket, array $analysis): string
+    {
+        $cat = strtolower(trim((string)($ticket['category'] ?? '') . ' ' . (string)($analysis['intent_category'] ?? '')));
+        $pri = strtolower(trim((string)($ticket['priority'] ?? '')));
+        $slaRisk = strtolower(trim((string)($analysis['sla_risk'] ?? 'low')));
+        $preferredCodes = ['AIE-CS-SUP1', 'AIE-CS-MGR'];
+
+        if (in_array($pri, ['urgent', 'critical'], true) || in_array($slaRisk, ['high', 'critical'], true)) {
+            $preferredCodes = ['AIE-CS-ESC', 'AIE-CS-CMP', 'AIE-CS-MGR'];
+        } elseif (preg_match('/refund|complaint|dispute|charge|wallet|debit|fail|fraud/', $cat)) {
+            $preferredCodes = ['AIE-CS-CMP', 'AIE-CS-ESC', 'AIE-CS-MGR'];
+        } elseif (preg_match('/nin|bvn|verif|modif|telecom|data|airtime|cable|electric|cac|tin|service/', $cat)) {
+            $preferredCodes = ['AIE-CS-SUP2', 'AIE-CS-SUP1', 'AIE-CS-MGR'];
+        }
+
+        foreach ($preferredCodes as $code) {
+            try {
+                $row = $db->fetchOne(
+                    'SELECT id FROM hacos_ai_employees WHERE employee_code = :c AND status = "active" LIMIT 1',
+                    ['c' => $code]
+                );
+                if (!empty($row['id'])) {
+                    return (string)$row['id'];
+                }
+            } catch (Throwable) {
+            }
+        }
+        try {
+            $fallback = $db->fetchOne(
+                'SELECT id FROM hacos_ai_employees WHERE department_code = "CS" AND status = "active" ORDER BY is_department_head DESC, employee_code ASC LIMIT 1'
+            );
+            if (!empty($fallback['id'])) {
+                return (string)$fallback['id'];
+            }
+        } catch (Throwable) {
+        }
+        return 'aie_aie_cs_sup1';
+    }
+
+    /**
+     * Ensure active recurring schedules exist for all 13 departments (idempotent, additive).
+     * Never alters existing schedules.
+     */
+    public static function ensureAllDepartmentSchedules(Database $db): int
+    {
+        $created = 0;
+        $defaults = [
+            ['id' => 'has_acad_daily', 'code' => 'SCHED_ACAD_DAILY_0810', 'name' => 'Daily Academy (HTDA LMS) Readiness Check', 'dept' => 'ACAD', 'min' => 10],
+            ['id' => 'has_api_daily', 'code' => 'SCHED_API_DAILY_0815', 'name' => 'Daily API & Provider Mapping Check', 'dept' => 'API', 'min' => 15],
+            ['id' => 'has_comp_daily', 'code' => 'SCHED_COMP_DAILY_0820', 'name' => 'Daily Compliance & Security Posture Check', 'dept' => 'COMP', 'min' => 20],
+            ['id' => 'has_cs_daily', 'code' => 'SCHED_CS_DAILY_0825', 'name' => 'Daily Customer Service SLA Check', 'dept' => 'CS', 'min' => 25],
+            ['id' => 'has_des_daily', 'code' => 'SCHED_DES_DAILY_0830', 'name' => 'Daily Design & Brand Queue Check', 'dept' => 'DES', 'min' => 30],
+            ['id' => 'has_dev_daily', 'code' => 'SCHED_DEV_DAILY_0835', 'name' => 'Daily DEV Engineering & Error Log Check', 'dept' => 'DEV', 'min' => 35],
+            ['id' => 'has_hr_daily', 'code' => 'SCHED_HR_DAILY_0840', 'name' => 'Daily AI Workforce Execution Accountability Check', 'dept' => 'HR', 'min' => 40],
+            ['id' => 'has_mkt_daily', 'code' => 'SCHED_MKT_DAILY_0845', 'name' => 'Daily Marketing & Growth Signals Check', 'dept' => 'MKT', 'min' => 45],
+            ['id' => 'has_sales_daily', 'code' => 'SCHED_SALES_DAILY_0850', 'name' => 'Daily Sales & Reseller Activity Check', 'dept' => 'SALES', 'min' => 50],
+            ['id' => 'has_tech_daily', 'code' => 'SCHED_TECH_DAILY_0855', 'name' => 'Daily Tech, Circuits & Infra Health Check', 'dept' => 'TECH', 'min' => 55],
+        ];
+        foreach ($defaults as $def) {
+            try {
+                $exists = $db->fetchOne(
+                    'SELECT id FROM hacos_automation_schedules WHERE department_code = :dc OR schedule_code = :sc LIMIT 1',
+                    ['dc' => $def['dept'], 'sc' => $def['code']]
+                );
+                if ($exists) {
+                    continue;
+                }
+                $computed = HacosReportingAutomationService::computeNextRunUtc('daily', 'Africa/Lagos', 8, (int)$def['min'], null, null, null);
+                $db->execute(
+                    'INSERT INTO hacos_automation_schedules
+                     (id, schedule_code, name, schedule_kind, target_id, department_code, country_code, cadence, cron_expression, timezone,
+                      run_hour, run_minute, day_of_week, day_of_month, interval_minutes, missed_job_policy, next_run_at_utc, status)
+                     VALUES
+                     (:id, :sc, :nm, "report_generation", "hrd_exec_daily", :dc, "NG", "daily", :cr, "Africa/Lagos", 8, :mn, NULL, NULL, NULL, "run_once_catchup", :nr, "active")',
+                    [
+                        'id' => $def['id'],
+                        'sc' => $def['code'],
+                        'nm' => $def['name'],
+                        'dc' => $def['dept'],
+                        'cr' => sprintf('%d 8 * * *', (int)$def['min']),
+                        'mn' => (int)$def['min'],
+                        'nr' => $computed['next_run_at_utc'],
+                    ]
+                );
+                $created++;
+            } catch (Throwable) {
+            }
+        }
+        return $created;
+    }
+
+    /**
+     * Auto-escalate overdue TASK-MON-* alert tasks (at most once per 12h per task)
+     * so breached SLAs never sit silently in "open" state.
+     *
+     * @return array<string, mixed>
+     */
+    public static function escalateOverdueAlertTasks(Database $db): array
+    {
+        $summary = ['checked' => 0, 'escalated' => 0, 'task_codes' => []];
+        try {
+            $overdue = $db->fetchAll(
+                'SELECT id, task_code, title, department_code, priority, status, due_at, assigned_ai_employee_id, resolution_notes
+                 FROM hacos_department_tasks
+                 WHERE task_code LIKE "TASK-MON-%"
+                   AND status NOT IN ("completed", "cancelled")
+                   AND due_at IS NOT NULL
+                   AND due_at < NOW()
+                 ORDER BY due_at ASC
+                 LIMIT 25'
+            );
+            $summary['checked'] = count($overdue);
+            foreach ($overdue as $t) {
+                $taskId = (string)$t['id'];
+                $taskCode = (string)$t['task_code'];
+                $notes = (string)($t['resolution_notes'] ?? '');
+                // Dedup escalations to at most once every 12 hours per task
+                if (preg_match('/\[sla_escalated_utc=([^\]]+)\]/', $notes, $m)) {
+                    $lastTs = strtotime($m[1]);
+                    if ($lastTs !== false && (time() - $lastTs) < 43200) {
+                        continue;
+                    }
+                }
+                $hoursOverdue = max(1, (int)floor((time() - (strtotime((string)$t['due_at']) ?: time())) / 3600));
+                $newPri = ($hoursOverdue >= 24 || strtolower((string)$t['priority']) === 'critical') ? 'critical' : (string)$t['priority'];
+                $stamp = gmdate('Y-m-d H:i:s');
+                $noteLine = sprintf('[sla_escalated_utc=%s] Overdue by %dh — escalated to EXEC/CEO.', $stamp, $hoursOverdue);
+                $db->execute(
+                    'UPDATE hacos_department_tasks
+                     SET priority = :pri,
+                         resolution_notes = CONCAT(COALESCE(resolution_notes, ""), "\n", :nl),
+                         updated_at = NOW()
+                     WHERE id = :id',
+                    ['pri' => $newPri, 'nl' => $noteLine, 'id' => $taskId]
+                );
+                // Ensure the note doesn't keep stacking old timestamps infinitely — keep recent tail
+                $summary['escalated']++;
+                $summary['task_codes'][] = $taskCode;
+                try {
+                    HacosNotificationService::notifyGovernanceAlert(
+                        $db,
+                        'task_sla_escalated',
+                        "Overdue Alert Task Escalated: {$taskCode}",
+                        sprintf('%s (%s) is %d hour(s) past deadline (%s UTC). Priority set to %s; escalated to Executive Office.', (string)$t['title'], (string)$t['department_code'], $hoursOverdue, (string)$t['due_at'], strtoupper($newPri)),
+                        'EXEC',
+                        'critical',
+                        'department_task',
+                        $taskId
+                    );
+                } catch (Throwable) {
+                }
+            }
+        } catch (Throwable) {
+        }
+        return $summary;
+    }
+
+    /**
+     * Create (or reopen when an alert reopens) a deduplicated internal department task
+     * for a critical/high monitoring alert, assigned to the department head AI employee.
      *
      * @param array<string, mixed> $finding
      */
-    private static function ensureDepartmentTaskForAlert(Database $db, array $finding): void
+    private static function ensureDepartmentTaskForAlert(Database $db, array $finding, bool $reopenIfClosed = false): void
     {
         try {
             $taskCode = mb_substr('TASK-' . (string)$finding['code'], 0, 64);
-            $exists = $db->fetchOne('SELECT id FROM hacos_department_tasks WHERE task_code = :c LIMIT 1', ['c' => $taskCode]);
-            if ($exists) {
-                return;
-            }
             $dept = strtoupper((string)($finding['dept'] ?? 'OPS'));
+            $priority = ($finding['severity'] ?? 'high') === 'critical' ? 'critical' : 'high';
+            $dueHours = $priority === 'critical' ? 4 : 24;
             $head = null;
             try {
                 $head = $db->fetchOne(
@@ -939,8 +1127,32 @@ class HacosProactiveMonitorService
                     ['dc' => $dept]
                 );
             }
-            $priority = ($finding['severity'] ?? 'high') === 'critical' ? 'critical' : 'high';
-            $dueHours = $priority === 'critical' ? 4 : 24;
+            $exists = $db->fetchOne('SELECT id, status FROM hacos_department_tasks WHERE task_code = :c LIMIT 1', ['c' => $taskCode]);
+            if ($exists) {
+                $curSt = (string)($exists['status'] ?? '');
+                if ($reopenIfClosed && in_array($curSt, ['completed', 'cancelled'], true)) {
+                    $db->execute(
+                        'UPDATE hacos_department_tasks
+                         SET status = "open",
+                             priority = :pri,
+                             title = :t,
+                             description = :d,
+                             assigned_ai_employee_id = COALESCE(assigned_ai_employee_id, :ai),
+                             due_at = DATE_ADD(NOW(), INTERVAL ' . $dueHours . ' HOUR),
+                             completed_at = NULL,
+                             updated_at = NOW()
+                         WHERE id = :id',
+                        [
+                            'id' => $exists['id'],
+                            'pri' => $priority,
+                            't' => mb_substr((string)$finding['title'], 0, 195),
+                            'd' => (string)$finding['details'],
+                            'ai' => $head['id'] ?? null,
+                        ]
+                    );
+                }
+                return;
+            }
             $db->execute(
                 'INSERT INTO hacos_department_tasks
                  (id, task_code, title, description, department_code, country_code, priority, status, assigned_ai_employee_id, due_at, created_by_user_id)
@@ -1121,11 +1333,14 @@ class HacosProactiveMonitorService
                     break;
                 case 'TECH':
                     $oc = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_ai_provider_circuits WHERE circuit_state = "open"'))['cnt'] ?? 0);
-                    $findings[] = sprintf('Open AI provider circuits: %d (deterministic fallback active).', $oc);
+                    $hoCred = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_ai_provider_circuits WHERE circuit_state = "half_open" AND UPPER(COALESCE(last_error_code, "")) IN ("AI_INSUFFICIENT_CREDITS","AI_SPENDING_LIMIT_REACHED","AI_INVALID_PROJECT_CONFIG")'))['cnt'] ?? 0);
+                    $staleProv = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM providers WHERE is_active = 1 AND (last_ping_at IS NULL OR last_ping_at < DATE_SUB(NOW(), INTERVAL 72 HOUR))'))['cnt'] ?? 0);
+                    $findings[] = sprintf('Open AI circuits: %d; half-open credit-paused: %d; stale active provider pings (>72h): %d.', $oc, $hoCred, $staleProv);
                     break;
                 case 'DEV':
                     $bugs = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_developer_tasks WHERE status NOT IN ("verified","closed")'))['cnt'] ?? 0);
-                    $findings[] = sprintf('Open developer engineering tasks: %d.', $bugs);
+                    $awaitDev = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_developer_tasks WHERE status = "awaiting_approval"'))['cnt'] ?? 0);
+                    $findings[] = sprintf('Active developer tasks: %d (%d awaiting verification/approval).', $bugs, $awaitDev);
                     break;
                 case 'API':
                     $inc = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_api_incidents WHERE status NOT IN ("resolved","closed")'))['cnt'] ?? 0);
@@ -1138,11 +1353,36 @@ class HacosProactiveMonitorService
                     break;
                 case 'HR':
                     $activeEmp = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_ai_employees WHERE status = "active"'))['cnt'] ?? 0);
-                    $findings[] = sprintf('Active AI workforce verified: %d employee(s) across active departments.', $activeEmp);
+                    $ran24 = (int)(($safeOne('SELECT COUNT(DISTINCT ai_employee_id) AS cnt FROM hacos_ai_task_runs WHERE created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)'))['cnt'] ?? 0);
+                    $unassigned = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_ai_employees e WHERE e.status = "active" AND NOT EXISTS (SELECT 1 FROM hacos_department_tasks t WHERE t.assigned_ai_employee_id = e.id)'))['cnt'] ?? 0);
+                    $findings[] = sprintf('Registered AI staff: %d; executed in last 24h: %d; idle >24h: %d; never assigned a task: %d.', $activeEmp, $ran24, max(0, $activeEmp - $ran24), $unassigned);
+                    break;
+                case 'ACAD':
+                    $courses = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM academy_courses'))['cnt'] ?? 0);
+                    $apps = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM academy_applications WHERE status IN ("pending","submitted","under_review")'))['cnt'] ?? 0);
+                    $enr = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM academy_students WHERE deleted_at IS NULL'))['cnt'] ?? 0);
+                    $findings[] = sprintf('Academy courses tracked: %d; pending applications: %d; active students enrolled: %d.', $courses, $apps, $enr);
+                    break;
+                case 'MKT':
+                    $newUsers24 = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM users WHERE created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)'))['cnt'] ?? 0);
+                    $newUsers7d = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM users WHERE created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)'))['cnt'] ?? 0);
+                    $notifs24 = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM notifications WHERE created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)'))['cnt'] ?? 0);
+                    $findings[] = sprintf('New user signups: %d (24h), %d (7d); notifications dispatched (24h): %d.', $newUsers24, $newUsers7d, $notifs24);
+                    break;
+                case 'SALES':
+                    $tx24 = $safeOne('SELECT COUNT(*) AS cnt, ROUND(COALESCE(SUM(amount),0),2) AS vol FROM transactions WHERE status IN ("completed","success","successful") AND created_at >= DATE_SUB(NOW(), INTERVAL 24 HOUR)');
+                    $apiCust = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_customer_api_keys WHERE status = "active"'))['cnt'] ?? 0);
+                    $findings[] = sprintf('Completed transactions (24h): %d (₦%s volume); active customer API keys: %d.', (int)($tx24['cnt'] ?? 0), number_format((float)($tx24['vol'] ?? 0), 2), $apiCust);
+                    break;
+                case 'DES':
+                    $kbDocs = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_knowledge_documents WHERE status = "published"'))['cnt'] ?? 0);
+                    $desTasks = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE department_code = "DES" AND status NOT IN ("completed","cancelled")'))['cnt'] ?? 0);
+                    $findings[] = sprintf('Published brand/knowledge assets: %d; open design queue tasks: %d.', $kbDocs, $desTasks);
                     break;
                 case 'EXEC':
                     $allOpenAlerts = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_executive_alerts WHERE status = "open"'))['cnt'] ?? 0);
-                    $findings[] = sprintf('Company-wide open executive alerts: %d (non-LLM governance active).', $allOpenAlerts);
+                    $ovdCnt = (int)(($safeOne('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status NOT IN ("completed","cancelled") AND due_at IS NOT NULL AND due_at < NOW()'))['cnt'] ?? 0);
+                    $findings[] = sprintf('Company-wide open executive alerts: %d; overdue dept tasks: %d (non-LLM governance active).', $allOpenAlerts, $ovdCnt);
                     break;
                 default:
                     $findings[] = sprintf('Active AI staff: %d (lead: %s); open backlog: %d task(s).', $aiCount, $headCode, $openBacklog);

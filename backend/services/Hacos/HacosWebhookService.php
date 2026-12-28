@@ -96,7 +96,7 @@ class HacosWebhookService
     public static function createWebhook(Database $db, string $userId, array $body): array
     {
         SchemaSync::syncHacosPhase5aApiOpsSchema($db);
-        $url = trim((string)($body['webhook_url'] ?? ''));
+        $url = trim((string)($body['webhook_url'] ?? $body['target_url'] ?? ''));
         $urlCheck = self::validateWebhookUrl($url);
         if (!$urlCheck['ok']) {
             return ['status' => 422, 'code' => 'INVALID_WEBHOOK_URL', 'error' => $urlCheck['error']];
@@ -143,6 +143,7 @@ class HacosWebhookService
             'data' => [
                 'webhook' => self::safeWebhook($row ?: []),
                 'signing_secret_once' => $plaintextSecret,
+                'one_time_secret_warning' => 'Copy this webhook signing secret now. It is encrypted with AES-256-GCM at rest and cannot be retrieved again.',
                 'signature_header' => 'X-Hambak-Signature: t=<unix_ts>,v1=<hmac_sha256(secret, ts + "." + raw_body)>',
             ],
         ];
@@ -182,10 +183,132 @@ class HacosWebhookService
             $r['max_attempts'] = (int)$r['max_attempts'];
             $r['latency_ms'] = (int)$r['latency_ms'];
             $r['http_status'] = $r['http_status'] !== null ? (int)$r['http_status'] : null;
+            $payloadEnv = strtolower((string)($r['payload']['environment'] ?? ''));
+            $r['sandbox_simulated'] = ($payloadEnv === 'sandbox');
             unset($r['payload_json']);
         }
         unset($r);
         return $rows;
+    }
+
+    /**
+     * Admin view of all developer webhooks (strictly masked signing secret; zero ciphertext).
+     *
+     * @param array<string, mixed> $filters
+     * @return array<int, array<string, mixed>>
+     */
+    public static function listAllWebhooksForAdmin(Database $db, array $filters = [], int $limit = 100): array
+    {
+        SchemaSync::syncHacosPhase5aApiOpsSchema($db);
+        $where = [];
+        $params = [];
+        if (!empty($filters['status'])) {
+            $where[] = 'w.status = ?';
+            $params[] = (string)$filters['status'];
+        }
+        if (!empty($filters['environment'])) {
+            $where[] = 'w.environment = ?';
+            $params[] = (string)$filters['environment'];
+        }
+        if (!empty($filters['q'])) {
+            $q = '%' . trim((string)$filters['q']) . '%';
+            $where[] = '(w.webhook_url LIKE ? OR a.account_code LIKE ? OR u.email LIKE ?)';
+            $params[] = $q;
+            $params[] = $q;
+            $params[] = $q;
+        }
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+        $rows = $db->fetchAll(
+            "SELECT w.*, a.account_code, u.email AS customer_email, u.full_name AS customer_name
+             FROM `hacos_developer_webhooks` w
+             LEFT JOIN `hacos_customer_api_accounts` a ON a.id = w.api_account_id
+             LEFT JOIN `users` u ON u.id = w.user_id
+             {$whereSql}
+             ORDER BY w.created_at DESC
+             LIMIT " . max(1, min(200, $limit)),
+            $params
+        );
+        return array_map([self::class, 'safeWebhook'], $rows);
+    }
+
+    /**
+     * Admin view of all developer webhook deliveries (masked payloads, retry status).
+     *
+     * @param array<string, mixed> $filters
+     * @return array<int, array<string, mixed>>
+     */
+    public static function listAllDeliveriesForAdmin(Database $db, array $filters = [], int $limit = 100): array
+    {
+        SchemaSync::syncHacosPhase5aApiOpsSchema($db);
+        $where = [];
+        $params = [];
+        if (!empty($filters['status'])) {
+            $where[] = 'd.status = ?';
+            $params[] = (string)$filters['status'];
+        }
+        if (!empty($filters['event_type'])) {
+            $where[] = 'd.event_type = ?';
+            $params[] = (string)$filters['event_type'];
+        }
+        if (!empty($filters['q'])) {
+            $q = '%' . trim((string)$filters['q']) . '%';
+            $where[] = '(d.id LIKE ? OR d.request_id LIKE ? OR w.webhook_url LIKE ? OR a.account_code LIKE ? OR u.email LIKE ?)';
+            array_push($params, $q, $q, $q, $q, $q);
+        }
+        $whereSql = $where ? ('WHERE ' . implode(' AND ', $where)) : '';
+        $rows = $db->fetchAll(
+            "SELECT d.*, w.webhook_url, w.environment, a.account_code, u.email AS customer_email
+             FROM `hacos_developer_webhook_deliveries` d
+             LEFT JOIN `hacos_developer_webhooks` w ON w.id = d.webhook_id
+             LEFT JOIN `hacos_customer_api_accounts` a ON a.id = d.api_account_id
+             LEFT JOIN `users` u ON u.id = d.user_id
+             {$whereSql}
+             ORDER BY d.created_at DESC
+             LIMIT " . max(1, min(200, $limit)),
+            $params
+        );
+        foreach ($rows as &$r) {
+            $decoded = json_decode((string)($r['payload_json'] ?? '{}'), true) ?: [];
+            $r['payload'] = self::scrubPayload($decoded);
+            $r['attempt_count'] = (int)$r['attempt_count'];
+            $r['max_attempts'] = (int)$r['max_attempts'];
+            $r['latency_ms'] = (int)$r['latency_ms'];
+            $r['http_status'] = $r['http_status'] !== null ? (int)$r['http_status'] : null;
+            $r['sandbox_simulated'] = strtolower((string)($r['environment'] ?? ($decoded['environment'] ?? ''))) === 'sandbox';
+            unset($r['payload_json']);
+        }
+        unset($r);
+        return $rows;
+    }
+
+    /**
+     * Process scheduled webhook retries where next_retry_at <= NOW().
+     * Safe for cron, incident scanner, or manual admin trigger.
+     *
+     * @return array<string, int>
+     */
+    public static function processDueRetries(Database $db, int $limit = 25): array
+    {
+        SchemaSync::syncHacosPhase5aApiOpsSchema($db);
+        $due = $db->fetchAll(
+            'SELECT id FROM `hacos_developer_webhook_deliveries`
+             WHERE `status` = "retrying" AND `next_retry_at` IS NOT NULL AND `next_retry_at` <= NOW()
+             ORDER BY `next_retry_at` ASC
+             LIMIT ' . max(1, min(100, $limit))
+        );
+        $processed = 0;
+        $delivered = 0;
+        $failed = 0;
+        foreach ($due as $row) {
+            $processed++;
+            $res = self::retryDelivery($db, (string)$row['id'], null);
+            if (!empty($res['ok'])) {
+                $delivered++;
+            } else {
+                $failed++;
+            }
+        }
+        return ['processed' => $processed, 'delivered' => $delivered, 'failed' => $failed];
     }
 
     /**
@@ -443,6 +566,7 @@ class HacosWebhookService
         }
         $row['subscribed_events'] = json_decode((string)($row['subscribed_events_json'] ?? '[]'), true) ?: [];
         $row['consecutive_failures'] = (int)($row['consecutive_failures'] ?? 0);
+        $row['sandbox_simulated'] = strtolower((string)($row['environment'] ?? 'sandbox')) === 'sandbox';
         unset($row['signing_secret_encrypted'], $row['subscribed_events_json']);
         return $row;
     }
@@ -464,11 +588,8 @@ class HacosWebhookService
 
     private static function encryptSecret(string $plaintext): string
     {
-        if (class_exists(Encryption::class) && method_exists(Encryption::class, 'encrypt')) {
-            try {
-                return (string)Encryption::encrypt($plaintext, self::SECRET_CONTEXT);
-            } catch (Throwable) {
-            }
+        if (class_exists(Encryption::class) && method_exists(Encryption::class, 'encryptSecret')) {
+            return (string)Encryption::encryptSecret($plaintext, self::SECRET_CONTEXT);
         }
         $key = hash_hkdf('sha256', (string)(getenv('APP_KEY') ?: getenv('JWT_SECRET') ?: 'hambak_local_webhook_key'), 32, self::SECRET_CONTEXT);
         $iv = random_bytes(12);
@@ -479,6 +600,20 @@ class HacosWebhookService
 
     private static function decryptSecret(string $encoded): string
     {
+        if ($encoded === '') {
+            return '';
+        }
+        // Primary: HKDF AEAD envelope (v2gcm / v2etm) with built-in legacy fallback
+        if (class_exists(Encryption::class) && method_exists(Encryption::class, 'decryptSecret')) {
+            try {
+                $dec = Encryption::decryptSecret($encoded, self::SECRET_CONTEXT);
+                if ($dec !== null && $dec !== '') {
+                    return $dec;
+                }
+            } catch (Throwable) {
+            }
+        }
+        // Legacy fallback for previously stored gcm: envelopes
         if (str_starts_with($encoded, 'gcm:')) {
             $raw = base64_decode(substr($encoded, 4), true);
             if ($raw !== false && strlen($raw) > 28) {
@@ -492,9 +627,10 @@ class HacosWebhookService
                 }
             }
         }
+        // Legacy AES-256-CBC fallback for old rows
         if (class_exists(Encryption::class) && method_exists(Encryption::class, 'decrypt')) {
             try {
-                return (string)Encryption::decrypt($encoded, self::SECRET_CONTEXT);
+                return (string)(Encryption::decrypt($encoded) ?? '');
             } catch (Throwable) {
             }
         }

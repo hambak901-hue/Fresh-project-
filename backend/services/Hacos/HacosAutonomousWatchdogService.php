@@ -94,7 +94,10 @@ class HacosAutonomousWatchdogService
         // 4. Auto-triage website/API/customer errors to the internal DEV team (`hacos_developer_tasks`)
         $devTriage = self::triageErrorsToDevTeam($db, $healthChecks, $logFindings, $autoFixes);
 
-        // 5. Update real-time always-on online pulse for ALL 75 active AI employees (all 13 departments)
+        // 4b. Run deterministic daily diagnostic checks across all 9 DEV specialists (no LLM required)
+        $devSpecialists = self::runDeveloperSpecialistChecks($db, $apiRoot, $healthChecks, $logFindings, $todayWat);
+
+        // 5. Update truthful workforce execution pulse for ALL 75 active AI employees (all 13 departments)
         $pulse = self::refreshAllStaffOnlinePulse($db, $nowUtc, $todayWat);
 
         // 6. Gather customer-facing & company-wide error snapshot
@@ -196,12 +199,12 @@ class HacosAutonomousWatchdogService
                     ? 'CEO Approval Required'
                     : ($hasNewEvent ? 'Live Incident & Auto-Fix Report' : "Daily 24/7 Operations Brief ({$todayWat})"));
             $subject = sprintf(
-                '[HAMBAK Chief of Staff] %s — %d Open Alerts, %d DEV Tasks, %d/%d AI Staff Active',
+                '[HAMBAK Chief of Staff] %s — %d Open Alerts, %d DEV Tasks, %d/%d AI Ran (24h)',
                 $subjectPrefix,
                 count($openAlerts),
                 count($openDevTasks),
-                $pulse['active_ai_staff'],
-                $pulse['active_ai_staff']
+                (int)($pulse['executed_last_24h'] ?? 0),
+                (int)($pulse['active_ai_staff'] ?? 0)
             );
 
             // A) Post directly into Chief of Staff chat thread
@@ -278,10 +281,19 @@ class HacosAutonomousWatchdogService
             'auto_fixes' => $autoFixes,
             'provider_recovery' => $providerRecovery,
             'dev_triage' => $devTriage,
+            'dev_specialists' => $devSpecialists,
             'workforce_pulse' => [
                 'active_departments' => $pulse['active_departments'],
                 'active_ai_staff' => $pulse['active_ai_staff'],
+                'executed_last_24h' => $pulse['executed_last_24h'] ?? 0,
+                'executed_last_72h' => $pulse['executed_last_72h'] ?? 0,
+                'idle_over_24h' => $pulse['idle_over_24h'] ?? 0,
+                'never_assigned_task' => $pulse['never_assigned_task'] ?? 0,
+                'overdue_tasks' => $pulse['overdue_tasks'] ?? 0,
+                'pending_approvals' => $pulse['pending_approvals'] ?? 0,
                 'dev_team_active' => $pulse['dev_team_active'],
+                'dev_team_executed_24h' => $pulse['dev_team_executed_24h'] ?? 0,
+                'llm_providers_healthy' => $pulse['llm_providers_healthy'] ?? false,
                 'execution_mode' => $pulse['execution_mode'],
             ],
             'customer_signals' => [
@@ -302,13 +314,19 @@ class HacosAutonomousWatchdogService
     private static function probeLiveEndpoints(): array
     {
         $targets = [
-            'website_root' => 'https://hambaktech.com.ng/',
-            'app_version_api' => 'https://hambaktech.com.ng/api/app/version',
+            'website_root' => ['url' => 'https://hambaktech.com.ng/', 'expect' => 'http_ok'],
+            'app_version_api' => ['url' => 'https://hambaktech.com.ng/api/app/version', 'expect' => 'json_ok'],
+            'public_api_health' => ['url' => 'https://hambaktech.com.ng/api/v1/public/health', 'expect' => 'json_ok'],
+            'public_api_openapi' => ['url' => 'https://hambaktech.com.ng/api/v1/public/openapi.json', 'expect' => 'json_ok'],
+            'paystack_webhook_guard' => ['url' => 'https://hambaktech.com.ng/api/webhooks/paystack', 'expect' => 'fail_closed_webhook'],
+            'developer_portal_spa' => ['url' => 'https://hambaktech.com.ng/developer-api', 'expect' => 'http_ok'],
         ];
         $results = [];
         $failures = [];
 
-        foreach ($targets as $name => $url) {
+        foreach ($targets as $name => $spec) {
+            $url = $spec['url'];
+            $expect = $spec['expect'];
             $t0 = microtime(true);
             $httpCode = 0;
             $ok = false;
@@ -317,21 +335,36 @@ class HacosAutonomousWatchdogService
                 $ch = curl_init($url);
                 curl_setopt_array($ch, [
                     CURLOPT_RETURNTRANSFER => true,
-                    CURLOPT_FOLLOWLOCATION => true,
+                    CURLOPT_FOLLOWLOCATION => $expect !== 'fail_closed_webhook',
                     CURLOPT_MAXREDIRS => 3,
-                    CURLOPT_TIMEOUT => 5,
+                    CURLOPT_TIMEOUT => 6,
                     CURLOPT_CONNECTTIMEOUT => 3,
-                    CURLOPT_USERAGENT => 'HACOS-Watchdog/1.0',
+                    CURLOPT_USERAGENT => 'HACOS-Watchdog/2.0',
                     CURLOPT_SSL_VERIFYPEER => true,
+                    CURLOPT_CUSTOMREQUEST => $expect === 'fail_closed_webhook' ? 'POST' : 'GET',
                 ]);
+                if ($expect === 'fail_closed_webhook') {
+                    curl_setopt($ch, CURLOPT_POSTFIELDS, '{}');
+                    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+                }
                 $body = curl_exec($ch);
                 $httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
                 $cErr = curl_error($ch);
                 curl_close($ch);
-                if ($body !== false && $httpCode >= 200 && $httpCode < 400) {
-                    $ok = ($name !== 'app_version_api') || (json_decode((string)$body, true) !== null);
-                    if (!$ok) {
-                        $err = 'Invalid JSON response from app version endpoint';
+                if ($body !== false && $cErr === '') {
+                    if ($expect === 'fail_closed_webhook') {
+                        // Unsigned webhook POST must be rejected (400/401/403/405), never 200 or 5xx
+                        $ok = in_array($httpCode, [400, 401, 403, 405], true);
+                        if (!$ok) {
+                            $err = "Unexpected unsigned webhook HTTP {$httpCode}";
+                        }
+                    } elseif ($httpCode >= 200 && $httpCode < 400) {
+                        $ok = ($expect !== 'json_ok') || (json_decode((string)$body, true) !== null);
+                        if (!$ok) {
+                            $err = "Invalid JSON response from {$name}";
+                        }
+                    } else {
+                        $err = "HTTP {$httpCode}";
                     }
                 } else {
                     $err = $cErr ?: "HTTP {$httpCode}";
@@ -342,13 +375,13 @@ class HacosAutonomousWatchdogService
                 $err = 'curl_unavailable';
             }
             $ms = (int)round((microtime(true) - $t0) * 1000);
-            $results[$name] = ['url' => $url, 'ok' => $ok, 'http_code' => $httpCode, 'latency_ms' => $ms, 'error' => $err];
+            $results[$name] = ['url' => $url, 'ok' => $ok, 'http_code' => $httpCode, 'latency_ms' => $ms, 'expect' => $expect, 'error' => $err];
             if (!$ok) {
                 $failures[] = "{$name}: {$err}";
             }
         }
 
-        return ['checks' => $results, 'failures' => $failures];
+        return ['checks' => $results, 'failures' => $failures, 'total_probes' => count($targets), 'passed_probes' => count($targets) - count($failures)];
     }
 
     /**
@@ -459,9 +492,9 @@ class HacosAutonomousWatchdogService
     }
 
     /**
-     * Safe, strictly non-destructive operational self-healing.
+     * Safe, strictly non-destructive operational self-healing WITH independent post-fix verification.
      *
-     * @return array<string, int>
+     * @return array<string, mixed>
      */
     private static function runSafeOperationalSelfHealing(Database $db): array
     {
@@ -507,16 +540,51 @@ class HacosAutonomousWatchdogService
         } catch (Throwable) {
         }
 
+        // Independent post-fix verification queries (confirm intended DB state independently)
+        $remainingStuckRuns = -1;
+        $remainingOrphanTasks = -1;
+        $remainingMismatchedTasks = -1;
+        try {
+            $r = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_ai_task_runs WHERE status = "running" AND created_at < DATE_SUB(NOW(), INTERVAL 2 HOUR)');
+            $remainingStuckRuns = (int)($r['cnt'] ?? 0);
+        } catch (Throwable) {
+        }
+        try {
+            $r = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status = "in_progress" AND updated_at < DATE_SUB(NOW(), INTERVAL 45 MINUTE)');
+            $remainingOrphanTasks = (int)($r['cnt'] ?? 0);
+        } catch (Throwable) {
+        }
+        try {
+            $r = $db->fetchOne(
+                'SELECT COUNT(*) AS cnt
+                 FROM hacos_department_tasks t
+                 INNER JOIN hacos_executive_alerts a ON t.task_code = CONCAT("TASK-", a.alert_code)
+                 WHERE t.task_code LIKE "TASK-MON-%" AND t.status NOT IN ("completed", "cancelled") AND a.status = "resolved"'
+            );
+            $remainingMismatchedTasks = (int)($r['cnt'] ?? 0);
+        } catch (Throwable) {
+        }
+
+        $verified = ($remainingStuckRuns === 0 && $remainingOrphanTasks === 0 && $remainingMismatchedTasks === 0);
+
         return [
             'stale_runs_reconciled' => $staleRunsReconciled,
             'stale_tasks_reclaimed' => $staleTasksReclaimed,
             'resolved_alert_tasks_closed' => $resolvedAlertTasksClosed,
+            'verification' => [
+                'passed' => $verified,
+                'verified_at_utc' => gmdate('Y-m-d H:i:s'),
+                'remaining_stuck_runs_2h' => $remainingStuckRuns,
+                'remaining_orphan_tasks_45m' => $remainingOrphanTasks,
+                'remaining_resolved_alert_open_tasks' => $remainingMismatchedTasks,
+            ],
         ];
     }
 
     /**
-     * Automatically probe unhealthy / circuit-open AI providers (at most every 30 minutes)
-     * and restore health + close circuit breakers immediately once credits are funded.
+     * Automatically probe unhealthy / circuit-open AI providers and restore health ONLY when
+     * the probe genuinely verifies billing/inference readiness (never blindly closing a
+     * credit-exhausted circuit solely from a GET /models discovery 200 OK).
      *
      * @return array<int, array<string, mixed>>
      */
@@ -525,37 +593,56 @@ class HacosAutonomousWatchdogService
         $checked = [];
         try {
             $providers = $db->fetchAll(
-                'SELECT p.*
+                'SELECT p.*, c.circuit_state, c.last_error_code
                  FROM hacos_ai_providers p
                  LEFT JOIN hacos_ai_provider_circuits c ON c.provider_id = p.id
                  WHERE p.status = "active"
-                   AND (LOWER(COALESCE(p.health_status, "")) <> "healthy" OR LOWER(COALESCE(c.circuit_state, "closed")) = "open")
-                   AND COALESCE(c.last_error_code, "") <> "AI_INSUFFICIENT_CREDITS"
-                   AND (p.last_health_check_at IS NULL OR p.last_health_check_at < DATE_SUB(NOW(), INTERVAL 30 MINUTE))
+                   AND (
+                       LOWER(COALESCE(p.health_status, "")) <> "healthy"
+                       OR LOWER(COALESCE(c.circuit_state, "closed")) IN ("open", "half_open")
+                   )
+                   AND (p.last_health_check_at IS NULL OR p.last_health_check_at < DATE_SUB(NOW(), INTERVAL 60 MINUTE))
                  LIMIT 4'
             );
             foreach ($providers as $provider) {
                 $pid = (string)$provider['id'];
                 $code = (string)($provider['provider_code'] ?? $pid);
+                $prevErr = strtoupper((string)($provider['last_error_code'] ?? ''));
+                $wasCreditError = in_array($prevErr, ['AI_INSUFFICIENT_CREDITS', 'AI_SPENDING_LIMIT_REACHED', 'AI_INVALID_PROJECT_CONFIG'], true);
                 try {
                     $decrypted = AiProviderGateway::resolveProviderSecret($provider);
                     $adapter = AiAdapterRegistry::resolve((string)($provider['vendor_type'] ?? 'custom_http'));
                     $probe = $adapter->healthCheck($provider, $decrypted);
                     $health = (string)($probe['health_status'] ?? 'unhealthy');
+                    $billableVerified = !array_key_exists('billable_verified', $probe) || !empty($probe['billable_verified']);
                     $msg = mb_substr((string)($probe['message'] ?? 'Autonomous health probe completed.'), 0, 250);
+
+                    // Do NOT falsely report healthy/closed if prior failure was billing/credits and probe only tested discovery
+                    if ($wasCreditError && $health === 'healthy' && !$billableVerified) {
+                        $health = 'degraded';
+                        $msg = mb_substr('Reachable via discovery only; awaiting live billable inference after credit top-up. ' . $msg, 0, 250);
+                    }
+
                     $db->execute(
                         'UPDATE hacos_ai_providers SET health_status = :hs, last_health_check_at = NOW(), last_health_message = :hm WHERE id = :id',
                         ['hs' => $health, 'hm' => $msg, 'id' => $pid]
                     );
-                    if ($health === 'healthy') {
+                    $restored = false;
+                    if ($health === 'healthy' && $billableVerified) {
                         $db->execute(
                             'UPDATE hacos_ai_provider_circuits
                              SET circuit_state = "closed", consecutive_failures = 0, open_until = NULL, last_error_code = NULL, updated_at = NOW()
                              WHERE provider_id = :pid',
                             ['pid' => $pid]
                         );
+                        $restored = true;
                     }
-                    $checked[] = ['provider_code' => $code, 'health_status' => $health, 'restored' => ($health === 'healthy')];
+                    $checked[] = [
+                        'provider_code' => $code,
+                        'health_status' => $health,
+                        'billable_verified' => $billableVerified,
+                        'restored' => $restored,
+                    ];
                 } catch (Throwable $pe) {
                     $checked[] = ['provider_code' => $code, 'health_status' => 'probe_error', 'error' => mb_substr($pe->getMessage(), 0, 120)];
                 }
@@ -612,15 +699,25 @@ class HacosAutonomousWatchdogService
         ) use ($db, $findDevAi, &$created, &$updated, &$reopened, &$verified, &$errors): void {
             try {
                 $ownerAiId = $findDevAi($db, $specialistCode);
-                $existing = $db->fetchOne('SELECT id, status FROM hacos_developer_tasks WHERE task_code = :c LIMIT 1', ['c' => $taskCode]);
+                $existing = $db->fetchOne('SELECT id, status, current_step FROM hacos_developer_tasks WHERE task_code = :c LIMIT 1', ['c' => $taskCode]);
                 if ($existing) {
                     $curStatus = (string)($existing['status'] ?? 'open');
+                    $curStep = (int)($existing['current_step'] ?? 1);
                     if ($targetStatus === 'verified' && !in_array($curStatus, ['verified', 'closed'], true)) {
+                        // Never bypass the 16-step gate: only mark verified if all 16 steps are done;
+                        // otherwise queue as awaiting_approval with evidence note for human/QA sign-off.
+                        $nextStatus = ($curStep >= 16) ? 'verified' : 'awaiting_approval';
+                        $ev = json_encode([
+                            'source' => 'hacos_autonomous_watchdog',
+                            'quiet_window_verified_at_utc' => gmdate('c'),
+                            'gate_enforced' => $curStep < 16,
+                            'current_step' => $curStep,
+                        ], JSON_UNESCAPED_SLASHES) ?: '{}';
                         $db->execute(
-                            'UPDATE hacos_developer_tasks SET status = "verified", updated_at = NOW() WHERE id = :id',
-                            ['id' => $existing['id']]
+                            'UPDATE hacos_developer_tasks SET status = :st, verification_evidence_json = :ev, updated_at = NOW() WHERE id = :id',
+                            ['st' => $nextStatus, 'ev' => $ev, 'id' => $existing['id']]
                         );
-                        $verified[] = $taskCode;
+                        $verified[] = $taskCode . ($nextStatus === 'awaiting_approval' ? ' (awaiting_approval)' : '');
                     } elseif (in_array($curStatus, ['verified', 'closed'], true) && $targetStatus === 'open') {
                         $db->execute(
                             'UPDATE hacos_developer_tasks SET status = "open", objective = :obj, priority = :pri, updated_at = NOW() WHERE id = :id',
@@ -722,12 +819,14 @@ class HacosAutonomousWatchdogService
             );
         }
         if (!$hasSql1364) {
-            // If previously opened and no longer recurring in last 24h, mark verified
+            // Do NOT bypass 16-step gate: if quiet for 24h, move to awaiting_approval with evidence (or keep verified if already step 16)
             try {
-                $ex = $db->fetchOne('SELECT id, status FROM hacos_developer_tasks WHERE task_code = "DEV-SQL-1364-FIX" LIMIT 1');
-                if ($ex && !in_array($ex['status'], ['verified', 'closed'], true)) {
-                    $db->execute('UPDATE hacos_developer_tasks SET status = "verified", updated_at = NOW() WHERE id = :id', ['id' => $ex['id']]);
-                    $verified[] = 'DEV-SQL-1364-FIX';
+                $ex = $db->fetchOne('SELECT id, status, current_step FROM hacos_developer_tasks WHERE task_code = "DEV-SQL-1364-FIX" LIMIT 1');
+                if ($ex && !in_array($ex['status'], ['verified', 'closed', 'awaiting_approval'], true)) {
+                    $nextSt = ((int)($ex['current_step'] ?? 1) >= 16) ? 'verified' : 'awaiting_approval';
+                    $ev = json_encode(['source' => 'hacos_watchdog_verifier', 'sql_1364_quiet_24h' => true, 'checked_at_utc' => gmdate('c'), 'gate_enforced' => ((int)($ex['current_step'] ?? 1) < 16)], JSON_UNESCAPED_SLASHES) ?: '{}';
+                    $db->execute('UPDATE hacos_developer_tasks SET status = :st, verification_evidence_json = :ev, updated_at = NOW() WHERE id = :id', ['st' => $nextSt, 'ev' => $ev, 'id' => $ex['id']]);
+                    $verified[] = 'DEV-SQL-1364-FIX' . ($nextSt === 'awaiting_approval' ? ' (awaiting_approval)' : '');
                 }
             } catch (Throwable) {
             }
@@ -777,7 +876,113 @@ class HacosAutonomousWatchdogService
     }
 
     /**
-     * Refresh the real-time always-on online pulse for ALL 75 active AI employees across ALL 13 departments.
+     * Execute real, deterministic read-only diagnostic checks for each of the 9 DEV specialists
+     * once per WAT day (runs continuously even when LLM providers are unfunded).
+     *
+     * @param array<string, mixed> $healthChecks
+     * @param array<string, mixed> $logFindings
+     * @return array<string, mixed>
+     */
+    private static function runDeveloperSpecialistChecks(
+        Database $db,
+        string $apiRoot,
+        array $healthChecks,
+        array $logFindings,
+        string $todayWat
+    ): array {
+        $summary = ['period_date_wat' => $todayWat, 'specialists_checked' => 0, 'runs_logged' => 0, 'skipped_already_ran' => 0, 'errors' => []];
+        $safeCount = static function (string $sql, array $params = []) use ($db): int {
+            try {
+                $r = $db->fetchOne($sql, $params);
+                return (int)($r['cnt'] ?? 0);
+            } catch (Throwable) {
+                return 0;
+            }
+        };
+
+        $checks = [
+            'AIDEV' => static function () use ($db, $healthChecks, $logFindings, $safeCount): string {
+                $openDev = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_developer_tasks WHERE status NOT IN ("closed")');
+                return sprintf('DEV Lead oversight: %d/%d endpoint probes passed; %d real 24h log issue(s); %d tracked DEV tasks.', (int)($healthChecks['passed_probes'] ?? 0), (int)($healthChecks['total_probes'] ?? 0), count($logFindings['issues'] ?? []), $openDev);
+            },
+            'AIE-DEV-BE' => static function () use ($healthChecks): string {
+                $apiOk = !empty($healthChecks['checks']['app_version_api']['ok']) ? 'OK' : 'FAIL';
+                $pubOk = !empty($healthChecks['checks']['public_api_health']['ok']) ? 'OK' : 'FAIL';
+                return sprintf('Backend API probe: app/version=%s (%dms), v1/public/health=%s (%dms).', $apiOk, (int)($healthChecks['checks']['app_version_api']['latency_ms'] ?? 0), $pubOk, (int)($healthChecks['checks']['public_api_health']['latency_ms'] ?? 0));
+            },
+            'AIE-DEV-DB' => static function () use ($safeCount): string {
+                $walMismatch = $safeCount('SELECT COUNT(*) AS cnt FROM (SELECT w.id FROM wallets w LEFT JOIN wallet_ledger l ON l.wallet_id = w.id GROUP BY w.id, w.balance HAVING ABS(w.balance - COALESCE(SUM(CASE WHEN l.entry_type="credit" THEN l.amount ELSE -l.amount END),0)) > 0.009) t');
+                $stuckRuns = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_ai_task_runs WHERE status = "running" AND created_at < DATE_SUB(NOW(), INTERVAL 2 HOUR)');
+                return sprintf('DB integrity check: wallet_ledger_mismatches=%d, stuck_ai_runs_2h=%d.', $walMismatch, $stuckRuns);
+            },
+            'AIE-DEV-DEP' => static function () use ($apiRoot): string {
+                $pubRoot = dirname($apiRoot);
+                $zipPresent = is_file($pubRoot . '/.deploy_backups.zip') ? 'YES' : 'NO';
+                $indexOk = is_file($pubRoot . '/index.html') ? 'OK' : 'MISSING';
+                return sprintf('Deployment posture check: webroot_index=%s, backup_zip_exposed=%s.', $indexOk, $zipPresent);
+            },
+            'AIE-DEV-FE' => static function () use ($healthChecks): string {
+                $rootOk = !empty($healthChecks['checks']['website_root']['ok']) ? 'OK' : 'FAIL';
+                $devOk = !empty($healthChecks['checks']['developer_portal_spa']['ok']) ? 'OK' : 'FAIL';
+                return sprintf('Frontend SPA probe: root=%s (%dms), developer_portal=%s (%dms).', $rootOk, (int)($healthChecks['checks']['website_root']['latency_ms'] ?? 0), $devOk, (int)($healthChecks['checks']['developer_portal_spa']['latency_ms'] ?? 0));
+            },
+            'AIE-DEV-INT' => static function () use ($healthChecks, $safeCount): string {
+                $whOk = !empty($healthChecks['checks']['paystack_webhook_guard']['ok']) ? 'FAIL_CLOSED_OK' : 'CHECK_REQUIRED';
+                $inc = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_api_incidents WHERE status NOT IN ("resolved","closed")');
+                $staleProv = $safeCount('SELECT COUNT(*) AS cnt FROM providers WHERE is_active = 1 AND (last_ping_at IS NULL OR last_ping_at < DATE_SUB(NOW(), INTERVAL 72 HOUR))');
+                return sprintf('Integration check: paystack_webhook_guard=%s, open_api_incidents=%d, stale_provider_pings_72h=%d.', $whOk, $inc, $staleProv);
+            },
+            'AIE-DEV-PHP' => static function () use ($logFindings): string {
+                $cnt = count($logFindings['issues'] ?? []);
+                return sprintf('PHP runtime log scan (24h, temp probes excluded): %d real issue(s) found.', $cnt);
+            },
+            'AIE-DEV-QA' => static function () use ($healthChecks, $safeCount): string {
+                $ovd = $safeCount('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status NOT IN ("completed","cancelled") AND due_at IS NOT NULL AND due_at < NOW()');
+                $oaOk = !empty($healthChecks['checks']['public_api_openapi']['ok']) ? 'OK' : 'FAIL';
+                return sprintf('QA verification sweep: openapi_json=%s, overdue_dept_tasks=%d, probe_failures=%d.', $oaOk, $ovd, count($healthChecks['failures'] ?? []));
+            },
+            'AIE-DEV-RCT' => static function () use ($apiRoot): string {
+                $assetsDir = dirname($apiRoot) . '/assets';
+                $jsCount = is_dir($assetsDir) ? count(glob($assetsDir . '/*.js') ?: []) : 0;
+                $cssCount = is_dir($assetsDir) ? count(glob($assetsDir . '/*.css') ?: []) : 0;
+                return sprintf('React bundle check: dist js_assets=%d, css_assets=%d.', $jsCount, $cssCount);
+            },
+        ];
+
+        foreach ($checks as $empCode => $fn) {
+            try {
+                $emp = $db->fetchOne('SELECT id, department_code FROM hacos_ai_employees WHERE employee_code = :c AND status = "active" LIMIT 1', ['c' => $empCode]);
+                if (!$emp || empty($emp['id'])) {
+                    continue;
+                }
+                $summary['specialists_checked']++;
+                $runTitle = "Deterministic DEV Specialist Check ({$empCode}) — {$todayWat}";
+                $exists = $db->fetchOne('SELECT id FROM hacos_ai_task_runs WHERE ai_employee_id = :aid AND task_title = :t LIMIT 1', ['aid' => $emp['id'], 't' => $runTitle]);
+                if ($exists) {
+                    $summary['skipped_already_ran']++;
+                    continue;
+                }
+                $t0 = microtime(true);
+                $output = '[deterministic_dev_specialist | non-LLM] ' . $fn();
+                $dur = max(1, (int)round((microtime(true) - $t0) * 1000));
+                $runCode = 'DEVCHK-' . str_replace('-', '', $todayWat) . '-' . strtoupper(substr(bin2hex(random_bytes(3)), 0, 5));
+                $db->execute(
+                    'INSERT INTO hacos_ai_task_runs
+                     (id, run_code, ai_employee_id, department_code, country_code, initiated_by_user_id, provider_id, model_id, task_title, input_summary, output_summary, status, steps_taken, tool_calls_count, tokens_used, estimated_cost_usd, actual_cost_usd, duration_ms, started_at, finished_at, created_at)
+                     VALUES (:id, :rc, :aid, "DEV", "NG", NULL, NULL, NULL, :title, "Autonomous read-only DEV specialist diagnostic check (non-LLM mode).", :out_s, "completed", 1, 1, 0, 0.000000, 0.000000, :dur, NOW(), NOW(), NOW())',
+                    ['id' => Security::generateUuid(), 'rc' => $runCode, 'aid' => $emp['id'], 'title' => $runTitle, 'out_s' => $output, 'dur' => $dur]
+                );
+                $summary['runs_logged']++;
+            } catch (Throwable $e) {
+                $summary['errors'][] = $empCode . ':' . mb_substr($e->getMessage(), 0, 80);
+            }
+        }
+        return $summary;
+    }
+
+    /**
+     * Refresh the truthful execution pulse for ALL 75 active AI employees across ALL 13 departments.
+     * Distinguishes registered staff from employees that actually executed runs recently.
      *
      * @return array<string, mixed>
      */
@@ -787,7 +992,9 @@ class HacosAutonomousWatchdogService
         try {
             $employees = $db->fetchAll(
                 'SELECT e.employee_code, e.display_name, e.department_code, e.is_department_head, e.status, e.operational_readiness,
-                        (SELECT COUNT(*) FROM hacos_department_tasks t WHERE t.assigned_ai_employee_id = e.id AND t.status NOT IN ("completed","cancelled")) AS open_tasks
+                        (SELECT COUNT(*) FROM hacos_department_tasks t WHERE t.assigned_ai_employee_id = e.id AND t.status NOT IN ("completed","cancelled")) AS open_tasks,
+                        (SELECT MAX(r.created_at) FROM hacos_ai_task_runs r WHERE r.ai_employee_id = e.id) AS last_run_at,
+                        (SELECT COUNT(*) FROM hacos_department_tasks t2 WHERE t2.assigned_ai_employee_id = e.id) AS total_tasks_ever
                  FROM hacos_ai_employees e
                  WHERE e.status = "active"
                  ORDER BY e.department_code ASC, e.is_department_head DESC, e.employee_code ASC'
@@ -795,21 +1002,51 @@ class HacosAutonomousWatchdogService
         } catch (Throwable) {
         }
 
-        // Check whether any external text LLM provider is currently healthy
+        // Check whether any external text LLM provider is genuinely healthy AND circuit-closed AND not credit-exhausted
         $llmHealthy = false;
         try {
-            $p = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_ai_providers WHERE status = "active" AND health_status = "healthy"');
+            $p = $db->fetchOne(
+                'SELECT COUNT(*) AS cnt
+                 FROM hacos_ai_providers p
+                 LEFT JOIN hacos_ai_provider_circuits c ON c.provider_id = p.id
+                 WHERE p.status = "active"
+                   AND p.health_status = "healthy"
+                   AND LOWER(COALESCE(c.circuit_state, "closed")) = "closed"
+                   AND UPPER(COALESCE(c.last_error_code, "")) NOT IN ("AI_INSUFFICIENT_CREDITS","AI_SPENDING_LIMIT_REACHED","AI_INVALID_PROJECT_CONFIG")'
+            );
             $llmHealthy = (int)($p['cnt'] ?? 0) > 0;
         } catch (Throwable) {
         }
         $mode = $llmHealthy ? 'llm_plus_deterministic_online' : 'deterministic_non_llm_online';
 
+        $cutoff24 = date('Y-m-d H:i:s', time() - 86400);
+        $cutoff72 = date('Y-m-d H:i:s', time() - (72 * 3600));
         $deptCounts = [];
         $devActive = 0;
+        $devExecuted24 = 0;
+        $executed24 = 0;
+        $executed72 = 0;
+        $neverAssigned = 0;
         $roster = [];
         foreach ($employees as $e) {
             $dc = (string)$e['department_code'];
             $deptCounts[$dc] = ($deptCounts[$dc] ?? 0) + 1;
+            $lastRun = $e['last_run_at'] ? (string)$e['last_run_at'] : null;
+            $totEver = (int)($e['total_tasks_ever'] ?? 0);
+            if ($totEver === 0) {
+                $neverAssigned++;
+            }
+            $state = 'idle_standby';
+            if ($lastRun !== null && $lastRun >= $cutoff24) {
+                $state = 'executed_24h';
+                $executed24++;
+                if ($dc === 'DEV') {
+                    $devExecuted24++;
+                }
+            } elseif ($lastRun !== null && $lastRun >= $cutoff72) {
+                $state = 'recent_72h';
+                $executed72++;
+            }
             if ($dc === 'DEV') {
                 $devActive++;
             }
@@ -818,10 +1055,25 @@ class HacosAutonomousWatchdogService
                 'name' => (string)$e['display_name'],
                 'dept' => $dc,
                 'head' => (bool)$e['is_department_head'],
-                'online_state' => 'active_monitoring',
+                'online_state' => $state,
                 'open_tasks' => (int)($e['open_tasks'] ?? 0),
+                'total_tasks_ever' => $totEver,
+                'last_run_at' => $lastRun,
                 'last_heartbeat_utc' => $nowUtc,
             ];
+        }
+
+        $overdueTasks = 0;
+        $pendingApprovals = 0;
+        $lastLlmAt = null;
+        try {
+            $ov = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status NOT IN ("completed","cancelled") AND due_at IS NOT NULL AND due_at < NOW()');
+            $overdueTasks = (int)($ov['cnt'] ?? 0);
+            $ap = $db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status = "pending"');
+            $pendingApprovals = (int)($ap['cnt'] ?? 0);
+            $lm = $db->fetchOne('SELECT MAX(finished_at) AS last_at FROM hacos_ai_task_runs WHERE provider_id IS NOT NULL AND status = "completed"');
+            $lastLlmAt = $lm['last_at'] ?? null;
+        } catch (Throwable) {
         }
 
         $pulseData = [
@@ -831,7 +1083,15 @@ class HacosAutonomousWatchdogService
             'llm_providers_healthy' => $llmHealthy,
             'active_departments' => count($deptCounts),
             'active_ai_staff' => count($employees),
+            'executed_last_24h' => $executed24,
+            'executed_last_72h' => $executed24 + $executed72,
+            'idle_over_24h' => max(0, count($employees) - $executed24),
+            'never_assigned_task' => $neverAssigned,
+            'overdue_tasks' => $overdueTasks,
+            'pending_approvals' => $pendingApprovals,
+            'last_llm_completed_at_utc' => $lastLlmAt,
             'dev_team_active' => $devActive,
+            'dev_team_executed_24h' => $devExecuted24,
             'by_department' => $deptCounts,
             'employees' => $roster,
         ];
@@ -840,7 +1100,7 @@ class HacosAutonomousWatchdogService
             $json = json_encode($pulseData, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '{}';
             $db->execute(
                 'INSERT INTO system_settings (id, setting_key, setting_value, category, description, updated_at)
-                 VALUES (:id, :k, :v, "hacos", "Always-on heartbeat pulse for all 75 active AI staff across 13 departments", NOW())
+                 VALUES (:id, :k, :v, "hacos", "Truthful execution pulse for all 75 active AI staff across 13 departments", NOW())
                  ON DUPLICATE KEY UPDATE setting_value = :v2, updated_at = NOW()',
                 ['id' => Security::generateUuid(), 'k' => self::PULSE_SETTING_KEY, 'v' => $json, 'v2' => $json]
             );
@@ -878,16 +1138,32 @@ class HacosAutonomousWatchdogService
         int $openTickets,
         int $delayedMods
     ): string {
-        $siteStatus = empty($healthChecks['failures']) ? '**ONLINE (HTTP 200)**' : '**DEGRADED: ' . implode('; ', $healthChecks['failures']) . '**';
+        $siteStatus = empty($healthChecks['failures'])
+            ? sprintf('**ONLINE (%d/%d probes passed)**', (int)($healthChecks['passed_probes'] ?? 0), (int)($healthChecks['total_probes'] ?? 0))
+            : '**DEGRADED: ' . implode('; ', $healthChecks['failures']) . '**';
+        $ver = is_array($autoFixes['verification'] ?? null) ? $autoFixes['verification'] : [];
+        $verLabel = !empty($ver['passed']) ? 'VERIFIED' : 'CHECK_REQUIRED';
         $lines = [
             "### Chief of Staff — Live 24/7 Operations & DEV Report (`{$todayWat}` WAT)",
-            "Generated automatically at `{$nowUtc} UTC` | Mode: **`{$pulse['execution_mode']}`** | Active Workforce: **`{$pulse['active_ai_staff']}` AI staff across `{$pulse['active_departments']}` departments** (DEV Team: **`{$pulse['dev_team_active']}/9` active**).",
+            sprintf(
+                'Generated automatically at `%s UTC` | Mode: **`%s`** | Registered: **`%d`** AI staff (`%d` depts) | **Actually Executed (24h): `%d/%d`** (Idle >24h: `%d`, Never Assigned Task: `%d`) | DEV Executed (24h): **`%d/9`**.',
+                $nowUtc,
+                (string)$pulse['execution_mode'],
+                (int)$pulse['active_ai_staff'],
+                (int)$pulse['active_departments'],
+                (int)($pulse['executed_last_24h'] ?? 0),
+                (int)$pulse['active_ai_staff'],
+                (int)($pulse['idle_over_24h'] ?? 0),
+                (int)($pulse['never_assigned_task'] ?? 0),
+                (int)($pulse['dev_team_executed_24h'] ?? 0)
+            ),
             '',
             "- **Live Website & API Health:** {$siteStatus}",
+            sprintf('- **Overdue Tasks / Approvals / Last LLM Run:** Overdue: **`%d`** | Pending Approvals: **`%d`** | Last LLM Completed: `%s`', (int)($pulse['overdue_tasks'] ?? 0), (int)($pulse['pending_approvals'] ?? 0), (string)($pulse['last_llm_completed_at_utc'] ?? 'none')),
             sprintf('- **Production Error Log Scan (24h, excluding temp probes):** **`%d`** real issue(s)', count($logFindings['issues'])),
             sprintf('- **Customer Signals:** Failed Tx (24h): `%d` | Failed KYC (24h): `%d` | Open Tickets: `%d` | Delayed NIN Mods (>24h): `%d`', $failedTx24h, $failedKyc24h, $openTickets, $delayedMods),
-            sprintf('- **Safe Auto-Fixes Executed:** Reconciled stale running jobs: **`%d`** | Reclaimed orphaned tasks: **`%d`**', $autoFixes['stale_runs_reconciled'], $autoFixes['stale_tasks_reclaimed']),
-            sprintf('- **Internal DEV Auto-Triage (`hacos_developer_tasks`):** Created **`%d`** | Reopened **`%d`** | Verified **`%d`** | Total Active DEV Items: **`%d`**', count($devTriage['created']), count($devTriage['reopened']), count($devTriage['verified']), count($openDevTasks)),
+            sprintf('- **Safe Auto-Fixes Executed (`%s`):** Reconciled stale running jobs: **`%d`** | Reclaimed orphaned tasks: **`%d`** | Resolved-alert tasks closed: **`%d`**', $verLabel, (int)($autoFixes['stale_runs_reconciled'] ?? 0), (int)($autoFixes['stale_tasks_reclaimed'] ?? 0), (int)($autoFixes['resolved_alert_tasks_closed'] ?? 0)),
+            sprintf('- **Internal DEV Auto-Triage (`hacos_developer_tasks`):** Created **`%d`** | Reopened **`%d`** | Verified/Awaiting QA **`%d`** | Total Active DEV Items: **`%d`**', count($devTriage['created']), count($devTriage['reopened']), count($devTriage['verified']), count($openDevTasks)),
             '',
         ];
 
@@ -1016,7 +1292,10 @@ class HacosAutonomousWatchdogService
         $siteOk = empty($healthChecks['failures']);
         $statusBg = $siteOk ? '#dcfce7' : '#fee2e2';
         $statusFg = $siteOk ? '#166534' : '#991b1b';
-        $statusLabel = $siteOk ? 'ALL SYSTEMS ONLINE &bull; HTTP 200' : 'ACTION REQUIRED &bull; SITE ALERT';
+        $passedProbes = (int)($healthChecks['passed_probes'] ?? 0);
+        $totalProbes = (int)($healthChecks['total_probes'] ?? 0);
+        $statusLabel = $siteOk ? "PROBES {$passedProbes}/{$totalProbes} OK" : 'ACTION REQUIRED &bull; SITE ALERT';
+        $verPassed = !empty($autoFixes['verification']['passed']);
         $modeLabel = ($pulse['execution_mode'] ?? '') === 'llm_plus_deterministic_online'
             ? 'LLM + Deterministic Online'
             : 'Deterministic 24/7 (Non-LLM Active)';
@@ -1135,27 +1414,27 @@ class HacosAutonomousWatchdogService
             . '<div style="font-size:11px;color:#64748b;margin-top:2px;">Site ' . $rootLat . 'ms &bull; API ' . $apiLat . 'ms</div>'
             . '</td>'
             . '<td width="25%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;">'
-            . '<div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#64748b;letter-spacing:0.05em;">AI Workforce</div>'
-            . '<div style="font-size:18px;font-weight:800;color:#0f172a;margin-top:3px;">' . (int)($pulse['active_ai_staff'] ?? 0) . ' Active</div>'
-            . '<div style="font-size:11px;color:#64748b;margin-top:2px;">' . (int)($pulse['active_departments'] ?? 0) . ' departments online</div>'
+            . '<div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#64748b;letter-spacing:0.05em;">AI Executed (24h)</div>'
+            . '<div style="font-size:18px;font-weight:800;color:#0f172a;margin-top:3px;">' . (int)($pulse['executed_last_24h'] ?? 0) . '/' . (int)($pulse['active_ai_staff'] ?? 0) . '</div>'
+            . '<div style="font-size:11px;color:#64748b;margin-top:2px;">Idle: ' . (int)($pulse['idle_over_24h'] ?? 0) . ' &bull; No Task: ' . (int)($pulse['never_assigned_task'] ?? 0) . '</div>'
             . '</td>'
             . '<td width="25%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;">'
-            . '<div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#64748b;letter-spacing:0.05em;">Internal DEV</div>'
-            . '<div style="font-size:18px;font-weight:800;color:#1d4ed8;margin-top:3px;">' . (int)($pulse['dev_team_active'] ?? 0) . '/9 Ready</div>'
+            . '<div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#64748b;letter-spacing:0.05em;">Internal DEV (24h)</div>'
+            . '<div style="font-size:18px;font-weight:800;color:#1d4ed8;margin-top:3px;">' . (int)($pulse['dev_team_executed_24h'] ?? 0) . '/9 Ran</div>'
             . '<div style="font-size:11px;color:#64748b;margin-top:2px;">' . count($openDevTasks) . ' tracked ticket(s)</div>'
             . '</td>'
             . '<td width="25%" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;">'
             . '<div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#64748b;letter-spacing:0.05em;">Open Alerts</div>'
             . '<div style="font-size:18px;font-weight:800;color:' . (count($openAlerts) > 0 ? '#b45309' : '#15803d') . ';margin-top:3px;">' . count($openAlerts) . ' Open</div>'
-            . '<div style="font-size:11px;color:#64748b;margin-top:2px;">' . count($logFindings['issues'] ?? []) . ' log issue(s) (24h)</div>'
+            . '<div style="font-size:11px;color:#64748b;margin-top:2px;">Overdue: ' . (int)($pulse['overdue_tasks'] ?? 0) . ' &bull; ' . count($logFindings['issues'] ?? []) . ' log(s)</div>'
             . '</td>'
             . '</tr></table>'
             // Operations & Self-Healing Summary Box
             . '<table width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;margin-bottom:22px;">'
             . '<tr><td style="padding:14px 16px;font-size:12px;line-height:1.6;color:#1e3a8a;">'
-            . '<strong>Execution Mode:</strong> ' . $esc($modeLabel) . '<br>'
+            . '<strong>Execution Mode:</strong> ' . $esc($modeLabel) . ' &nbsp;|&nbsp; <strong>Pending Approvals:</strong> ' . (int)($pulse['pending_approvals'] ?? 0) . ' &nbsp;|&nbsp; <strong>Last LLM Run:</strong> ' . $esc((string)($pulse['last_llm_completed_at_utc'] ?? 'none')) . '<br>'
             . '<strong>Customer Signals (24h):</strong> Failed Tx: <strong>' . $failedTx24h . '</strong> &nbsp;|&nbsp; Failed KYC: <strong>' . $failedKyc24h . '</strong> &nbsp;|&nbsp; Open Tickets: <strong>' . $openTickets . '</strong> &nbsp;|&nbsp; Delayed NIN Mods (&gt;24h): <strong>' . $delayedMods . '</strong><br>'
-            . '<strong>Safe Self-Healing &amp; Triage:</strong> Stale jobs reconciled: <strong>' . (int)($autoFixes['stale_runs_reconciled'] ?? 0) . '</strong> &nbsp;|&nbsp; Orphaned tasks reclaimed: <strong>' . (int)($autoFixes['stale_tasks_reclaimed'] ?? 0) . '</strong> &nbsp;|&nbsp; Resolved-alert tasks closed: <strong>' . $autoClosed . '</strong> &nbsp;|&nbsp; DEV tickets created: <strong>' . count($devTriage['created'] ?? []) . '</strong> &nbsp;|&nbsp; Verified: <strong>' . count($devTriage['verified'] ?? []) . '</strong>'
+            . '<strong>Safe Self-Healing (' . ($verPassed ? 'VERIFIED' : 'CHECK REQUIRED') . '):</strong> Stale jobs reconciled: <strong>' . (int)($autoFixes['stale_runs_reconciled'] ?? 0) . '</strong> &nbsp;|&nbsp; Orphaned tasks reclaimed: <strong>' . (int)($autoFixes['stale_tasks_reclaimed'] ?? 0) . '</strong> &nbsp;|&nbsp; Resolved-alert tasks closed: <strong>' . $autoClosed . '</strong> &nbsp;|&nbsp; DEV created: <strong>' . count($devTriage['created'] ?? []) . '</strong> &nbsp;|&nbsp; Awaiting QA: <strong>' . count($devTriage['verified'] ?? []) . '</strong>'
             . '</td></tr></table>'
             // DEV Queue
             . '<h2 style="margin:0;font-size:14px;font-weight:800;color:#0f172a;letter-spacing:-0.01em;">Internal Developer Team Queue (DEV)</h2>'

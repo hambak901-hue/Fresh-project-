@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { DeveloperIncidentsTab, DeveloperWebhooksTab } from './DeveloperWebhooksAndIncidents';
+import { DeveloperApiManualView } from './DeveloperApiManualView';
 
 type PortalTab = 'onboarding' | 'apps_keys' | 'docs' | 'explorer' | 'webhooks' | 'incidents' | 'analytics_feedback' | 'billing';
 
@@ -139,15 +140,15 @@ export function DeveloperPortalPage() {
           accept_terms: Boolean(json.profile.terms_accepted_at),
         });
       }
-      if (json.apps?.length > 0 && !keyForm.app_id) {
-        setKeyForm(prev => ({ ...prev, app_id: json.apps[0].id }));
+      if (json.apps?.length > 0) {
+        setKeyForm(prev => (prev.app_id ? prev : { ...prev, app_id: json.apps[0].id }));
       }
     } catch (err: any) {
       setError(err?.message || 'Failed to load developer portal.');
     } finally {
       setLoading(false);
     }
-  }, [keyForm.app_id]);
+  }, []);
 
   useEffect(() => {
     loadPortal();
@@ -333,7 +334,7 @@ export function DeveloperPortalPage() {
   return (
     <div className="space-y-6">
       {/* Header & Environment Gate Notice */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="no-print flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Code2 className="w-6 h-6 text-indigo-600 dark:text-indigo-400" />
@@ -368,7 +369,7 @@ export function DeveloperPortalPage() {
       </div>
 
       {!data.gate_status.customer_api_access_enabled && (
-        <div className="rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/80 dark:bg-amber-500/10 p-3.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+        <div className="no-print rounded-xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/80 dark:bg-amber-500/10 p-3.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
           <span>
             Public API traffic is currently locked closed pending CEO &amp; security launch approval. You may complete onboarding, review OpenAPI 3.1 specs, and prepare sandbox applications now; live wallet charges remain disabled.
@@ -414,11 +415,11 @@ export function DeveloperPortalPage() {
       )}
 
       {/* Navigation Tabs */}
-      <div className="flex flex-wrap gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-3">
+      <div className="no-print flex flex-wrap gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-3">
         {[
           { id: 'onboarding', label: 'Onboarding & Terms', icon: ShieldCheck },
           { id: 'apps_keys', label: 'Apps & API Keys', icon: KeyRound },
-          { id: 'docs', label: 'OpenAPI 3.1 Docs', icon: BookOpen },
+          { id: 'docs', label: 'API Documentation', icon: BookOpen },
           { id: 'explorer', label: 'Sandbox Explorer', icon: Play },
           { id: 'webhooks', label: 'Webhooks', icon: Webhook },
           { id: 'incidents', label: 'Support Incidents', icon: LifeBuoy },
@@ -673,49 +674,12 @@ export function DeveloperPortalPage() {
         </div>
       )}
 
-      {/* TAB 3: OPENAPI 3.1 DOCS */}
+      {/* TAB 3: TECHNICAL API DOCUMENTATION MANUAL */}
       {activeTab === 'docs' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <p className="text-slate-600 dark:text-slate-400">
-              Generated directly from Phase Q&apos;s live endpoint catalogue (OpenAPI <code className="font-mono">{data.openapi_spec.openapi}</code>).
-            </p>
-            <a
-              href="/api/v1/public/openapi.json"
-              target="_blank"
-              rel="noreferrer"
-              className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 font-mono font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              View Raw openapi.json
-            </a>
-          </div>
-          <div className="grid grid-cols-1 gap-3">
-            {docEntries.map(entry => (
-              <div
-                key={`${entry.method}:${entry.path}`}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-xs space-y-1.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-mono font-bold text-slate-900 dark:text-white">
-                    <span className={entry.method === 'POST' ? 'text-emerald-600 mr-2' : 'text-indigo-600 mr-2'}>
-                      {entry.method}
-                    </span>
-                    {entry.path}
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[10px]">
-                      {entry.op['x-required-scope']}
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 text-[10px] font-semibold">
-                      {entry.op['x-rate-limit-rpm']} rpm
-                    </span>
-                  </div>
-                </div>
-                <p className="text-slate-600 dark:text-slate-400">{entry.op.summary}</p>
-              </div>
-            ))}
-          </div>
-        </div>
+        <DeveloperApiManualView
+          openapiSpec={data.openapi_spec}
+          gateStatus={data.gate_status}
+        />
       )}
 
       {/* TAB 4: SANDBOX API EXPLORER */}

@@ -774,6 +774,15 @@ class HacosDeveloperWorkforceService
         if ($stepStatus === 'blocked') {
             $taskStatus = 'blocked';
         } elseif ($allDone) {
+            $evArr = json_decode((string)($task['verification_evidence_json'] ?? '{}'), true);
+            $hasEvidence = (is_array($evArr) && count($evArr) > 0) || $notes !== '';
+            if (!$hasEvidence) {
+                Response::error(
+                    'Cannot mark task verified without verification notes or recorded verification evidence.',
+                    422,
+                    ['blocking_step' => 16]
+                );
+            }
             $taskStatus = 'verified';
             $nextCurrentStep = 16;
         } elseif ($taskStatus === 'open' || $taskStatus === 'blocked') {

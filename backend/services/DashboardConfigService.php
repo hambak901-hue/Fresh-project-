@@ -415,25 +415,25 @@ class DashboardConfigService
 
         return [
             ['id' => 'dashboard', 'label' => 'Dashboard', 'description' => 'Workspace overview, balance, and quick actions', 'status' => 'active', 'visible' => true, 'order' => 1],
-            ['id' => 'academy', 'label' => $isStudent ? 'My Academy & ID Card' : 'Academy', 'description' => 'Digital Training Academy courses, admissions & QR Student ID Card', 'status' => 'active', 'visible' => true, 'order' => $isStudent ? 2 : 9],
-            ['id' => 'nin', 'label' => 'NIN & BVN Services', 'description' => 'NIMC & BVN identity verification, slips, modifications & enrolment', 'status' => 'active', 'visible' => true, 'order' => $isStudent ? 3 : 2],
-            ['id' => 'neco_ncee', 'label' => 'NECO NCEE Registration', 'description' => 'National Common Entrance Examination (NCEE) individual & school bulk registration', 'status' => 'active', 'visible' => true, 'order' => $isStudent ? 4 : 3],
-            ['id' => 'telecom', 'label' => 'Telecom & VTU', 'description' => 'Data bundles, airtime cashback, utility bills, pins & bulk SMS', 'status' => 'active', 'visible' => true, 'order' => $isStudent ? 5 : 4],
-            ['id' => 'digital', 'label' => 'Digital Services', 'description' => 'Cable TV bouquets & electricity prepaid tokens', 'status' => 'active', 'visible' => true, 'order' => 5],
-            ['id' => 'printing', 'label' => 'Printing Services', 'description' => 'Document printing, ID cards, banners, photos & delivery tracking', 'status' => 'active', 'visible' => true, 'order' => 6],
-            ['id' => 'wallet', 'label' => 'Wallet & Funding', 'description' => 'Paystack instant funding & wallet ledger', 'status' => 'active', 'visible' => true, 'order' => 6],
-            ['id' => 'referrals', 'label' => $isAgent ? 'Agent Commission & Referrals' : 'Referral Rewards', 'description' => 'Invite users, earn points & convert rewards to wallet or cash', 'status' => 'active', 'visible' => true, 'order' => $isAgent ? 3 : 7],
-            ['id' => 'store', 'label' => 'Hardware Store', 'description' => 'POS terminals, biometric scanners & digital hardware catalog', 'status' => 'active', 'visible' => true, 'order' => 8],
-            ['id' => 'developer_portal', 'label' => 'Developer Portal & API Docs', 'description' => 'Customer API keys, sandbox explorer, OpenAPI docs & usage billing', 'status' => 'active', 'visible' => true, 'order' => 10],
-            ['id' => 'reports', 'label' => 'Reports & Statements', 'description' => 'Downloadable wallet statements & spending breakdown', 'status' => 'active', 'visible' => true, 'order' => 11],
-            ['id' => 'transactions', 'label' => 'Transactions', 'description' => 'Full double-entry transaction ledger history', 'status' => 'active', 'visible' => true, 'order' => 12],
-            ['id' => 'orders', 'label' => 'Orders', 'description' => 'Telecom & digital service order fulfillment logs', 'status' => 'active', 'visible' => true, 'order' => 13],
-            ['id' => 'kyc', 'label' => 'Identity & KYC', 'description' => 'Upgrade KYC tier & view dedicated virtual account status', 'status' => 'active', 'visible' => true, 'order' => 14],
-            ['id' => 'notifications', 'label' => 'Notifications', 'description' => 'System alerts, transaction updates & announcements', 'status' => 'active', 'visible' => true, 'order' => 15],
-            ['id' => 'messages', 'label' => 'Messages', 'description' => 'Direct inbox messages & broadcast notices', 'status' => 'active', 'visible' => true, 'order' => 16],
-            ['id' => 'support', 'label' => 'Support / Help', 'description' => 'Open support tickets & track team responses', 'status' => 'active', 'visible' => true, 'order' => 17],
-            ['id' => 'profile', 'label' => 'Profile', 'description' => 'Personal identity details & referral code', 'status' => 'active', 'visible' => true, 'order' => 18],
-            ['id' => 'settings', 'label' => 'Security & PIN', 'description' => 'Transaction PIN, password & notification preferences', 'status' => 'active', 'visible' => true, 'order' => 19],
+            ['id' => 'academy', 'label' => $isStudent ? 'My Academy & ID Card' : 'Academy', 'description' => 'Digital Training Academy courses, admissions & QR Student ID Card', 'status' => 'active', 'visible' => true, 'order' => $isStudent ? 2 : 10],
+            ['id' => 'nin', 'label' => 'NIN & BVN Services', 'description' => 'NIMC & BVN identity verification, slips, modifications & enrolment', 'status' => 'active', 'visible' => true, 'order' => $isStudent ? 3 : ($isAgent ? 2 : 2)],
+            ['id' => 'neco_ncee', 'label' => 'NECO NCEE Registration', 'description' => 'National Common Entrance Examination (NCEE) individual & school bulk registration', 'status' => 'active', 'visible' => true, 'order' => $isStudent ? 4 : ($isAgent ? 4 : 3)],
+            ['id' => 'telecom', 'label' => 'Telecom & VTU', 'description' => 'Data bundles, airtime cashback, utility bills, pins & bulk SMS', 'status' => 'active', 'visible' => true, 'order' => 5],
+            ['id' => 'digital', 'label' => 'Digital Services', 'description' => 'Cable TV bouquets & electricity prepaid tokens', 'status' => 'active', 'visible' => true, 'order' => 6],
+            ['id' => 'printing', 'label' => 'Printing Services', 'description' => 'Document printing, ID cards, banners, photos & delivery tracking', 'status' => 'active', 'visible' => true, 'order' => 7],
+            ['id' => 'wallet', 'label' => 'Wallet & Funding', 'description' => 'Paystack instant funding, virtual account & wallet ledger', 'status' => 'active', 'visible' => true, 'order' => $isStudent ? 8 : ($isAgent ? 8 : 4)],
+            ['id' => 'referrals', 'label' => $isAgent ? 'Agent Commission & Referrals' : 'Referral Rewards', 'description' => 'Invite users, earn points & convert rewards to wallet or cash', 'status' => 'active', 'visible' => true, 'order' => $isAgent ? 3 : 8],
+            ['id' => 'store', 'label' => 'Hardware Store', 'description' => 'POS terminals, biometric scanners & digital hardware catalog', 'status' => 'active', 'visible' => true, 'order' => 9],
+            ['id' => 'developer_portal', 'label' => 'Developer Portal & API Docs', 'description' => 'Customer API keys, sandbox explorer, OpenAPI docs & usage billing', 'status' => 'active', 'visible' => true, 'order' => 11],
+            ['id' => 'reports', 'label' => 'Reports & Statements', 'description' => 'Downloadable wallet statements & spending breakdown', 'status' => 'active', 'visible' => true, 'order' => 12],
+            ['id' => 'transactions', 'label' => 'Transactions', 'description' => 'Full double-entry transaction ledger history', 'status' => 'active', 'visible' => true, 'order' => 13],
+            ['id' => 'orders', 'label' => 'Orders', 'description' => 'Telecom & digital service order fulfillment logs', 'status' => 'active', 'visible' => true, 'order' => 14],
+            ['id' => 'kyc', 'label' => 'Identity & KYC', 'description' => 'Upgrade KYC tier & view dedicated virtual account status', 'status' => 'active', 'visible' => true, 'order' => 15],
+            ['id' => 'notifications', 'label' => 'Notifications', 'description' => 'System alerts, transaction updates & announcements', 'status' => 'active', 'visible' => true, 'order' => 16],
+            ['id' => 'messages', 'label' => 'Messages', 'description' => 'Direct inbox messages & broadcast notices', 'status' => 'active', 'visible' => true, 'order' => 17],
+            ['id' => 'support', 'label' => 'Support / Help', 'description' => 'Open support tickets & track team responses', 'status' => 'active', 'visible' => true, 'order' => 18],
+            ['id' => 'profile', 'label' => 'Profile', 'description' => 'Personal identity details & referral code', 'status' => 'active', 'visible' => true, 'order' => 19],
+            ['id' => 'settings', 'label' => 'Security & PIN', 'description' => 'Transaction PIN, password & notification preferences', 'status' => 'active', 'visible' => true, 'order' => 20],
         ];
     }
 
@@ -745,11 +745,9 @@ class DashboardConfigService
                 $col = ($mode === 'draft') ? 'draft_config' : 'published_config';
                 $decoded = is_string($row[$col] ?? null) ? json_decode((string)$row[$col], true) : null;
                 if (is_array($decoded)) {
-                    $sanitized = self::sanitizeConfigPayload($key, $decoded);
-                    if ($key === 'customer' && $mode === 'published') {
-                        $sanitized = self::mergeLegacyModulesIntoConfig($db, $sanitized);
-                    }
-                    return $sanitized;
+                    // Authoritative source is role_dashboard_configs (published_config/draft_config).
+                    // Legacy dashboard_modules is only merged during initial table seeding and synced on publish.
+                    return self::sanitizeConfigPayload($key, $decoded);
                 }
             }
         } catch (Throwable) {
@@ -778,7 +776,7 @@ class DashboardConfigService
             $def = self::getDefaultConfig($key);
             $draft = ($r && is_string($r['draft_config'] ?? null)) ? (json_decode((string)$r['draft_config'], true) ?: $def) : $def;
             $pub = ($r && is_string($r['published_config'] ?? null)) ? (json_decode((string)$r['published_config'], true) ?: $def) : $def;
-            $result[] = [
+            $result[$key] = [
                 'dashboard_key' => $key,
                 'name' => $meta['name'],
                 'category' => $meta['category'],
@@ -809,7 +807,7 @@ class DashboardConfigService
         $db->execute(
             'INSERT INTO role_dashboard_configs
              (dashboard_key, category, draft_config, published_config, has_unpublished_changes, updated_by, published_by, published_at)
-             VALUES (:k, :cat, :draft, :pub, 1, :ub, :pb, NOW())
+             VALUES (:k, :cat, :draft, :pub, 1, :ub, NULL, NULL)
              ON DUPLICATE KEY UPDATE
                 draft_config = :draft2,
                 has_unpublished_changes = 1,
@@ -821,13 +819,45 @@ class DashboardConfigService
                 'draft' => $draftJson,
                 'pub' => $pubJson,
                 'ub' => $actorEmail,
-                'pb' => $actorEmail,
                 'draft2' => $draftJson,
                 'ub2' => $actorEmail,
             ]
         );
 
         return self::getRecord($db, $key);
+    }
+
+    public static function discardDraft(Database $db, string $dashboardKey, string $actorEmail): array
+    {
+        $key = self::normalizeDashboardKey($dashboardKey, $dashboardKey);
+        self::ensureTable($db);
+        $row = $db->fetchOne('SELECT published_config FROM role_dashboard_configs WHERE dashboard_key = :k LIMIT 1', ['k' => $key]);
+        $pubJson = ($row && is_string($row['published_config'] ?? null))
+            ? (string)$row['published_config']
+            : json_encode(self::getDefaultConfig($key), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+        $db->execute(
+            'UPDATE role_dashboard_configs
+                SET draft_config = :draft,
+                    has_unpublished_changes = 0,
+                    updated_by = :ub,
+                    updated_at = NOW()
+              WHERE dashboard_key = :k',
+            [
+                'draft' => $pubJson,
+                'ub' => $actorEmail,
+                'k' => $key,
+            ]
+        );
+
+        return self::getRecord($db, $key);
+    }
+
+    public static function resetToDefault(Database $db, string $dashboardKey, string $actorEmail): array
+    {
+        $key = self::normalizeDashboardKey($dashboardKey, $dashboardKey);
+        $defaultPayload = self::getDefaultConfig($key);
+        return self::saveDraft($db, $key, $defaultPayload, $actorEmail);
     }
 
     public static function publish(Database $db, string $dashboardKey, string $actorEmail, ?array $optionalDraftPayload = null): array
@@ -921,6 +951,7 @@ class DashboardConfigService
             'draft_config' => self::sanitizeConfigPayload($key, $draft),
             'published_config' => self::sanitizeConfigPayload($key, $pub),
             'has_unpublished_changes' => (bool)($r['has_unpublished_changes'] ?? false),
+            'has_draft' => (bool)($r['has_unpublished_changes'] ?? false),
             'updated_by' => $r['updated_by'] ?? null,
             'updated_at' => $r['updated_at'] ?? null,
             'published_by' => $r['published_by'] ?? null,

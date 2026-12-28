@@ -276,10 +276,12 @@ class OpenAiCompatibleAdapter extends BaseHttpAiAdapter
         $modelCount = is_array($decoded['data'] ?? null) ? count($decoded['data']) : 0;
         return [
             'health_status' => 'healthy',
+            'reachable' => true,
+            'billable_verified' => false,
             'http_status' => $http['http_status'],
             'latency_ms' => $http['latency_ms'],
             'model_count' => $modelCount,
-            'message' => "OpenAI-compatible endpoint verified in {$http['latency_ms']}ms ({$modelCount} accessible model(s)).",
+            'message' => "Endpoint reachable in {$http['latency_ms']}ms ({$modelCount} model(s) listed via GET /models; billing credits verified only on live inference).",
         ];
     }
 

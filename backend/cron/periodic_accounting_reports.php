@@ -33,7 +33,7 @@ use HambakTech\Services\AccountingService;
 $isCli = (php_sapi_name() === 'cli');
 
 if (!$isCli) {
-    $providedToken = (string)($_SERVER['HTTP_X_CRON_TOKEN'] ?? ($_GET['token'] ?? ''));
+    $providedToken = (string)($_SERVER['HTTP_X_CRON_TOKEN'] ?? '');
     try {
         $serviceCheck = new AccountingService(Database::getInstance());
         $cfg = $serviceCheck->getConfig();
