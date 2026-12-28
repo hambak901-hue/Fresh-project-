@@ -1083,7 +1083,7 @@ class VerificationController
                 'SELECT s.service_key as `key`, s.name, s.description, s.wholesale_cost, s.internal_fulfilment_cost,
                         s.selling_price, s.provider_id as provider, s.endpoint, s.is_active as enabled,
                         s.required_fields, s.slip_type_supported, s.fulfilment_mode, s.sla_hours,
-                        s.processing_type, s.manual_label, s.estimated_turnaround,
+                        s.processing_type, s.manual_label, s.estimated_turnaround, s.is_refundable,
                         c.name as category_name, c.code as category_code
                  FROM service_catalogue s
                  LEFT JOIN service_categories c ON c.id = s.category_id
@@ -1095,12 +1095,22 @@ class VerificationController
                 'SELECT s.service_key as `key`, s.name, s.description, s.selling_price,
                         s.is_active as enabled, s.required_fields, s.slip_type_supported,
                         s.fulfilment_mode, s.sla_hours, s.processing_type, s.manual_label, s.estimated_turnaround,
+                        s.is_refundable, s.provider_id as _assigned_pid,
                         c.name as category_name, c.code as category_code
                  FROM service_catalogue s
                  LEFT JOIN service_categories c ON c.id = s.category_id
                  WHERE s.is_active = 1
                  ORDER BY c.display_order ASC, s.name ASC'
             );
+        }
+
+        // Lookup per-(provider_id, service_key) failed_charge (= live no_record_price) safely
+        $noRecordLookup = [];
+        try {
+            foreach ($this->db->fetchAll('SELECT LOWER(provider_id) as pid, service_key, failed_charge FROM provider_service_mappings') as $pmRow) {
+                $noRecordLookup[(string)$pmRow['pid'] . '|' . strtolower((string)$pmRow['service_key'])] = max(0.0, round((float)($pmRow['failed_charge'] ?? 0), 2));
+            }
+        } catch (Throwable) {
         }
 
         $categories = [
@@ -1131,10 +1141,14 @@ class VerificationController
                     continue;
                 }
             }
+            $assignedPidLower = strtolower(trim((string)($r['provider'] ?? $r['_assigned_pid'] ?? $activeProvider)));
+            unset($r['_assigned_pid']);
             $r['selling_price'] = (float)$r['selling_price'];
             $r['price'] = $r['selling_price'];
             $r['enabled'] = (bool)$r['enabled'];
             $r['slip_type_supported'] = (bool)$r['slip_type_supported'];
+            $r['is_refundable'] = array_key_exists('is_refundable', $r) && $r['is_refundable'] !== null ? (bool)(int)$r['is_refundable'] : true;
+            $r['no_record_charge'] = $noRecordLookup[$assignedPidLower . '|' . strtolower((string)$r['key'])] ?? 0.0;
             $r['fulfilment_mode'] = (string)($r['fulfilment_mode'] ?? 'provider_instant');
             $r['sla_hours'] = isset($r['sla_hours']) && $r['sla_hours'] !== null ? (int)$r['sla_hours'] : null;
             if ($isAdmin) {
@@ -1157,6 +1171,7 @@ class VerificationController
                     $r['selected_provider_id'] = $r['provider_id'];
                     $r['fulfilment_mode'] = (string)($opsCostSpec['fulfilment_mode'] ?? $r['fulfilment_mode']);
                     $r['provider_cost'] = $isSuperAdminOps ? (float)$opsCostSpec['base_provider_cost'] : $opsCharge;
+                    $r['no_record_charge'] = $noRecordLookup[strtolower($r['provider_id']) . '|' . strtolower($skOps)] ?? 0.0;
                     $r['cost_configured'] = true;
                     $r['cost_error'] = null;
                 } catch (Throwable $opsEx) {
@@ -1176,6 +1191,7 @@ class VerificationController
                 $r['required_fields'] = json_decode($r['required_fields'], true) ?: [];
             }
             $catKey = !empty($r['category_code']) ? $this->mapCategoryKey((string)$r['category_code']) : $this->mapCategoryKey((string)($r['category_name'] ?? ''));
+            $r['category_label'] = !empty($r['category_name']) ? (string)$r['category_name'] : ucwords(str_replace('_', ' ', $catKey));
             $r['category'] = $catKey;
             unset($r['category_name'], $r['category_code']);
             if (!isset($categories[$catKey])) {
@@ -1976,6 +1992,10 @@ class VerificationController
                     Response::error('A duplicate request is currently being processed. Please check your verification history shortly.', 409);
                 }
             } else {
+                if (\HambakTech\Services\AdminOpsContext::isActive() && in_array((int)$e->getCode(), [402, 503], true)) {
+                    Response::error($e->getMessage(), (int)$e->getCode());
+                    return;
+                }
                 $errMsg = Security::sanitizeWalletDebitError($e);
                 $httpStatus = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
                 Response::error($errMsg, $httpStatus);

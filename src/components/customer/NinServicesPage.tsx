@@ -90,7 +90,8 @@ export interface DedicatedServiceDirectoryItem {
 export const DEDICATED_11_SERVICES: DedicatedServiceDirectoryItem[] = [
   { key: 'ipe_clearance', label: 'IPE Clearance', subtitle: 'Clear NIN Ticket ID', supported: true },
   { key: 'nin_validation', label: 'NIN Validation', subtitle: 'Validate / Fix NIN Error', supported: true },
-  { key: 'nin_personalization', label: 'NIN Personalisation', subtitle: 'V1 & Slip-Tier V2', supported: true },
+  { key: 'nin_personalization', label: 'NIN Personalisation', subtitle: 'Standard, V2 & Express', supported: true },
+  { key: 'nin_express_personalization', label: 'Express Personalisation', subtitle: 'Fast-Track Tracking ID', supported: true },
   { key: 'npc_attestation', label: 'NPC Birth Attestation', subtitle: '3-Section Attestation', supported: true },
   { key: 'modification_clearance', label: 'Self-MOD IPE', subtitle: 'Mod Clearance + Slip', supported: true },
   { key: 'nin_tracking', label: 'NIN Tracking', subtitle: 'Not Yet Supported', badge: 'Unavailable', supported: false },
@@ -782,9 +783,19 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   }, [isAdminOps, activeCategory, selectedNinSlip, selectedBvnSlip, currentService, bvnSearchMode, selectedProviderByService]);
 
   const walletBalance = isAdminOps ? Number(opsCtx?.opsBalance ?? 0) : Number(user?.wallet_balance ?? 0);
-  const insufficientBalance = walletBalance < finalCharge;
+  const isTgdDirectWallet = isAdminOps && String(selectedProviderId || '').toLowerCase() === 'thegreendome';
+  const tgdWallet = opsCtx?.theGreenDomeWallet;
+  const tgdUnavailable = isTgdDirectWallet && (!tgdWallet || !tgdWallet.reachable || tgdWallet.balance === null);
+  const activeWalletBalance = isTgdDirectWallet ? Number(tgdWallet?.balance ?? 0) : walletBalance;
+  const insufficientBalance = isTgdDirectWallet
+    ? (tgdUnavailable || activeWalletBalance < finalCharge)
+    : walletBalance < finalCharge;
 
   const syncWalletBalance = (nextBal?: number | null) => {
+    if (isTgdDirectWallet) {
+      void opsCtx?.refreshTheGreenDomeWallet?.();
+      return;
+    }
     if (typeof nextBal === 'number' && Number.isFinite(nextBal)) {
       if (isAdminOps) opsCtx?.refreshOpsWallet(nextBal);
       else updateBalance(nextBal);
@@ -795,7 +806,11 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
 
   const refreshActiveWallet = () => {
     if (isAdminOps) {
-      opsCtx?.refreshOpsWallet();
+      if (isTgdDirectWallet) {
+        void opsCtx?.refreshTheGreenDomeWallet?.();
+      } else {
+        opsCtx?.refreshOpsWallet();
+      }
       return Promise.resolve();
     }
     return refreshUser();
@@ -1016,7 +1031,13 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         }
       }
       if (insufficientBalance) {
-        setError(`Insufficient wallet balance. Available: ₦${walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}, Required: ₦${finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}. Please fund your wallet.`);
+        setError(
+          isTgdDirectWallet
+            ? (tgdUnavailable
+              ? `TheGreenDome live wallet balance is unavailable${tgdWallet?.error ? ` (${tgdWallet.error})` : ''}. Request blocked — your HAMBAK Operations Wallet will NOT be charged.`
+              : `Insufficient TheGreenDome account balance. Available: ₦${activeWalletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}, Required: ₦${finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}. Please fund your TheGreenDome account directly. HAMBAK Operations Wallet will NOT be charged.`)
+            : `Insufficient wallet balance. Available: ₦${walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}, Required: ₦${finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}. Please fund your wallet.`
+        );
         return;
       }
     } else if (activeCategory === 'bvn_verify') {
@@ -1041,7 +1062,13 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         }
       }
       if (insufficientBalance) {
-        setError(`Insufficient wallet balance. Available: ₦${walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}, Required: ₦${finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}. Please fund your wallet.`);
+        setError(
+          isTgdDirectWallet
+            ? (tgdUnavailable
+              ? `TheGreenDome live wallet balance is unavailable${tgdWallet?.error ? ` (${tgdWallet.error})` : ''}. Request blocked — your HAMBAK Operations Wallet will NOT be charged.`
+              : `Insufficient TheGreenDome account balance. Available: ₦${activeWalletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}, Required: ₦${finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}. Please fund your TheGreenDome account directly. HAMBAK Operations Wallet will NOT be charged.`)
+            : `Insufficient wallet balance. Available: ₦${walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}, Required: ₦${finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}. Please fund your wallet.`
+        );
         return;
       }
     } else {
@@ -1071,7 +1098,13 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         return;
       }
       if (insufficientBalance) {
-        setError(`Insufficient Operations Wallet balance. Available: ₦${walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}, Required: ₦${finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}.`);
+        setError(
+          isTgdDirectWallet
+            ? (tgdUnavailable
+              ? `TheGreenDome live wallet balance is unavailable${tgdWallet?.error ? ` (${tgdWallet.error})` : ''}. Request blocked — your HAMBAK Operations Wallet will NOT be charged.`
+              : `Insufficient TheGreenDome account balance. Available: ₦${activeWalletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}, Required: ₦${finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}. Please fund your TheGreenDome account directly. HAMBAK Operations Wallet will NOT be charged.`)
+            : `Insufficient Operations Wallet balance. Available: ₦${walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}, Required: ₦${finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}.`
+        );
         return;
       }
     }
@@ -1878,13 +1911,27 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         />
       ) : dedicatedService === 'nin_tracking' ||
         dedicatedService === 'bvn_enrolment' ||
-        dedicatedService === 'nin_bvn_arrangement' ||
-        dedicatedService === 'nin_express_personalization' ? (
+        dedicatedService === 'nin_bvn_arrangement' ? (
         <DedicatedUnverifiedNoticeCard
           key={`dedicated-unverified-${dedicatedService}`}
           serviceKey={dedicatedService as UnverifiedServiceKey}
           onBackToHub={() => openDedicatedService(null)}
           onNavigateService={targetKey => openDedicatedService(targetKey)}
+        />
+      ) : dedicatedService === 'nin_express_personalization' ? (
+        <AdditionalServicesSection
+          key="dedicated-nin-express-personalization"
+          lockedServiceKey="nin_express_personalization"
+          serviceTitleOverride="NIN Express Personalisation"
+          onBackToHub={() => openDedicatedService(null)}
+          onRequestUpdated={() => {
+            void loadHistory();
+          }}
+          onOpenHistoryTab={() => {
+            openDedicatedService(null);
+            setHistoryTabFilter('additional');
+            setActiveCategory('history');
+          }}
         />
       ) : dedicatedService === 'nin_personalization' ? (
         <AdditionalServicesSection
@@ -2050,6 +2097,11 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                       : ninSearchType === 'demo_v1'
                       ? 'FIRSTNAME: AHMAD · SURNAME: BELLO · DOB: 1995-04-12'
                       : '12345678901'
+                  }
+                  footnote={
+                    Number(currentService?.no_record_charge ?? 0) > 0
+                      ? `Provider policy: A no-record lookup on this channel incurs a ₦${Number(currentService.no_record_charge).toLocaleString('en-NG', { minimumFractionDigits: 2 })} verification fee.`
+                      : undefined
                   }
                 />
 
@@ -2378,21 +2430,54 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                   )}
 
                   {/* Wallet & Final Charge Breakdown */}
-                  <div className="rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 space-y-2 text-xs">
+                  <div
+                    className={`rounded-2xl border p-4 space-y-2 text-xs ${
+                      isTgdDirectWallet
+                        ? 'bg-teal-50/70 dark:bg-teal-950/30 border-teal-200 dark:border-teal-800/60'
+                        : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    {isTgdDirectWallet && (
+                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-teal-200/80 dark:border-teal-800/50">
+                        <span className="text-[11px] font-bold uppercase tracking-wide text-teal-800 dark:text-teal-300">
+                          Direct Provider Debit • TheGreenDome Wallet
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void opsCtx?.refreshTheGreenDomeWallet?.()}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-900 dark:text-teal-300"
+                        >
+                          <RefreshCw className={`h-3 w-3 ${tgdWallet?.loading ? 'animate-spin' : ''}`} />
+                          Refresh
+                        </button>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                      <span>Available Wallet Balance</span>
+                      <span>{isTgdDirectWallet ? 'TheGreenDome Live Balance' : 'Available Wallet Balance'}</span>
                       <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                        ₦{walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                        {isTgdDirectWallet && tgdUnavailable
+                          ? tgdWallet?.loading
+                            ? 'Checking…'
+                            : 'Unavailable'
+                          : `₦${activeWalletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}`}
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                      <span>{isAdminOps ? 'Admin Operations Charge' : 'Final Customer Charge'}</span>
+                      <span>
+                        {isTgdDirectWallet
+                          ? 'TheGreenDome Direct Charge'
+                          : isAdminOps
+                            ? 'Admin Operations Charge'
+                            : 'Final Customer Charge'}
+                      </span>
                       <span className="font-mono font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
                         ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                       </span>
                     </div>
                     <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between font-semibold">
-                      <span className="text-slate-700 dark:text-slate-300">Balance After Verification</span>
+                      <span className="text-slate-700 dark:text-slate-300">
+                        {isTgdDirectWallet ? 'Est. TheGreenDome Balance After' : 'Balance After Verification'}
+                      </span>
                       <span
                         className={`font-mono tabular-nums ${
                           insufficientBalance
@@ -2400,11 +2485,20 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                             : 'text-emerald-700 dark:text-emerald-400'
                         }`}
                       >
-                        {insufficientBalance
-                          ? 'Insufficient Balance'
-                          : `₦${(walletBalance - finalCharge).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`}
+                        {tgdUnavailable
+                          ? 'Wallet Unavailable'
+                          : insufficientBalance
+                            ? isTgdDirectWallet
+                              ? 'Insufficient TheGreenDome Funds'
+                              : 'Insufficient Balance'
+                            : `₦${(activeWalletBalance - finalCharge).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`}
                       </span>
                     </div>
+                    {isTgdDirectWallet && (
+                      <p className="pt-1 text-[10px] text-teal-800/80 dark:text-teal-200/80">
+                        HAMBAK Operations Wallet (₦{walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}) will NOT be charged for this request.
+                      </p>
+                    )}
                   </div>
 
                   {/* Legal Authorization / Consent Checkbox */}
@@ -2510,6 +2604,11 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                     bvnSearchMode === 'bvn_retrieval'
                       ? 'MUSA IBRAHIM · 08012345678'
                       : '22123456789'
+                  }
+                  footnote={
+                    Number(currentService?.no_record_charge ?? 0) > 0
+                      ? `Provider policy: A no-record lookup on this channel incurs a ₦${Number(currentService.no_record_charge).toLocaleString('en-NG', { minimumFractionDigits: 2 })} verification fee.`
+                      : undefined
                   }
                 />
 
@@ -2766,21 +2865,54 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                   </div>
 
                   {/* Wallet & Final Charge Breakdown */}
-                  <div className="rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 space-y-2 text-xs">
+                  <div
+                    className={`rounded-2xl border p-4 space-y-2 text-xs ${
+                      isTgdDirectWallet
+                        ? 'bg-teal-50/70 dark:bg-teal-950/30 border-teal-200 dark:border-teal-800/60'
+                        : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    {isTgdDirectWallet && (
+                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-teal-200/80 dark:border-teal-800/50">
+                        <span className="text-[11px] font-bold uppercase tracking-wide text-teal-800 dark:text-teal-300">
+                          Direct Provider Debit • TheGreenDome Wallet
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void opsCtx?.refreshTheGreenDomeWallet?.()}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-900 dark:text-teal-300"
+                        >
+                          <RefreshCw className={`h-3 w-3 ${tgdWallet?.loading ? 'animate-spin' : ''}`} />
+                          Refresh
+                        </button>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                      <span>Available Wallet Balance</span>
+                      <span>{isTgdDirectWallet ? 'TheGreenDome Live Balance' : 'Available Wallet Balance'}</span>
                       <span className="font-mono font-bold text-slate-900 dark:text-white tabular-nums">
-                        ₦{walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                        {isTgdDirectWallet && tgdUnavailable
+                          ? tgdWallet?.loading
+                            ? 'Checking…'
+                            : 'Unavailable'
+                          : `₦${activeWalletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}`}
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                      <span>{isAdminOps ? 'Admin Operations Charge' : 'Final Customer Charge'}</span>
+                      <span>
+                        {isTgdDirectWallet
+                          ? 'TheGreenDome Direct Charge'
+                          : isAdminOps
+                            ? 'Admin Operations Charge'
+                            : 'Final Customer Charge'}
+                      </span>
                       <span className="font-mono font-extrabold text-blue-700 dark:text-blue-400 tabular-nums">
                         ₦{finalCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                       </span>
                     </div>
                     <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between font-semibold">
-                      <span className="text-slate-700 dark:text-slate-300">Balance After Verification</span>
+                      <span className="text-slate-700 dark:text-slate-300">
+                        {isTgdDirectWallet ? 'Est. TheGreenDome Balance After' : 'Balance After Verification'}
+                      </span>
                       <span
                         className={`font-mono tabular-nums ${
                           insufficientBalance
@@ -2788,11 +2920,20 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
                             : 'text-emerald-700 dark:text-emerald-400'
                         }`}
                       >
-                        {insufficientBalance
-                          ? 'Insufficient Balance'
-                          : `₦${(walletBalance - finalCharge).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`}
+                        {tgdUnavailable
+                          ? 'Wallet Unavailable'
+                          : insufficientBalance
+                            ? isTgdDirectWallet
+                              ? 'Insufficient TheGreenDome Funds'
+                              : 'Insufficient Balance'
+                            : `₦${(activeWalletBalance - finalCharge).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`}
                       </span>
                     </div>
+                    {isTgdDirectWallet && (
+                      <p className="pt-1 text-[10px] text-teal-800/80 dark:text-teal-200/80">
+                        HAMBAK Operations Wallet (₦{walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}) will NOT be charged for this request.
+                      </p>
+                    )}
                   </div>
 
                   {/* Legal Authorization / Consent Checkbox */}

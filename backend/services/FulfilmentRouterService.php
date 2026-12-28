@@ -66,6 +66,7 @@ class FulfilmentRouterService
         }
         $allowedKeys = [
             'bvn_v1',
+            'bvn_full',
             'nin_v1',
             'phone_v1',
             'demo_v1',
@@ -76,6 +77,8 @@ class FulfilmentRouterService
             'nin_personalization',
             'personalization_2',
             'nin_personalization_2',
+            'express_personalization',
+            'nin_express_personalization',
         ];
         return in_array($sk, $allowedKeys, true);
     }

@@ -385,6 +385,22 @@ class AdminOpsController
         }
     }
 
+    /**
+     * Admin-only live read of the connected TheGreenDome account wallet balance.
+     * Strictly gated by requireOpsActor() — customers and unauthenticated callers are blocked.
+     */
+    public function theGreenDomeWallet(Request $request): void
+    {
+        $this->requireOpsActor($request);
+        try {
+            $snapshot = $this->opsService->getLiveTheGreenDomeWallet();
+            Response::success(['wallet' => $snapshot]);
+        } catch (Throwable $e) {
+            $code = (int)$e->getCode();
+            Response::error($e->getMessage(), ($code >= 400 && $code < 600) ? $code : 500);
+        }
+    }
+
     public function verificationServices(Request $request): void
     {
         $user = $this->requireOpsActor($request);
@@ -460,6 +476,10 @@ class AdminOpsController
         $this->opsService->getOrCreateWallet((string)$user['id'], false);
         $requestedProviderId = $this->extractRequestedProviderId($request);
         AdminOpsContext::enter($user, 'verification', null, null, $requestedProviderId);
+        // Pre-fetch live TheGreenDome wallet outside any DB transaction when explicitly selected
+        if ($requestedProviderId === 'thegreendome') {
+            AdminOpsContext::setProviderWalletSnapshot('thegreendome', $this->opsService->getLiveTheGreenDomeWallet());
+        }
         try {
             (new VerificationController())->verify($request);
         } finally {
@@ -484,6 +504,16 @@ class AdminOpsController
             return;
         }
         AdminOpsContext::enter($user, 'additional', $sk !== '' ? $sk : null, $costSpec, $requestedProviderId);
+        if (strtolower((string)($costSpec['provider_id'] ?? '')) === 'thegreendome') {
+            try {
+                $this->opsService->preflightTheGreenDomeBalance((float)($costSpec['base_provider_cost'] ?? $costSpec['unit_cost'] ?? 0), true);
+            } catch (Throwable $e) {
+                AdminOpsContext::clear();
+                $code = (int)$e->getCode();
+                Response::error($e->getMessage(), ($code >= 400 && $code < 600) ? $code : 402);
+                return;
+            }
+        }
         try {
             (new AdditionalServicesController())->submit($request);
         } finally {
@@ -498,6 +528,7 @@ class AdminOpsController
     {
         $user = $this->requireOpsActor($request);
         $this->opsService->getOrCreateWallet((string)$user['id'], false);
+        $body = $request->getBody();
         $requestedProviderId = $this->extractRequestedProviderId($request);
         try {
             $costSpec = $this->opsService->resolveStrictProviderCost('nin_validation', $requestedProviderId);
@@ -507,6 +538,9 @@ class AdminOpsController
             return;
         }
         AdminOpsContext::enter($user, 'additional', 'nin_validation', $costSpec, $requestedProviderId);
+        if (strtolower((string)($costSpec['provider_id'] ?? '')) === 'thegreendome') {
+            AdminOpsContext::setProviderWalletSnapshot('thegreendome', $this->opsService->getLiveTheGreenDomeWallet());
+        }
         try {
             (new AdditionalServicesController())->submitBatchValidation($request);
         } finally {
@@ -521,7 +555,8 @@ class AdminOpsController
     {
         $user = $this->requireOpsActor($request);
         $this->opsService->getOrCreateWallet((string)$user['id'], false);
-        $sk = strtolower(trim((string)($request->getBody()['service_key'] ?? '')));
+        $body = $request->getBody();
+        $sk = strtolower(trim((string)($body['service_key'] ?? '')));
         $requestedProviderId = $this->extractRequestedProviderId($request);
         try {
             $costSpec = $sk !== '' ? $this->opsService->resolveStrictProviderCost($sk, $requestedProviderId) : null;
@@ -531,6 +566,9 @@ class AdminOpsController
             return;
         }
         AdminOpsContext::enter($user, 'additional', $sk !== '' ? $sk : null, $costSpec, $requestedProviderId);
+        if (strtolower((string)($costSpec['provider_id'] ?? '')) === 'thegreendome') {
+            AdminOpsContext::setProviderWalletSnapshot('thegreendome', $this->opsService->getLiveTheGreenDomeWallet());
+        }
         try {
             (new AdditionalServicesController())->submitBatchTracking($request);
         } finally {
@@ -555,6 +593,16 @@ class AdminOpsController
             return;
         }
         AdminOpsContext::enter($user, 'modification', $sk !== '' ? $sk : null, $costSpec, $requestedProviderId);
+        if (strtolower((string)($costSpec['provider_id'] ?? '')) === 'thegreendome') {
+            try {
+                $this->opsService->preflightTheGreenDomeBalance((float)($costSpec['base_provider_cost'] ?? $costSpec['unit_cost'] ?? 0), true);
+            } catch (Throwable $e) {
+                AdminOpsContext::clear();
+                $code = (int)$e->getCode();
+                Response::error($e->getMessage(), ($code >= 400 && $code < 600) ? $code : 402);
+                return;
+            }
+        }
         try {
             (new ModificationController())->submit($request);
         } finally {
@@ -579,6 +627,16 @@ class AdminOpsController
             return;
         }
         AdminOpsContext::enter($user, 'enrolment', $sk !== '' ? $sk : null, $costSpec, $requestedProviderId);
+        if (strtolower((string)($costSpec['provider_id'] ?? '')) === 'thegreendome') {
+            try {
+                $this->opsService->preflightTheGreenDomeBalance((float)($costSpec['base_provider_cost'] ?? $costSpec['unit_cost'] ?? 0), true);
+            } catch (Throwable $e) {
+                AdminOpsContext::clear();
+                $code = (int)$e->getCode();
+                Response::error($e->getMessage(), ($code >= 400 && $code < 600) ? $code : 402);
+                return;
+            }
+        }
         try {
             (new EnrolmentController())->submit($request);
         } finally {

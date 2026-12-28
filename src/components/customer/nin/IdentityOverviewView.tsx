@@ -227,6 +227,7 @@ export const IdentityOverviewView: React.FC<IdentityOverviewViewProps> = ({
   const ipeItem = additionalByKey.get('ipe_clearance');
   const validationItem = additionalByKey.get('nin_validation');
   const personalItem = additionalByKey.get('nin_personalization') || additionalByKey.get('nin_personalization_2');
+  const expressPersonalItem = additionalByKey.get('nin_express_personalization');
 
   const enabledNinModServices = useMemo(
     () => ninModServices.filter(s => s.enabled !== false && s.is_active !== false),
@@ -690,6 +691,27 @@ export const IdentityOverviewView: React.FC<IdentityOverviewViewProps> = ({
               </div>
             )}
           </button>
+
+          {expressPersonalItem && (
+            <button
+              type="button"
+              onClick={() => onNavigate({ dedicatedService: 'nin_express_personalization' })}
+              className={cardBase}
+            >
+              <div className={iconBox}>
+                <UserCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
+                  Express Personalisation
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Fast-track Tracking ID</div>
+              </div>
+              <div className="text-sm font-extrabold font-mono tabular-nums text-blue-700 dark:text-blue-400">
+                ₦{Number(expressPersonalItem.price ?? expressPersonalItem.selling_price ?? 0).toLocaleString('en-NG')}
+              </div>
+            </button>
+          )}
 
           <button
             type="button"

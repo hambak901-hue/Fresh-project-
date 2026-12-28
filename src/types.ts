@@ -566,6 +566,9 @@ export interface IdentityService {
   category: string;
   category_id?: string;
   category_name?: string;
+  category_label?: string;
+  is_refundable?: boolean;
+  no_record_charge?: number;
   price: number;
   selling_price?: number;
   wholesale_cost?: number;
@@ -2210,6 +2213,8 @@ export interface ModificationRequestItem {
   identity_type: 'NIN' | 'BVN' | 'ADDITIONAL' | string;
   service_key: string;
   service_name: string;
+  report_layout?: 'thegreendome_personalization' | string | null;
+  is_express_report?: boolean;
   masked_identifier: string;
   submitted_fields: Record<string, any>;
   supporting_documents: ModificationDocumentAttachment[];
@@ -2357,6 +2362,7 @@ export interface AdditionalServiceCatalogItem {
   key: string;
   service_key: string;
   category: 'additional_services' | string;
+  category_label?: string;
   identity_type: 'ADDITIONAL' | string;
   name: string;
   description: string;
@@ -2365,6 +2371,11 @@ export interface AdditionalServiceCatalogItem {
   is_active: boolean;
   enabled: boolean;
   is_refundable: boolean;
+  no_record_charge?: number;
+  supports_slip_type?: boolean;
+  supports_pdf_slip?: boolean;
+  tracking_id_min_length?: number;
+  tracking_id_max_length?: number;
   processing_type: 'manual' | string;
   manual_label: string;
   estimated_turnaround: string;

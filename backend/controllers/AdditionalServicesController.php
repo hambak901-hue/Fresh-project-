@@ -96,16 +96,6 @@ class AdditionalServicesController
                 'alternative_service_key' => 'nin_validation',
                 'alternative_label' => 'Check NIN Validation or Self-MOD IPE',
             ],
-            [
-                'service_key' => 'nin_express_personalization',
-                'name' => 'NIN Express Personalisation',
-                'supported' => false,
-                'status' => 'not_yet_supported',
-                'label' => 'Pending Verification',
-                'description' => 'Express Personalisation is not yet supported because its official provider API specification, required request fields, and wholesale tariff have not been confirmed.',
-                'alternative_service_key' => 'nin_personalization',
-                'alternative_label' => 'Use Standard NIN Personalisation',
-            ],
         ];
     }
 
@@ -471,23 +461,56 @@ class AdditionalServicesController
             $isAdmin
         );
 
+        $isTgdPersonalization = ($providerId === 'thegreendome' && in_array($serviceKey, [
+            'nin_personalization',
+            'personalization',
+            'nin_personalization_2',
+            'personalization_2',
+            'nin_express_personalization',
+            'express_personalization',
+        ], true));
+        $noRecordCharge = 0.0;
+        if ($fulfilmentMode !== 'internal_manual' && $providerId !== '' && $providerId !== 'hambak_manual') {
+            try {
+                $fcRow = $this->db->fetchOne(
+                    'SELECT failed_charge FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk LIMIT 1',
+                    ['pid' => $providerId, 'sk' => $serviceKey]
+                );
+                if ($fcRow && isset($fcRow['failed_charge']) && is_numeric($fcRow['failed_charge'])) {
+                    $noRecordCharge = max(0.0, round((float)$fcRow['failed_charge'], 2));
+                }
+            } catch (Throwable) {
+            }
+        }
+        $categoryLabel = in_array($serviceKey, ['nin_personalization', 'personalization', 'nin_personalization_2', 'personalization_2', 'nin_express_personalization', 'express_personalization'], true)
+            ? 'NIN Personalisation'
+            : (in_array($serviceKey, ['ipe_clearance', 'ipe', 'modification_clearance'], true)
+                ? 'Clearance & IPE'
+                : (in_array($serviceKey, ['nin_validation', 'validation'], true)
+                    ? 'NIN Validation'
+                    : 'Clearance & Additional Services'));
+
         $formatted = [
             'id' => (string)($row['id'] ?? ''),
             'key' => $serviceKey,
             'service_key' => $serviceKey,
             'category' => 'additional_services',
+            'category_label' => $categoryLabel,
             'identity_type' => 'ADDITIONAL',
             'name' => (string)($row['name'] ?? ''),
-            'description' => ($providerId === 'thegreendome' && in_array($serviceKey, ['nin_personalization_2', 'personalization_2'], true))
-                ? 'Retrieve NIN personalisation details using your NIMC enrolment Tracking ID via TheGreenDome (no slip-tier or downloadable PDF slip). Note: Non-refundable once submitted.'
-                : (($providerId === 'thegreendome' && in_array($serviceKey, ['nin_personalization', 'personalization'], true))
-                    ? 'Retrieve NIN personalisation details using your NIMC enrolment Tracking ID via TheGreenDome (no downloadable PDF slip). Note: Non-refundable once submitted.'
-                    : (string)($row['description'] ?? '')),
+            'description' => ($providerId === 'thegreendome' && in_array($serviceKey, ['nin_express_personalization', 'express_personalization'], true))
+                ? 'Fast-track NIN personalisation using your NIMC enrolment Tracking ID via TheGreenDome (no slip-tier or downloadable PDF slip). Note: Strictly non-refundable once submitted.'
+                : (($providerId === 'thegreendome' && in_array($serviceKey, ['nin_personalization_2', 'personalization_2'], true))
+                    ? 'Retrieve NIN personalisation details using your NIMC enrolment Tracking ID via TheGreenDome (no slip-tier or downloadable PDF slip). Note: Non-refundable once submitted.'
+                    : (($providerId === 'thegreendome' && in_array($serviceKey, ['nin_personalization', 'personalization'], true))
+                        ? 'Retrieve NIN personalisation details using your NIMC enrolment Tracking ID via TheGreenDome (no downloadable PDF slip). Note: Non-refundable once submitted.'
+                        : (string)($row['description'] ?? ''))),
             'selling_price' => $selling,
             'price' => $selling,
             'is_active' => (bool)($row['is_active'] ?? true),
             'enabled' => (bool)($row['is_active'] ?? true),
             'is_refundable' => $isRefundable,
+            'no_record_charge' => $noRecordCharge,
             'processing_type' => (string)($row['processing_type'] ?? 'manual'),
             'fulfilment_mode' => $fulfilmentMode,
             'sla_hours' => $slaHours,
@@ -495,6 +518,10 @@ class AdditionalServicesController
             'estimated_turnaround' => (string)(!empty($row['estimated_turnaround']) ? $row['estimated_turnaround'] : '24 – 72 Hours'),
             'supported_notes' => (string)($row['supported_notes'] ?? ''),
             'supports_subtypes' => $schemaAdapted['supports_subtypes'],
+            'supports_slip_type' => (in_array($serviceKey, ['nin_personalization_2', 'personalization_2'], true) && $providerId !== 'thegreendome' && !empty($schemaAdapted['supports_subtypes'])),
+            'supports_pdf_slip' => !$isTgdPersonalization,
+            'tracking_id_min_length' => $providerId === 'thegreendome' ? 5 : 1,
+            'tracking_id_max_length' => $providerId === 'thegreendome' ? 60 : 20,
             'subtype_options' => $schemaAdapted['subtype_options'],
             'required_fields' => $schemaAdapted['required_fields'],
             'required_documents' => $this->normalizeRequiredDocuments($rawDocs, $isAdmin),
@@ -677,6 +704,25 @@ class AdditionalServicesController
             $checklist = $cleanChecklist;
         }
         $isRefundable = array_key_exists('is_refundable', $row) ? (bool)(int)$row['is_refundable'] : true;
+        $svcKeyLower = strtolower(trim((string)($row['service_key'] ?? '')));
+        $rowProviderLower = strtolower(trim((string)($row['provider_id'] ?? '')));
+        $isPersonalizationKey = in_array($svcKeyLower, [
+            'nin_personalization',
+            'personalization',
+            'nin_personalization_2',
+            'personalization_2',
+            'nin_express_personalization',
+            'express_personalization',
+            'expresspersonalization',
+        ], true);
+        $isExpressReport = in_array($svcKeyLower, [
+            'nin_express_personalization',
+            'express_personalization',
+            'expresspersonalization',
+        ], true);
+        $reportLayout = ($rowProviderLower === 'thegreendome' && $isPersonalizationKey)
+            ? 'thegreendome_personalization'
+            : null;
 
         $item = array_merge([
             'id' => (string)($row['id'] ?? ''),
@@ -685,6 +731,8 @@ class AdditionalServicesController
             'identity_type' => 'ADDITIONAL',
             'service_key' => (string)($row['service_key'] ?? ''),
             'service_name' => (string)($row['service_name'] ?? ''),
+            'report_layout' => $reportLayout,
+            'is_express_report' => $isExpressReport,
             'masked_identifier' => (string)($row['masked_identifier'] ?? ''),
             'submitted_fields' => $fields,
             'supporting_documents' => $docs,
@@ -983,7 +1031,7 @@ class AdditionalServicesController
             }
             if (
                 in_array($sk, ['nin_express_personalization', 'express_personalization', 'expresspersonalization'], true)
-                && ($pid === 'thegreendome' || !empty($spec['unconfirmed']) || (float)($row['selling_price'] ?? 0) <= 0)
+                && (!empty($spec['unconfirmed']) || (float)($row['selling_price'] ?? 0) <= 0)
             ) {
                 continue;
             }
@@ -1307,8 +1355,10 @@ class AdditionalServicesController
                     $val = $digits;
                 } elseif (in_array($fk, ['tracking_id', 'ticket_id'], true)) {
                     $valClean = preg_replace('/\s+/', '', $val) ?? '';
-                    if (!preg_match('/^[A-Za-z0-9\-_]{1,20}$/', $valClean)) {
-                        Response::error(($fDef['label'] ?? 'Tracking / Ticket ID') . ' must be 1 to 20 alphanumeric characters.', 422);
+                    $trkMin = $effectiveSubmitProvider === 'thegreendome' ? 5 : 1;
+                    $trkMax = $effectiveSubmitProvider === 'thegreendome' ? 60 : 20;
+                    if (!preg_match('/^[A-Za-z0-9\-_]{' . $trkMin . ',' . $trkMax . '}$/', $valClean)) {
+                        Response::error(($fDef['label'] ?? 'Tracking / Ticket ID') . " must be {$trkMin} to {$trkMax} alphanumeric characters.", 422);
                     }
                     $val = $valClean;
                 } elseif ($fk === 'phone') {
@@ -1652,6 +1702,9 @@ class AdditionalServicesController
             if (str_contains($e->getMessage(), 'already linked')) {
                 Response::error($e->getMessage(), 409);
             }
+            if (\HambakTech\Services\AdminOpsContext::isActive() && in_array((int)$e->getCode(), [402, 503], true)) {
+                Response::error($e->getMessage(), (int)$e->getCode());
+            }
             $errMsg = Security::sanitizeWalletDebitError($e);
             $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
             Response::error($errMsg, $status);
@@ -1674,6 +1727,9 @@ class AdditionalServicesController
                     ], 'Service order already submitted.');
                     return;
                 }
+            }
+            if (\HambakTech\Services\AdminOpsContext::isActive() && in_array((int)$e->getCode(), [402, 503], true)) {
+                Response::error($e->getMessage(), (int)$e->getCode());
             }
             $errMsg = Security::sanitizeWalletDebitError($e);
             $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
@@ -2948,6 +3004,9 @@ class AdditionalServicesController
                 return $debitRes;
             });
         } catch (Throwable $e) {
+            if (\HambakTech\Services\AdminOpsContext::isActive() && in_array((int)$e->getCode(), [402, 503], true)) {
+                Response::error($e->getMessage(), (int)$e->getCode());
+            }
             $errMsg = Security::sanitizeWalletDebitError($e);
             $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
             Response::error($errMsg, $status);
@@ -3268,7 +3327,7 @@ class AdditionalServicesController
             $this->submitBatchValidation($request);
             return;
         }
-        if (!in_array($serviceKey, ['ipe_clearance', 'nin_personalization', 'nin_personalization_2'], true)) {
+        if (!in_array($serviceKey, ['ipe_clearance', 'nin_personalization', 'nin_personalization_2', 'nin_express_personalization', 'express_personalization'], true)) {
             Response::error('Batch tracking submission is supported for IPE Clearance and NIN Personalisation services.', 422);
         }
 
@@ -3336,7 +3395,7 @@ class AdditionalServicesController
             if ($clean === '') {
                 continue;
             }
-            if (preg_match('/^[A-Za-z0-9\-_]{1,20}$/', $clean) === 1) {
+            if (preg_match('/^[A-Za-z0-9\-_]{1,60}$/', $clean) === 1) {
                 $dedupeKey = strtoupper($clean);
                 if (isset($seen[$dedupeKey])) {
                     $duplicatesIgnored++;
@@ -3350,7 +3409,7 @@ class AdditionalServicesController
         }
 
         if (empty($validIds)) {
-            Response::error('Please enter at least one valid NIMC Tracking / Ticket ID (1–20 alphanumeric characters).', 422, [
+            Response::error('Please enter at least one valid NIMC Tracking / Ticket ID (alphanumeric characters).', 422, [
                 'invalid_tokens' => $invalidTokens,
             ]);
         }
@@ -3421,7 +3480,8 @@ class AdditionalServicesController
         }
 
         $orderMeta = $routerService->buildOrderRoutingMetadata($route);
-        $mappingSpec = TwoSureVerifyAdapter::getAdditionalMappingSpec($serviceKey)
+        $mappingSpec = $this->getMappingSpec($serviceKey, $route['provider_id'] ?? null)
+            ?? TwoSureVerifyAdapter::getAdditionalMappingSpec($serviceKey)
             ?? TheGreenDomeAdapter::getAdditionalMappingSpec($serviceKey)
             ?? [];
         $isRefundable = array_key_exists('is_refundable', $serviceRow)
@@ -3638,6 +3698,9 @@ class AdditionalServicesController
                 return $debitRes;
             });
         } catch (Throwable $e) {
+            if (\HambakTech\Services\AdminOpsContext::isActive() && in_array((int)$e->getCode(), [402, 503], true)) {
+                Response::error($e->getMessage(), (int)$e->getCode());
+            }
             $errMsg = Security::sanitizeWalletDebitError($e);
             $status = Security::isCustomerWalletInsufficient($e) ? 400 : 500;
             Response::error($errMsg, $status);
@@ -4068,6 +4131,287 @@ class AdditionalServicesController
                 'reply' => 'No previous validation submission found for this NIN in your history.',
             ],
         ], 'No previous validation submission found for this NIN.');
+    }
+
+    /**
+     * POST /api/additional-services/check-tracking
+     * Unified manual Tracking ID lookup for:
+     * - ipe_clearance (with admin-only free TheGreenDome /ipe/ipe-webhook.php fallback)
+     * - personalization (nin_personalization, nin_personalization_2, nin_express_personalization; admin-only free /personalization/personalization_check.php fallback)
+     * - modification_clearance (DB owner/admin lookup + live sync against order's assigned provider)
+     */
+    public function manualCheckByTracking(Request $request): void
+    {
+        $user = Auth::requireAuth($request);
+        $isAdmin = Auth::isAdmin($user) && (Auth::hasPermission($user, 'services') || Auth::hasPermission($user, 'manual_fulfilment'));
+        $body = $request->getBody();
+
+        $rawTracking = strtoupper(trim((string)($body['tracking_id'] ?? '')));
+        $cleanTracking = preg_replace('/[^A-Z0-9_-]/', '', $rawTracking) ?? '';
+        if (strlen($cleanTracking) < 5 || strlen($cleanTracking) > 60) {
+            Response::error('Please enter a valid Tracking ID (5 to 60 characters).', 422);
+        }
+
+        $groupRaw = strtolower(trim((string)($body['service_group'] ?? $body['service_key'] ?? '')));
+        if (in_array($groupRaw, ['ipe', 'ipe_clearance'], true)) {
+            $serviceGroup = 'ipe_clearance';
+            $allowedKeys = ['ipe_clearance', 'ipe'];
+            $gdFallbackKey = 'ipe_clearance';
+        } elseif (in_array($groupRaw, ['modification', 'modification_clearance', 'mod_clearance'], true)) {
+            $serviceGroup = 'modification_clearance';
+            $allowedKeys = ['modification_clearance', 'mod_clearance'];
+            $gdFallbackKey = '';
+        } elseif (in_array($groupRaw, ['personalization', 'nin_personalization', 'nin_personalization_2', 'personalization_2', 'nin_express_personalization', 'express_personalization', 'expresspersonalization'], true)) {
+            $serviceGroup = 'personalization';
+            $allowedKeys = [
+                'nin_personalization',
+                'personalization',
+                'nin_personalization_2',
+                'personalization_2',
+                'nin_express_personalization',
+                'express_personalization',
+                'expresspersonalization',
+            ];
+            $gdFallbackKey = in_array($groupRaw, ['nin_express_personalization', 'express_personalization', 'expresspersonalization'], true)
+                ? 'nin_express_personalization'
+                : 'nin_personalization';
+        } else {
+            $serviceGroup = 'all';
+            $allowedKeys = [
+                'ipe_clearance',
+                'ipe',
+                'modification_clearance',
+                'mod_clearance',
+                'nin_personalization',
+                'personalization',
+                'nin_personalization_2',
+                'personalization_2',
+                'nin_express_personalization',
+                'express_personalization',
+                'expresspersonalization',
+            ];
+            $gdFallbackKey = '';
+        }
+
+        $keyPlaceholders = [];
+        $params = [
+            't1' => $cleanTracking,
+            't2' => $cleanTracking,
+            't3' => $cleanTracking,
+            't4' => $cleanTracking,
+            't5' => $cleanTracking,
+        ];
+        foreach ($allowedKeys as $idx => $skVal) {
+            $ph = 'sk_' . $idx;
+            $keyPlaceholders[] = ':' . $ph;
+            $params[$ph] = $skVal;
+        }
+        $ownerClause = $isAdmin ? '' : 'AND user_id = :uid';
+        if (!$isAdmin) {
+            $params['uid'] = $user['id'];
+        }
+
+        $sql = 'SELECT * FROM modification_requests
+                WHERE identity_type = "ADDITIONAL"
+                  ' . $ownerClause . '
+                  AND LOWER(service_key) IN (' . implode(', ', $keyPlaceholders) . ')
+                  AND (
+                      UPPER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(submitted_fields, "$.tracking_id")), "")) = :t1
+                      OR UPPER(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(submitted_fields, "$.ticket_id")), "")) = :t2
+                      OR UPPER(COALESCE(provider_tracking_id, "")) = :t3
+                      OR UPPER(COALESCE(request_number, "")) = :t4
+                      OR UPPER(COALESCE(provider_reference, "")) = :t5
+                  )
+                ORDER BY created_at DESC
+                LIMIT 1';
+        $row = $this->db->fetchOne($sql, $params);
+
+        $buildLookupFromFormatted = function (array $formatted, string $fallbackTracking, string $svcGroup) use ($isAdmin): array {
+            $fields = is_array($formatted['submitted_fields'] ?? null) ? $formatted['submitted_fields'] : [];
+            $details = is_array($formatted['result_details'] ?? null) ? $formatted['result_details'] : [];
+            $nested = is_array($details['response'] ?? null) ? $details['response'] : [];
+            $pick = static function (array $cands): ?string {
+                foreach ($cands as $c) {
+                    if ($c !== null && !is_array($c) && !is_object($c)) {
+                        $s = trim((string)$c);
+                        if ($s !== '' && $s !== '—' && stripos($s, 'data:image/') !== 0) {
+                            return $s;
+                        }
+                    }
+                }
+                return null;
+            };
+            $fullName = $pick([
+                $details['name'] ?? null,
+                $details['full_name'] ?? null,
+                $details['fullname'] ?? null,
+                $nested['name'] ?? null,
+                $nested['full_name'] ?? null,
+                $nested['fullname'] ?? null,
+            ]);
+            if ($fullName === null) {
+                $fn = $pick([$details['firstname'] ?? null, $details['first_name'] ?? null, $nested['firstname'] ?? null, $nested['first_name'] ?? null]);
+                $mn = $pick([$details['middlename'] ?? null, $details['middle_name'] ?? null, $nested['middlename'] ?? null, $nested['middle_name'] ?? null]);
+                $sn = $pick([$details['surname'] ?? null, $details['last_name'] ?? null, $nested['surname'] ?? null, $nested['last_name'] ?? null]);
+                $joined = trim(implode(' ', array_filter([$fn, $mn, $sn])));
+                $fullName = $joined !== '' ? $joined : null;
+            }
+            $origTracking = $pick([
+                $fields['tracking_id'] ?? null,
+                $fields['ticket_id'] ?? null,
+                $fallbackTracking,
+            ]) ?: $fallbackTracking;
+            $newTracking = $pick([
+                $details['new_tracking_id'] ?? null,
+                $details['new_id'] ?? null,
+                $details['cleared_tracking_id'] ?? null,
+                $nested['new_tracking_id'] ?? null,
+            ]);
+            $retTracking = $pick([
+                $formatted['provider_tracking_id'] ?? null,
+                $details['tracking_id'] ?? null,
+            ]);
+            if ($newTracking === null && $retTracking !== null && strtoupper($retTracking) !== strtoupper($origTracking)) {
+                $newTracking = $retTracking;
+            }
+            $rawReply = $pick([
+                $details['message'] ?? null,
+                $details['reply'] ?? null,
+                $details['remarks'] ?? null,
+                $formatted['provider_remarks'] ?? null,
+            ]);
+            if ($rawReply !== null && !$isAdmin && Security::isInternalErrorMessage($rawReply)) {
+                $rawReply = $this->sanitizeCustomerError($rawReply);
+            }
+            $skLower = strtolower(trim((string)($formatted['service_key'] ?? '')));
+            $isExpress = !empty($formatted['is_express_report']) || in_array($skLower, ['nin_express_personalization', 'express_personalization', 'expresspersonalization'], true);
+            return [
+                'service_group' => $svcGroup === 'all' ? (str_contains($skLower, 'ipe') ? 'ipe_clearance' : (str_contains($skLower, 'mod') ? 'modification_clearance' : 'personalization')) : $svcGroup,
+                'service_key' => (string)($formatted['service_key'] ?? ''),
+                'tracking_id' => $origTracking,
+                'new_tracking_id' => $newTracking,
+                'name' => $fullName,
+                'nin' => $pick([$details['nin'] ?? null, $nested['nin'] ?? null, $details['idNumber'] ?? null]),
+                'dob' => $pick([$details['dob'] ?? null, $details['birthdate'] ?? null, $details['date_of_birth'] ?? null, $nested['dob'] ?? null]),
+                'date' => $formatted['completed_at'] ?? $formatted['created_at'] ?? null,
+                'status' => (string)($formatted['status'] ?? 'pending'),
+                'is_express' => $isExpress,
+                'reply' => $rawReply,
+                'has_photo' => !empty($formatted['result_photo_document']),
+                'photo' => null,
+                'result_photo_document' => $formatted['result_photo_document'] ?? null,
+                'report_layout' => $formatted['report_layout'] ?? null,
+            ];
+        };
+
+        if ($row) {
+            $syncMessage = 'Current status retrieved.';
+            if (!FulfilmentRouterService::isInternalManualOrder($row)) {
+                $sync = $this->syncProviderStatusForRow($row, $isAdmin ? (string)$user['id'] : null);
+                $row = $sync['row'] ?? $row;
+                $syncMessage = (string)($sync['message'] ?? $syncMessage);
+            }
+            $formatted = $this->formatRequestRow($row, $isAdmin);
+            $lookup = $buildLookupFromFormatted($formatted, $cleanTracking, $serviceGroup);
+            Response::success([
+                'found' => true,
+                'source' => 'ledger',
+                'request' => $formatted,
+                'lookup' => $lookup,
+            ], $syncMessage);
+            return;
+        }
+
+        // Admin-only read-only fallback against TheGreenDome's FREE status check endpoints
+        // (/ipe/ipe-webhook.php and /personalization/personalization_check.php) — zero charge, zero cross-customer PII leak.
+        if ($isAdmin && $gdFallbackKey !== '') {
+            $gdRow = $this->db->fetchOne('SELECT * FROM providers WHERE id = "thegreendome" LIMIT 1');
+            $routerService = new FulfilmentRouterService($this->db);
+            if ($gdRow && !empty($gdRow['is_active']) && $routerService->hasProviderCredentials('thegreendome', $gdRow)) {
+                $gdAdapter = new TheGreenDomeAdapter();
+                if ($gdAdapter->hasCredentials()) {
+                    $res = $gdAdapter->checkStatus($cleanTracking, $gdFallbackKey, null, ['tracking_id' => $cleanTracking]);
+                    $extracted = ResultDocumentService::extractProviderResult($res);
+                    $details = is_array($extracted['result_details'] ?? null) ? $extracted['result_details'] : [];
+                    $rawStatus = strtolower(trim((string)($res['status'] ?? 'pending')));
+                    $notFound = !empty($res['lookup_not_found']) || !empty($res['upstream_unavailable']);
+
+                    if (!$notFound) {
+                        $transientPhotoDataUri = null;
+                        foreach ((array)($extracted['extracted_photos'] ?? []) as $ep) {
+                            $decP = ResultDocumentService::decodeAndValidateProviderImageBase64((string)($ep['base64'] ?? ''), (string)($ep['mime'] ?? ''));
+                            if (!empty($decP['ok']) && is_string($decP['bytes'])) {
+                                $transientPhotoDataUri = 'data:' . ($decP['mime'] ?: 'image/jpeg') . ';base64,' . base64_encode($decP['bytes']);
+                                break;
+                            }
+                        }
+                        $rawReply = trim((string)($details['message'] ?? $details['reply'] ?? $details['remarks'] ?? $res['message'] ?? ''));
+                        $safeReply = $rawReply !== '' ? $this->sanitizeCustomerError($rawReply) : null;
+                        $retTrack = trim((string)($extracted['tracking_id'] ?? $details['tracking_id'] ?? ''));
+                        $newTrack = trim((string)($details['new_tracking_id'] ?? $details['new_id'] ?? ''));
+                        if ($newTrack === '' && $retTrack !== '' && strtoupper($retTrack) !== strtoupper($cleanTracking)) {
+                            $newTrack = $retTrack;
+                        }
+                        $provSvcLower = strtolower(trim((string)($res['provider_service'] ?? $details['service'] ?? '')));
+                        $isExp = str_contains($provSvcLower, 'express') || $gdFallbackKey === 'nin_express_personalization';
+
+                        Response::success([
+                            'found' => true,
+                            'source' => 'thegreendome_live',
+                            'request' => null,
+                            'lookup' => [
+                                'service_group' => $serviceGroup,
+                                'service_key' => $isExp ? 'nin_express_personalization' : $gdFallbackKey,
+                                'tracking_id' => $cleanTracking,
+                                'new_tracking_id' => $newTrack !== '' ? $newTrack : null,
+                                'name' => !empty($details['name']) ? (string)$details['name'] : (!empty($details['full_name']) ? (string)$details['full_name'] : null),
+                                'nin' => !empty($details['nin']) ? (string)$details['nin'] : null,
+                                'dob' => !empty($details['dob']) ? (string)$details['dob'] : null,
+                                'date' => $details['created_at'] ?? gmdate('c'),
+                                'status' => $rawStatus !== '' ? $rawStatus : 'pending',
+                                'is_express' => $isExp,
+                                'reply' => $safeReply,
+                                'has_photo' => $transientPhotoDataUri !== null,
+                                'photo' => $transientPhotoDataUri,
+                                'result_photo_document' => null,
+                                'report_layout' => $serviceGroup === 'personalization' ? 'thegreendome_personalization' : null,
+                            ],
+                        ], $safeReply ?: 'Live status retrieved.');
+                        return;
+                    }
+                }
+            }
+        }
+
+        $labelMap = [
+            'ipe_clearance' => 'IPE Clearance',
+            'modification_clearance' => 'Modification Clearance',
+            'personalization' => 'Personalization',
+            'all' => 'service',
+        ];
+        $lbl = $labelMap[$serviceGroup] ?? 'service';
+        Response::success([
+            'found' => false,
+            'source' => 'ledger',
+            'request' => null,
+            'lookup' => [
+                'service_group' => $serviceGroup,
+                'service_key' => $gdFallbackKey ?: $serviceGroup,
+                'tracking_id' => $cleanTracking,
+                'new_tracking_id' => null,
+                'name' => null,
+                'nin' => null,
+                'dob' => null,
+                'date' => null,
+                'status' => 'not_found',
+                'is_express' => false,
+                'reply' => "No {$lbl} record with Tracking ID {$cleanTracking} was found.",
+                'has_photo' => false,
+                'photo' => null,
+                'result_photo_document' => null,
+                'report_layout' => null,
+            ],
+        ], "No {$lbl} record with that Tracking ID was found.");
     }
 
     /**

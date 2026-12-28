@@ -23,15 +23,16 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
     public const SERVICE_COSTS = [
         '/bvn/' => 55.00,
+        '/bvnfull/' => 65.00,
         '/nin/' => 90.00,
-        '/phone/' => 80.00,
+        '/phone/' => 90.00,
         '/demographic/' => 90.00,
         '/ipe/' => 295.00,
         '/ipe/ipe-webhook.php' => 0.00,
         '/validation/' => 350.00,
         '/validation/check.php' => 0.00,
         '/personalization/' => 140.00,
-        '/expresspersonalization/' => 0.00, // Unverified tariff — requires merchant confirmation
+        '/expresspersonalization/' => 295.00,
         '/personalization/personalization_check.php' => 0.00,
     ];
 
@@ -190,10 +191,10 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'method' => 'POST',
                 'json_only' => true,
                 'is_refundable' => false,
-                'wholesale_cost' => 0.00,
-                'documented' => false,
-                'unconfirmed' => true,
-                'price_verification_status' => 'unconfirmed_endpoint_and_cost',
+                'wholesale_cost' => 295.00,
+                'documented' => true,
+                'unconfirmed' => false,
+                'price_verification_status' => 'live_api_verified',
                 'fields' => [
                     'tracking_id' => 'tracking_id',
                 ],
@@ -205,10 +206,10 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'method' => 'POST',
                 'json_only' => true,
                 'is_refundable' => false,
-                'wholesale_cost' => 0.00,
-                'documented' => false,
-                'unconfirmed' => true,
-                'price_verification_status' => 'unconfirmed_endpoint_and_cost',
+                'wholesale_cost' => 295.00,
+                'documented' => true,
+                'unconfirmed' => false,
+                'price_verification_status' => 'live_api_verified',
                 'fields' => [
                     'tracking_id' => 'tracking_id',
                 ],
@@ -224,19 +225,19 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
     }
 
     /**
-     * Complete documented TheGreenDome Gateway tariff schedule (NGN per request).
-     * Strictly limited to documented TheGreenDome services.
-     * Express Personalization is NOT present in the supplied OpenAPI 3.0 docs and remains unconfirmed/inactive.
+     * Complete live-verified TheGreenDome Gateway tariff schedule (NGN per request).
+     * Synchronized against GET https://thegreendome.com.ng/api/services/ (2026-12-28).
      *
-     * @return array<string, array{endpoint: string, wholesale_cost: float, name: string, unconfirmed?: bool}>
+     * @return array<string, array{endpoint: string, wholesale_cost: float, name: string, unconfirmed?: bool, no_record_price?: float}>
      */
     public static function getCatalogTariffs(): array
     {
         return [
-            'bvn_v1' => ['endpoint' => '/bvn/', 'wholesale_cost' => 55.00, 'name' => 'BVN Verification'],
-            'nin_v1' => ['endpoint' => '/nin/', 'wholesale_cost' => 90.00, 'name' => 'NIN Verification'],
-            'phone_v1' => ['endpoint' => '/phone/', 'wholesale_cost' => 80.00, 'name' => 'Phone Verification'],
-            'demo_v1' => ['endpoint' => '/demographic/', 'wholesale_cost' => 90.00, 'name' => 'Demographic Search'],
+            'bvn_v1' => ['endpoint' => '/bvn/', 'wholesale_cost' => 55.00, 'no_record_price' => 0.00, 'name' => 'BVN Verification'],
+            'bvn_full' => ['endpoint' => '/bvnfull/', 'wholesale_cost' => 65.00, 'no_record_price' => 65.00, 'name' => 'BVN Full Details'],
+            'nin_v1' => ['endpoint' => '/nin/', 'wholesale_cost' => 90.00, 'no_record_price' => 90.00, 'name' => 'NIN Verification'],
+            'phone_v1' => ['endpoint' => '/phone/', 'wholesale_cost' => 90.00, 'no_record_price' => 0.00, 'name' => 'Phone Verification'],
+            'demo_v1' => ['endpoint' => '/demographic/', 'wholesale_cost' => 90.00, 'no_record_price' => 90.00, 'name' => 'Demographic Search'],
             'ipe_clearance' => ['endpoint' => '/ipe/', 'wholesale_cost' => 295.00, 'name' => 'IPE Clearance'],
             'validation' => ['endpoint' => '/validation/', 'wholesale_cost' => 350.00, 'name' => 'NIN Validation'],
             'nin_validation' => ['endpoint' => '/validation/', 'wholesale_cost' => 350.00, 'name' => 'NIN Validation'],
@@ -244,8 +245,8 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             'nin_personalization' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization'],
             'personalization_2' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization 2'],
             'nin_personalization_2' => ['endpoint' => '/personalization/', 'wholesale_cost' => 140.00, 'name' => 'Personalization 2'],
-            'express_personalization' => ['endpoint' => '/expresspersonalization/', 'wholesale_cost' => 0.00, 'name' => 'Express Personalization', 'unconfirmed' => true],
-            'nin_express_personalization' => ['endpoint' => '/expresspersonalization/', 'wholesale_cost' => 0.00, 'name' => 'Express Personalization', 'unconfirmed' => true],
+            'express_personalization' => ['endpoint' => '/expresspersonalization/', 'wholesale_cost' => 295.00, 'name' => 'Express Personalization'],
+            'nin_express_personalization' => ['endpoint' => '/expresspersonalization/', 'wholesale_cost' => 295.00, 'name' => 'Express Personalization'],
         ];
     }
 
@@ -260,7 +261,9 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
     }
 
     /**
-     * Health ping using documented FREE endpoints (IPE webhook primary, Validation check.php fallback).
+     * Health ping using documented FREE endpoints:
+     * 1) GET /api/user/ (primary — verifies bearer auth and live wallet balance in one call)
+     * 2) POST /ipe/ipe-webhook.php & POST /validation/check.php (fallbacks)
      */
     public function ping(): array
     {
@@ -270,6 +273,45 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'status' => 'unconfigured',
                 'latency_ms' => 0,
                 'message' => 'TheGreenDome API bearer token is not configured.',
+                'timestamp' => date('c'),
+            ];
+        }
+
+        // Primary free read-only health & balance probe (verified HTTP 200 live on 2026-12-28)
+        $balProbe = $this->queryBalance();
+        if (!empty($balProbe['success'])) {
+            $bal = $balProbe['balance'];
+            $cur = (string)($balProbe['currency'] ?? 'NGN');
+            return [
+                'provider' => 'thegreendome',
+                'status' => 'operational',
+                'http_code' => (int)($balProbe['code'] ?? 200),
+                'latency_ms' => (int)($balProbe['latency_ms'] ?? 0),
+                'balance' => $bal,
+                'currency' => $cur,
+                'diagnostics' => [
+                    'endpoint' => '/user/',
+                    'http_code' => (int)($balProbe['code'] ?? 200),
+                    'latency_ms' => (int)($balProbe['latency_ms'] ?? 0),
+                    'balance' => $bal,
+                    'currency' => $cur,
+                ],
+                'message' => sprintf('TheGreenDome gateway reachable & authenticated via GET /user/ (HTTP %d, balance %s %.2f).', (int)($balProbe['code'] ?? 200), $cur, (float)$bal),
+                'timestamp' => date('c'),
+            ];
+        }
+        if (($balProbe['status'] ?? '') === 'auth_error') {
+            return [
+                'provider' => 'thegreendome',
+                'status' => 'error',
+                'http_code' => (int)($balProbe['code'] ?? 401),
+                'latency_ms' => (int)($balProbe['latency_ms'] ?? 0),
+                'diagnostics' => [
+                    'endpoint' => '/user/',
+                    'http_code' => (int)($balProbe['code'] ?? 401),
+                    'latency_ms' => (int)($balProbe['latency_ms'] ?? 0),
+                ],
+                'message' => 'TheGreenDome authentication failed (HTTP ' . (int)($balProbe['code'] ?? 401) . '): Invalid Bearer token.',
                 'timestamp' => date('c'),
             ];
         }
@@ -365,8 +407,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
     /**
      * Query documented wallet balance endpoint (GET /api/user/).
-     * Note: Live production server currently returns HTTP 404 HTML for /api/user/,
-     * so we report endpoint_unavailable gracefully without fabricating a balance.
+     * Verified live HTTP 200 JSON on 2026-12-28 (balance & currency nested under data.*).
      */
     public function queryBalance(): array
     {
@@ -433,12 +474,13 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         }
 
         $rawBal = $decoded['balance'] ?? $decoded['wallet_balance'] ?? ($decoded['data']['balance'] ?? null);
+        $rawCur = $decoded['data']['currency'] ?? $decoded['currency'] ?? 'NGN';
         if ($code >= 200 && $code < 300 && $rawBal !== null && is_numeric($rawBal)) {
             return [
                 'success' => true,
                 'status' => 'ok',
                 'balance' => round((float)$rawBal, 2),
-                'currency' => (string)($decoded['currency'] ?? 'NGN'),
+                'currency' => (string)(is_string($rawCur) && trim($rawCur) !== '' ? trim($rawCur) : 'NGN'),
                 'code' => $code,
                 'latency_ms' => $latencyMs,
                 'message' => 'Wallet balance retrieved.',
@@ -473,7 +515,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         }
 
         $resolvedEndpoint = $this->resolveEndpoint($endpoint, $payload);
-        if ($resolvedEndpoint === '/expresspersonalization/' && (float)(self::SERVICE_COSTS['/expresspersonalization/'] ?? 0.0) <= 0.0) {
+        if ($resolvedEndpoint === '/expresspersonalization/' && $this->getConfiguredExpressWholesaleCost() <= 0.0) {
             return [
                 'status' => 'failed',
                 'success' => false,
@@ -482,7 +524,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'pre_acceptance_failure' => true,
                 'confirmed_no_charge' => true,
                 'code' => 503,
-                'message' => 'Express Personalisation is not in the supplied OpenAPI docs and remains inactive until endpoint and wholesale cost are confirmed.',
+                'message' => 'Express Personalisation endpoint is live, but remains paused until a positive wholesale tariff is confirmed in Service Routing.',
                 'reference' => $reference,
             ];
         }
@@ -871,7 +913,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         }
 
         $resolvedEndpoint = $this->resolveEndpoint((string)($endpointOverride ?: $spec['endpoint']), array_merge($fields, ['service_key' => $sk]));
-        if ((!empty($spec['unconfirmed']) || $resolvedEndpoint === '/expresspersonalization/') && (float)($spec['wholesale_cost'] ?? 0.0) <= 0.0) {
+        if ($resolvedEndpoint === '/expresspersonalization/' && max((float)($spec['wholesale_cost'] ?? 0.0), $this->getConfiguredExpressWholesaleCost()) <= 0.0) {
             return [
                 'success' => false,
                 'accepted' => false,
@@ -880,7 +922,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
                 'confirmed_no_charge' => true,
                 'status' => 'failed',
                 'code' => 503,
-                'message' => 'Express Personalisation is not in the supplied OpenAPI docs and remains inactive until endpoint and wholesale cost are confirmed.',
+                'message' => 'Express Personalisation endpoint is live, but remains paused until a positive wholesale tariff is confirmed in Service Routing.',
                 'reference' => $ref,
             ];
         }
@@ -899,7 +941,10 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             ];
         }
 
-        $http = $this->executeJsonPost($resolvedEndpoint, $requestBody, $ref, $this->timeout);
+        $reqTimeout = in_array($resolvedEndpoint, ['/personalization/', '/expresspersonalization/'], true)
+            ? max(90, $this->timeout)
+            : $this->timeout;
+        $http = $this->executeJsonPost($resolvedEndpoint, $requestBody, $ref, $reqTimeout);
         if (!empty($http['transport_error']) || !empty($http['upstream_failed_text']) || !empty($http['invalid_json'])) {
             $isConfirmedNoCharge = !empty($http['confirmed_no_charge']);
             $isUncertain = !$isConfirmedNoCharge && !empty($http['uncertain_outcome']);
@@ -1289,7 +1334,8 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             $reqBody = ['tracking_id' => $trackingId];
         }
 
-        $http = $this->executeJsonPost($statusEndpoint, $reqBody, $providerReference, $this->timeout, true);
+        $pollTimeout = $statusEndpoint === '/personalization/personalization_check.php' ? max(90, $this->timeout) : $this->timeout;
+        $http = $this->executeJsonPost($statusEndpoint, $reqBody, $providerReference, $pollTimeout, true);
         $decodedRaw = is_array($http['decoded'] ?? null) ? $http['decoded'] : null;
         $upstreamCfgMsg = strtolower(trim((string)($decodedRaw['message'] ?? '')));
         if ($statusEndpoint === '/personalization/personalization_check.php' && (((int)($http['code'] ?? 0) >= 500) || str_contains($upstreamCfgMsg, 's8v credentials') || str_contains($upstreamCfgMsg, 'service configuration error'))) {
@@ -1381,7 +1427,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         ]);
         $hasSubstantiveData = $trackingCandidate !== '';
         if (!$hasSubstantiveData) {
-            foreach (['name', 'full_name', 'fullname', 'firstname', 'first_name', 'surname', 'last_name', 'dob', 'birthdate', 'date_of_birth'] as $subKey) {
+            foreach (['name', 'full_name', 'fullname', 'firstname', 'firstName', 'first_name', 'surname', 'lastName', 'last_name', 'middleName', 'idNumber', 'nin', 'dob', 'birthdate', 'date_of_birth', 'dateOfBirth'] as $subKey) {
                 $val = $pickNonEmpty([
                     $deepResp[$subKey] ?? null,
                     $nested[$subKey] ?? null,
@@ -1512,6 +1558,9 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
     {
         $serviceKey = strtolower(trim((string)($payload['service_key'] ?? '')));
         if ($serviceKey !== '') {
+            if ($serviceKey === 'bvn_full' || $serviceKey === 'bvnfull') {
+                return '/bvnfull/';
+            }
             if (str_starts_with($serviceKey, 'bvn_') && $serviceKey !== 'bvn_retrieval') {
                 return '/bvn/';
             }
@@ -1564,6 +1613,9 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         if (str_contains($ep, 'personalization')) {
             return '/personalization/';
         }
+        if (str_contains($ep, 'bvnfull') || str_contains($ep, 'bvn_full')) {
+            return '/bvnfull/';
+        }
         if (str_contains($ep, 'bvn')) {
             return '/bvn/';
         }
@@ -1581,7 +1633,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         $cleanDigits = static fn (mixed $v): string => preg_replace('/\D/', '', (string)($v ?? '')) ?? '';
 
         return match ($resolvedEndpoint) {
-            '/bvn/' => [
+            '/bvn/', '/bvnfull/' => [
                 'number' => $cleanDigits($payload['number'] ?? $payload['bvn'] ?? $payload['search_value'] ?? ''),
             ],
             '/nin/' => [
@@ -1613,7 +1665,7 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
     private function validateRequestPayload(string $endpoint, array $body): ?string
     {
         return match ($endpoint) {
-            '/bvn/' => strlen((string)($body['number'] ?? '')) === 11 ? null : 'A valid 11-digit BVN is required.',
+            '/bvn/', '/bvnfull/' => strlen((string)($body['number'] ?? '')) === 11 ? null : 'A valid 11-digit BVN is required.',
             '/nin/' => strlen((string)($body['number'] ?? '')) >= 11 ? null : 'A valid 11-digit NIN or VNIN is required.',
             '/phone/' => strlen((string)($body['number'] ?? '')) >= 10 ? null : 'A valid Nigerian phone number is required.',
             '/demographic/' => (
@@ -1624,10 +1676,10 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             ) ? 'First name, last name, gender (m/f), and date of birth (DD-MM-YYYY) are required for demographic search.' : null,
             '/ipe/', '/ipe/ipe-webhook.php', '/personalization/', '/expresspersonalization/', '/personalization/personalization_check.php' => (
                 trim((string)($body['tracking_id'] ?? '')) !== ''
-                && preg_match('/^[A-Za-z0-9\-_]{1,20}$/', trim((string)($body['tracking_id'] ?? ''))) === 1
+                && preg_match('/^[A-Za-z0-9\-_]{5,60}$/', trim((string)($body['tracking_id'] ?? ''))) === 1
             )
                 ? null
-                : 'A single valid tracking ID (1–20 alphanumeric characters) is required per upstream request.',
+                : 'A single valid tracking ID (5–60 alphanumeric characters) is required per upstream request.',
             '/validation/', '/validation/check.php' => strlen((string)($body['nin'] ?? '')) === 11
                 ? null
                 : 'A valid 11-digit NIN is required.',
@@ -1678,9 +1730,51 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         if ($rawPrice !== null && $rawPrice !== '' && is_numeric($rawPrice) && (float)$rawPrice > 0) {
             return round((float)$rawPrice, 2);
         }
+        if ($endpoint === '/expresspersonalization/') {
+            $cfgCost = $this->getConfiguredExpressWholesaleCost();
+            return $cfgCost > 0 ? $cfgCost : null;
+        }
         return isset(self::SERVICE_COSTS[$endpoint]) && self::SERVICE_COSTS[$endpoint] > 0
             ? (float)self::SERVICE_COSTS[$endpoint]
             : null;
+    }
+
+    /**
+     * Reads any admin-confirmed positive wholesale cost for TheGreenDome Express Personalization
+     * from DB mappings/catalogue so activation works immediately once tariff is confirmed.
+     */
+    private function getConfiguredExpressWholesaleCost(): float
+    {
+        $staticCost = (float)(self::SERVICE_COSTS['/expresspersonalization/'] ?? 0.0);
+        if ($staticCost > 0.0) {
+            return $staticCost;
+        }
+        try {
+            $psm = $this->db->fetchOne(
+                'SELECT wholesale_cost FROM provider_service_mappings
+                 WHERE LOWER(provider_id) = "thegreendome"
+                   AND service_key IN ("nin_express_personalization", "express_personalization")
+                   AND is_active = 1
+                   AND wholesale_cost > 0
+                 ORDER BY wholesale_cost DESC LIMIT 1'
+            );
+            if ($psm && is_numeric($psm['wholesale_cost'] ?? null) && (float)$psm['wholesale_cost'] > 0) {
+                return round((float)$psm['wholesale_cost'], 2);
+            }
+            $cat = $this->db->fetchOne(
+                'SELECT wholesale_cost FROM service_catalogue
+                 WHERE LOWER(provider_id) = "thegreendome"
+                   AND service_key IN ("nin_express_personalization", "express_personalization")
+                   AND is_active = 1
+                   AND wholesale_cost > 0
+                 LIMIT 1'
+            );
+            if ($cat && is_numeric($cat['wholesale_cost'] ?? null) && (float)$cat['wholesale_cost'] > 0) {
+                return round((float)$cat['wholesale_cost'], 2);
+            }
+        } catch (Throwable) {
+        }
+        return 0.0;
     }
 
     private function executeJsonPost(string $endpoint, array $body, string $reference, int $timeout, bool $retryOnTransient = false): array

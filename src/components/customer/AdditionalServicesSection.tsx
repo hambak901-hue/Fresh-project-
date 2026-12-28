@@ -39,6 +39,16 @@ import { ServiceSubmissionCallout } from './nin/ServiceSubmissionCallout';
 import { NinValidationWorkspace } from './nin/NinValidationWorkspace';
 import { ProtectedResultPhoto } from './nin/ProtectedResultPhoto';
 import { IpeClearanceResultCard } from './nin/IpeClearanceResultCard';
+import {
+  TheGreenDomePersonalizationCard,
+  buildTheGreenDomeSlipRecord,
+  isTheGreenDomePersonalizationReport,
+} from './nin/TheGreenDomePersonalizationCard';
+import { IdentitySlipModal } from './IdentitySlipModal';
+import {
+  TrackingLookupResultData,
+  TrackingLookupResultModal,
+} from './nin/TrackingLookupResultModal';
 import { TransactionPinModal } from './TransactionPinModal';
 import {
   AdditionalServiceCatalogItem,
@@ -313,6 +323,16 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
   const [previewMimeType, setPreviewMimeType] = useState<string>('application/pdf');
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [slipModalRecord, setSlipModalRecord] = useState<Record<string, any> | null>(null);
+
+  // Unified Tracking Manual Check + TheGreenDome-style Result Popup Modal
+  const [trackingManualInput, setTrackingManualInput] = useState('');
+  const [trackingManualBusy, setTrackingManualBusy] = useState(false);
+  const [trackingManualError, setTrackingManualError] = useState<string | null>(null);
+  const [trackingMatchedReq, setTrackingMatchedReq] = useState<AdditionalServiceRequest | null>(null);
+  const [lookupModalOpen, setLookupModalOpen] = useState(false);
+  const [lookupModalData, setLookupModalData] = useState<TrackingLookupResultData | null>(null);
+  const [lookupModalReq, setLookupModalReq] = useState<AdditionalServiceRequest | null>(null);
 
   const loadCatalog = useCallback(async () => {
     setLoadingCatalog(true);
@@ -457,8 +477,17 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
 
   const supportsSlipType = useMemo(() => {
     if (!isSlipTierService) return false;
+    if (isAdminOps && selectedProviderOption?.supports_subtypes !== undefined) {
+      return Boolean(selectedProviderOption.supports_subtypes);
+    }
+    if (!isAdminOps && selectedService?.supports_slip_type !== undefined) {
+      return Boolean(selectedService.supports_slip_type);
+    }
+    if (!isAdminOps && selectedService?.supports_subtypes !== undefined) {
+      return Boolean(selectedService.supports_subtypes);
+    }
     return effectiveProviderIdLower !== 'thegreendome';
-  }, [isSlipTierService, effectiveProviderIdLower]);
+  }, [isSlipTierService, isAdminOps, selectedProviderOption, selectedService, effectiveProviderIdLower]);
 
   const activeSubtypeOptions = useMemo<
     Array<{
@@ -515,6 +544,8 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
         'ipe_clearance',
         'nin_personalization',
         'nin_personalization_2',
+        'nin_express_personalization',
+        'express_personalization',
         'personalization',
         'personalization_2',
       ].includes(selectedService.service_key)
@@ -533,6 +564,9 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     return 'tracking_id';
   }, [selectedService, isAdminOps, selectedProviderId, supportsSubtypes]);
 
+  const trackingMinLen = Math.max(1, Number(selectedService?.tracking_id_min_length ?? (effectiveProviderIdLower === 'thegreendome' ? 5 : 1)));
+  const trackingMaxLen = Math.max(trackingMinLen, Number(selectedService?.tracking_id_max_length ?? 60));
+
   const parsedTrackingBatch = useMemo(() => {
     if (!isBatchTrackingService) {
       return { validIds: [] as string[], duplicatesIgnored: 0, invalidTokens: [] as string[], exceedsMax: false, hasInput: false };
@@ -546,11 +580,12 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     const validIds: string[] = [];
     let duplicatesIgnored = 0;
     const invalidTokens: string[] = [];
+    const trkRegex = new RegExp(`^[A-Za-z0-9\\-_]{${trackingMinLen},${trackingMaxLen}}$`);
 
     for (const tok of tokens) {
       const clean = tok.replace(/\s+/g, '');
       if (!clean) continue;
-      if (/^[A-Za-z0-9\-_]{1,20}$/.test(clean)) {
+      if (trkRegex.test(clean)) {
         const upper = clean.toUpperCase();
         if (seen.has(upper)) {
           duplicatesIgnored++;
@@ -582,9 +617,18 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     ? (parsedTrackingBatch.validIds.length > 0 ? totalSubmissionDebit : effectiveCharge)
     : effectiveCharge;
 
+  const isTgdDirectWallet = isAdminOps && effectiveProviderIdLower === 'thegreendome';
+  const tgdWallet = opsCtx?.theGreenDomeWallet;
+  const tgdUnavailable = isTgdDirectWallet && (!tgdWallet || !tgdWallet.reachable || tgdWallet.balance === null);
+  const activeWalletBalance = isTgdDirectWallet ? Number(tgdWallet?.balance ?? 0) : walletBalance;
+
   const refreshActiveWallet = (nextBalance?: number | null) => {
     if (isAdminOps) {
-      opsCtx?.refreshOpsWallet(typeof nextBalance === 'number' ? nextBalance : undefined);
+      if (isTgdDirectWallet) {
+        void opsCtx?.refreshTheGreenDomeWallet?.();
+      } else {
+        opsCtx?.refreshOpsWallet(typeof nextBalance === 'number' ? nextBalance : undefined);
+      }
       return Promise.resolve();
     }
     return refreshUser();
@@ -785,7 +829,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     if (!selectedService) return 'Please select a service.';
     if (isBatchTrackingService) {
       if (parsedTrackingBatch.validIds.length === 0) {
-        return 'Enter at least one valid NIMC Tracking / Ticket ID (1–20 alphanumeric characters).';
+        return `Enter at least one valid NIMC Tracking / Ticket ID (${trackingMinLen}–${trackingMaxLen} alphanumeric characters).`;
       }
       if (parsedTrackingBatch.exceedsMax) {
         return `Maximum 100 unique tracking IDs allowed per batch. You entered ${parsedTrackingBatch.validIds.length}.`;
@@ -823,7 +867,14 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
         return selectedService.cost_error || 'Verified provider API cost is not configured for this service.';
       }
     }
-    if (walletBalance < displaySubmissionCharge) {
+    if (isTgdDirectWallet) {
+      if (tgdUnavailable) {
+        return `TheGreenDome live wallet balance is unavailable${tgdWallet?.error ? ` (${tgdWallet.error})` : ''}. Request blocked — your HAMBAK Operations Wallet will NOT be charged.`;
+      }
+      if (activeWalletBalance < displaySubmissionCharge) {
+        return `Insufficient TheGreenDome account balance (₦${activeWalletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })} available, ₦${displaySubmissionCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })} required${trackingBillableCount > 1 ? ` for ${trackingBillableCount} tracking IDs` : ''}). Please fund your TheGreenDome account directly. HAMBAK Operations Wallet will NOT be charged.`;
+      }
+    } else if (walletBalance < displaySubmissionCharge) {
       return `Insufficient wallet balance (₦${walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}). Required${trackingBillableCount > 1 ? ` for ${trackingBillableCount} tracking IDs` : ''}: ₦${displaySubmissionCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}.`;
     }
     return null;
@@ -1267,7 +1318,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                 </div>
                 {parsedTrackingBatch.invalidTokens.length > 0 && (
                   <p className="text-[10px] text-rose-700 dark:text-rose-300 font-mono">
-                    Ignored (must be 1–20 alphanumeric chars): {parsedTrackingBatch.invalidTokens.slice(0, 6).join(', ')}
+                    Ignored (must be {trackingMinLen}–{trackingMaxLen} alphanumeric chars): {parsedTrackingBatch.invalidTokens.slice(0, 6).join(', ')}
                     {parsedTrackingBatch.invalidTokens.length > 6 ? ` (+${parsedTrackingBatch.invalidTokens.length - 6} more)` : ''}
                   </p>
                 )}
@@ -1408,7 +1459,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                     : selectedService.service_key === 'ipe_clearance'
                     ? 'Enter one or multiple NIMC Tracking IDs (up to 100, separated by commas or newlines) to run IPE clearance and recover cleared identity records.'
                     : selectedService.service_key.includes('personalization')
-                    ? effectiveProviderIdLower === 'thegreendome'
+                    ? selectedService.supports_pdf_slip === false || effectiveProviderIdLower === 'thegreendome'
                       ? `Choose your preferred Personalisation option (${visibleCatalogServices
                           .map(s => `${s.name}: ₦${getEffectiveAdditionalCharge(s).toLocaleString('en-NG')}`)
                           .join(' · ')}) and enter one or multiple Tracking IDs (up to 100). Note: returns personalisation details only (no downloadable PDF slip).`
@@ -1420,12 +1471,14 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                 exampleLabel={selectedService.service_key.includes('ipe') || selectedService.service_key.includes('personalization') ? 'Tracking ID Format' : 'Service Turnaround'}
                 exampleText={
                   selectedService.service_key.includes('ipe') || selectedService.service_key.includes('personalization')
-                    ? '0T1234567890123  (15 characters · Est. ' + (selectedService.estimated_turnaround || 'Async') + ')'
+                    ? `S7Y0OG319000HEM  (${trackingMinLen}–${trackingMaxLen} characters · Est. ${selectedService.estimated_turnaround || 'Async'})`
                     : `${selectedService.name} · ${selectedService.estimated_turnaround || 'Standard Queue'}`
                 }
                 footnote={
                   !selectedService.is_refundable
                     ? 'Important: Once accepted into NIMC processing, this request is strictly non-refundable.'
+                    : Number(selectedService.no_record_charge ?? 0) > 0
+                    ? `Provider policy: A no-record lookup incurs a ₦${Number(selectedService.no_record_charge).toLocaleString('en-NG', { minimumFractionDigits: 2 })} fee.`
                     : undefined
                 }
               />
@@ -1481,7 +1534,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                             </div>
                             <div className="flex items-center justify-between gap-2 text-[10px]">
                               <span className="text-slate-500 dark:text-slate-400 truncate">
-                                {srv.estimated_turnaround}
+                                {srv.category_label ? `${srv.category_label} · ` : ''}{srv.estimated_turnaround}
                               </span>
                               {srv.is_refundable ? (
                                 <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-semibold whitespace-nowrap">
@@ -1518,8 +1571,15 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                   <form onSubmit={handleOpenSubmitModal} className="space-y-4 pt-2 border-t border-slate-200 dark:border-slate-800">
                     <div className="rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-bold text-slate-900 dark:text-white">{selectedService.name}</span>
-                        <span className="font-mono tabular-nums text-xs font-extrabold text-blue-700 dark:text-blue-400">
+                        <div className="min-w-0">
+                          {selectedService.category_label && (
+                            <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                              {selectedService.category_label}
+                            </span>
+                          )}
+                          <span className="text-xs font-bold text-slate-900 dark:text-white">{selectedService.name}</span>
+                        </div>
+                        <span className="font-mono tabular-nums text-xs font-extrabold text-blue-700 dark:text-blue-400 shrink-0">
                           ₦{effectiveCharge.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
                         </span>
                       </div>
@@ -1702,16 +1762,45 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                     )}
 
                     {/* Wallet Balance Summary */}
-                    <div className="rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3.5 space-y-1.5 text-xs">
+                    <div
+                      className={`rounded-2xl border p-3.5 space-y-1.5 text-xs ${
+                        isTgdDirectWallet
+                          ? 'bg-teal-50/70 dark:bg-teal-950/30 border-teal-200 dark:border-teal-800/60'
+                          : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      {isTgdDirectWallet && (
+                        <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-teal-200/80 dark:border-teal-800/50">
+                          <span className="text-[11px] font-bold uppercase tracking-wide text-teal-800 dark:text-teal-300">
+                            Direct Provider Debit • TheGreenDome Wallet
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void opsCtx?.refreshTheGreenDomeWallet?.()}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-900 dark:text-teal-300"
+                          >
+                            <RefreshCw className={`h-3 w-3 ${tgdWallet?.loading ? 'animate-spin' : ''}`} />
+                            Refresh
+                          </button>
+                        </div>
+                      )}
                       <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                        <span>Wallet Balance</span>
+                        <span>{isTgdDirectWallet ? 'TheGreenDome Live Balance' : 'Wallet Balance'}</span>
                         <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white">
-                          ₦{walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                          {isTgdDirectWallet && tgdUnavailable
+                            ? tgdWallet?.loading
+                              ? 'Checking…'
+                              : 'Unavailable'
+                            : `₦${activeWalletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}`}
                         </span>
                       </div>
                       <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
                         <span>
-                          {isAdminOps ? 'Admin Operations Charge' : 'Service Charge'}
+                          {isTgdDirectWallet
+                            ? 'TheGreenDome Direct Charge'
+                            : isAdminOps
+                              ? 'Admin Operations Charge'
+                              : 'Service Charge'}
                           {isBatchTrackingService && parsedTrackingBatch.validIds.length > 1
                             ? ` (${parsedTrackingBatch.validIds.length} × ₦${effectiveCharge.toLocaleString('en-NG')})`
                             : ''}
@@ -1721,19 +1810,30 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                         </span>
                       </div>
                       <div className="pt-1.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between font-semibold">
-                        <span className="text-slate-700 dark:text-slate-300">Balance After Debit</span>
+                        <span className="text-slate-700 dark:text-slate-300">
+                          {isTgdDirectWallet ? 'Est. TheGreenDome Balance After' : 'Balance After Debit'}
+                        </span>
                         <span
                           className={`font-mono tabular-nums ${
-                            walletBalance < displaySubmissionCharge
+                            tgdUnavailable || activeWalletBalance < displaySubmissionCharge
                               ? 'text-rose-600 dark:text-rose-400'
                               : 'text-emerald-700 dark:text-emerald-400'
                           }`}
                         >
-                          {walletBalance < displaySubmissionCharge
-                            ? 'Insufficient Balance'
-                            : `₦${(walletBalance - displaySubmissionCharge).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`}
+                          {tgdUnavailable
+                            ? 'Wallet Unavailable'
+                            : activeWalletBalance < displaySubmissionCharge
+                              ? isTgdDirectWallet
+                                ? 'Insufficient TheGreenDome Funds'
+                                : 'Insufficient Balance'
+                              : `₦${(activeWalletBalance - displaySubmissionCharge).toLocaleString('en-NG', { minimumFractionDigits: 2 })}`}
                         </span>
                       </div>
+                      {isTgdDirectWallet && (
+                        <p className="pt-1 text-[10px] text-teal-800/80 dark:text-teal-200/80">
+                          HAMBAK Operations Wallet (₦{walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}) will NOT be charged for this request.
+                        </p>
+                      )}
                     </div>
 
                     {/* Authorization Consent */}
@@ -1836,42 +1936,40 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
           const handleIpeManualLookup = async (e: React.FormEvent) => {
             e.preventDefault();
             setIpeManualError(null);
-            const cleanId = ipeManualTracking.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
-            if (cleanId.length < 8) {
-              setIpeManualError('Enter a valid Tracking ID (at least 8 characters).');
+            const cleanId = ipeManualTracking.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+            if (cleanId.length < 5) {
+              setIpeManualError('Enter a valid Tracking ID (at least 5 characters).');
               return;
             }
-            const match = requests.find(r => {
-              const sk = String(r.service_key || '').toLowerCase();
-              if (sk !== 'ipe_clearance' && sk !== 'ipe') return false;
-              const sf = (r.submitted_fields && typeof r.submitted_fields === 'object' ? r.submitted_fields : {}) as Record<string, any>;
-              const rd = (r.result_details && typeof r.result_details === 'object' ? r.result_details : {}) as Record<string, any>;
-              const candidates = [
-                sf.tracking_id,
-                sf.ticket_id,
-                r.provider_tracking_id,
-                rd.tracking_id,
-                rd.new_tracking_id,
-                r.request_number,
-              ]
-                .map(v => String(v || '').trim().toUpperCase())
-                .filter(Boolean);
-              return candidates.includes(cleanId);
-            });
-            if (!match) {
-              setIpeManualMatchedId(null);
-              setIpeManualError('No IPE Clearance order with that Tracking ID was found in your records.');
-              return;
-            }
-            setIpeManualMatchedId(match.id);
-            const isManualDesk = match.fulfilment_mode === 'internal_manual' || match.provider_id === 'hambak_manual';
-            if (!isManualDesk) {
-              setIpeManualBusy(true);
-              try {
-                await handlePollStatus(match);
-              } finally {
-                setIpeManualBusy(false);
+            setIpeManualBusy(true);
+            try {
+              const res = await api.manualCheckByTracking({
+                tracking_id: cleanId,
+                service_group: 'ipe_clearance',
+              });
+              if (res.request) {
+                setRequests(prev => {
+                  const exists = prev.some(r => r.id === res.request!.id);
+                  return exists
+                    ? prev.map(r => (r.id === res.request!.id ? res.request! : r))
+                    : [res.request!, ...prev];
+                });
+                setIpeManualMatchedId(res.request.id);
+              } else {
+                setIpeManualMatchedId(null);
               }
+              if (res.lookup) {
+                setLookupModalData(res.lookup);
+                setLookupModalReq(res.request || null);
+                setLookupModalOpen(true);
+              }
+              if (!res.found) {
+                setIpeManualError(res.message || 'No IPE Clearance order with that Tracking ID was found.');
+              }
+            } catch (err: any) {
+              setIpeManualError(err?.message || 'Unable to check IPE Clearance result right now.');
+            } finally {
+              setIpeManualBusy(false);
             }
           };
 
@@ -2063,18 +2161,159 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
               </div>
             </div>
           );
-        })() : (
-        <div className={`${useWideFormColumn ? 'lg:col-span-5' : 'lg:col-span-6'} rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-sm`}>
+        })() : (() => {
+          const activeSkLower = String(selectedService?.service_key || '').toLowerCase();
+          const isPersonalizationSvc = [
+            'nin_personalization',
+            'personalization',
+            'nin_personalization_2',
+            'personalization_2',
+            'nin_express_personalization',
+            'express_personalization',
+            'expresspersonalization',
+          ].includes(activeSkLower);
+          const isModClearanceSvc = ['modification_clearance', 'mod_clearance'].includes(activeSkLower);
+          const showTrackingManualCard = isPersonalizationSvc || isModClearanceSvc;
+          const manualServiceGroup: 'personalization' | 'modification_clearance' = isModClearanceSvc
+            ? 'modification_clearance'
+            : 'personalization';
+
+          const handleTrackingManualLookup = async (e: React.FormEvent) => {
+            e.preventDefault();
+            setTrackingManualError(null);
+            const cleanId = trackingManualInput.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+            if (cleanId.length < 5) {
+              setTrackingManualError('Enter a valid Tracking ID (at least 5 characters).');
+              return;
+            }
+            setTrackingManualBusy(true);
+            try {
+              const res = await api.manualCheckByTracking({
+                tracking_id: cleanId,
+                service_group: manualServiceGroup,
+                service_key: selectedService?.service_key,
+              });
+              if (res.request) {
+                setRequests(prev => {
+                  const exists = prev.some(r => r.id === res.request!.id);
+                  return exists
+                    ? prev.map(r => (r.id === res.request!.id ? res.request! : r))
+                    : [res.request!, ...prev];
+                });
+                setTrackingMatchedReq(res.request);
+              } else {
+                setTrackingMatchedReq(null);
+              }
+              if (res.lookup) {
+                setLookupModalData(res.lookup);
+                setLookupModalReq(res.request || null);
+                setLookupModalOpen(true);
+              }
+              if (!res.found) {
+                setTrackingManualError(
+                  res.message ||
+                    `No ${isModClearanceSvc ? 'Modification Clearance' : 'Personalization'} order with that Tracking ID was found.`
+                );
+              }
+            } catch (err: any) {
+              setTrackingManualError(err?.message || 'Unable to check result right now.');
+            } finally {
+              setTrackingManualBusy(false);
+            }
+          };
+
+          return (
+        <div className={`${useWideFormColumn ? 'lg:col-span-5' : 'lg:col-span-6'} space-y-4`}>
+          {showTrackingManualCard && (
+            <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-sm">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <Search className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                    Manual Check
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {isModClearanceSvc
+                    ? 'Enter a submitted Tracking ID to look up its modification clearance result.'
+                    : 'Enter a Tracking ID to look up its live personalization result.'}
+                </p>
+              </div>
+
+              <form onSubmit={e => void handleTrackingManualLookup(e)} className="space-y-3">
+                <input
+                  type="text"
+                  value={trackingManualInput}
+                  onChange={e => {
+                    setTrackingManualInput(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 60));
+                    setTrackingManualError(null);
+                  }}
+                  placeholder="Enter Tracking ID"
+                  aria-label="Manual Check Tracking ID"
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 font-mono text-sm tracking-wider text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-700"
+                />
+                <button
+                  type="submit"
+                  disabled={trackingManualBusy || trackingManualInput.trim().length < 5}
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl bg-emerald-950 hover:bg-emerald-900 dark:bg-emerald-700 dark:hover:bg-emerald-600 disabled:opacity-55 text-white text-xs sm:text-sm font-bold tracking-wide flex items-center justify-center gap-2 whitespace-nowrap transition"
+                >
+                  {trackingManualBusy ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <Search className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{trackingManualBusy ? 'CHECKING RESULT...' : 'CHECK RESULT'}</span>
+                </button>
+              </form>
+
+              {trackingManualError && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/25 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{trackingManualError}</span>
+                </div>
+              )}
+
+              {trackingMatchedReq && isTheGreenDomePersonalizationReport(trackingMatchedReq) && (
+                <TheGreenDomePersonalizationCard
+                  req={trackingMatchedReq}
+                  isAdmin={isAdminOps}
+                  polling={pollingId === trackingMatchedReq.id}
+                  downloading={downloadingId === `${trackingMatchedReq.id}_primary`}
+                  onPollRow={r => void handlePollStatus(r)}
+                  onOpenDetail={r => {
+                    setDetailReq(r);
+                    setInfoNote('');
+                    setInfoDocs({});
+                  }}
+                  onDownloadSlip={r => void handleDownloadPdf(r)}
+                  onOpenSlipModal={r => setSlipModalRecord(buildTheGreenDomeSlipRecord(r))}
+                />
+              )}
+            </div>
+          )}
+
+          <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4 shadow-sm">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                {isDedicatedMode && selectedService
-                  ? `${selectedService.name} Tracker`
-                  : 'Clearance & Additional Request Tracker'}
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Track live provider status, check document reviews, respond to queries, and download official PDFs.
-              </p>
+            <div className="flex items-center gap-2.5">
+              {isPersonalizationSvc && (
+                <div className="w-8 h-8 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
+                  <Clock className="w-4 h-4" />
+                </div>
+              )}
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  {isPersonalizationSvc
+                    ? 'Recent Personalizations'
+                    : isDedicatedMode && selectedService
+                      ? `${selectedService.name} Tracker`
+                      : 'Clearance & Additional Request Tracker'}
+                </h3>
+                {!isPersonalizationSvc && (
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Track live provider status, check document reviews, respond to queries, and download official PDFs.
+                  </p>
+                )}
+              </div>
             </div>
             <div className="flex items-center gap-2 shrink-0 flex-wrap">
               {isDedicatedMode && (
@@ -2190,6 +2429,25 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                       }}
                       onPreviewDoc={r => void handlePreviewPdf(r)}
                       onDownloadDoc={r => void handleDownloadPdf(r)}
+                    />
+                  );
+                }
+                if (isTheGreenDomePersonalizationReport(req)) {
+                  return (
+                    <TheGreenDomePersonalizationCard
+                      key={req.id}
+                      req={req}
+                      isAdmin={isAdminOps}
+                      polling={pollingId === req.id}
+                      downloading={downloadingId === `${req.id}_primary`}
+                      onPollRow={r => void handlePollStatus(r)}
+                      onOpenDetail={r => {
+                        setDetailReq(r);
+                        setInfoNote('');
+                        setInfoDocs({});
+                      }}
+                      onDownloadSlip={r => void handleDownloadPdf(r)}
+                      onOpenSlipModal={r => setSlipModalRecord(buildTheGreenDomeSlipRecord(r))}
                     />
                   );
                 }
@@ -2369,7 +2627,9 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
             </div>
           )}
         </div>
-        )}
+        </div>
+        );
+        })()}
       </div>
       )}
 
@@ -2448,6 +2708,16 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                 onPollRow={r => void handlePollStatus(r)}
                 onPreviewDoc={r => void handlePreviewPdf(r)}
                 onDownloadDoc={r => void handleDownloadPdf(r)}
+              />
+            ) : isTheGreenDomePersonalizationReport(detailReq) ? (
+              <TheGreenDomePersonalizationCard
+                req={detailReq}
+                isAdmin={isAdminOps}
+                polling={pollingId === detailReq.id}
+                downloading={downloadingId === `${detailReq.id}_primary`}
+                onPollRow={r => void handlePollStatus(r)}
+                onDownloadSlip={r => void handleDownloadPdf(r)}
+                onOpenSlipModal={r => setSlipModalRecord(buildTheGreenDomeSlipRecord(r))}
               />
             ) : (
               <>
@@ -2816,6 +3086,73 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
           </div>
         </div>
       )}
+
+      <IdentitySlipModal
+        isOpen={Boolean(slipModalRecord)}
+        onClose={() => setSlipModalRecord(null)}
+        record={slipModalRecord}
+      />
+
+      <TrackingLookupResultModal
+        isOpen={lookupModalOpen}
+        onClose={() => setLookupModalOpen(false)}
+        lookup={lookupModalData}
+        onOpenSlip={
+          lookupModalData &&
+          ['completed', 'complete', 'successful', 'success', 'cleared', 'done', 'delivered'].includes(
+            String(lookupModalData.status || '').toLowerCase()
+          ) &&
+          (lookupModalReq?.has_result_document ||
+            lookupModalData.nin ||
+            lookupModalData.name ||
+            lookupModalData.dob ||
+            lookupModalData.photo)
+            ? () => {
+                if (lookupModalReq?.has_result_document) {
+                  void handleDownloadPdf(lookupModalReq);
+                } else if (lookupModalReq) {
+                  setSlipModalRecord(buildTheGreenDomeSlipRecord(lookupModalReq));
+                  setLookupModalOpen(false);
+                } else if (lookupModalData) {
+                  const nameParts = (lookupModalData.name || '').trim().split(/\s+/).filter(Boolean);
+                  const surname = nameParts.length > 1 ? nameParts[nameParts.length - 1] : nameParts[0] || '';
+                  const firstname = nameParts.length > 1 ? nameParts[0] : '';
+                  const middlename = nameParts.length > 2 ? nameParts.slice(1, -1).join(' ') : '';
+                  setSlipModalRecord({
+                    id: lookupModalData.tracking_id,
+                    reference: lookupModalData.tracking_id,
+                    service_key: lookupModalData.service_key || 'nin_personalization',
+                    service_name: lookupModalData.is_express ? 'NIN Personalisation (Express)' : 'NIN Personalisation',
+                    status: 'successful',
+                    created_at: lookupModalData.date || new Date().toISOString(),
+                    verified_at: lookupModalData.date || new Date().toISOString(),
+                    nin: lookupModalData.nin || undefined,
+                    tracking_id: lookupModalData.tracking_id,
+                    photo: lookupModalData.photo || undefined,
+                    full_name: lookupModalData.name || undefined,
+                    firstname: firstname || undefined,
+                    middlename: middlename || undefined,
+                    surname: surname || undefined,
+                    dob: lookupModalData.dob || undefined,
+                    birthdate: lookupModalData.dob || undefined,
+                    result_data: {
+                      nin: lookupModalData.nin || undefined,
+                      tracking_id: lookupModalData.tracking_id,
+                      full_name: lookupModalData.name || undefined,
+                      firstname: firstname || undefined,
+                      middlename: middlename || undefined,
+                      surname: surname || undefined,
+                      dob: lookupModalData.dob || undefined,
+                      birthdate: lookupModalData.dob || undefined,
+                      photo: lookupModalData.photo || undefined,
+                    },
+                  });
+                  setLookupModalOpen(false);
+                }
+              }
+            : undefined
+        }
+      />
     </div>
   );
 };

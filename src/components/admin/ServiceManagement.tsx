@@ -917,6 +917,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
   const THEGREENDOME_SUPPORTED_KEYS = new Set([
     'bvn_v1',
+    'bvn_full', 'bvnfull',
     'nin_v1',
     'phone_v1',
     'demo_v1',
@@ -924,6 +925,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     'nin_validation', 'validation',
     'nin_personalization', 'personalization',
     'nin_personalization_2', 'personalization_2',
+    'nin_express_personalization', 'express_personalization', 'expresspersonalization',
   ]);
 
   const VERIPINE_SUPPORTED_KEYS = new Set([
@@ -935,8 +937,9 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
   const THEGREENDOME_DEFAULT_SPECS: Record<string, { endpoint: string; wholesale_cost: number }> = {
     bvn_v1: { endpoint: '/bvn/', wholesale_cost: 55 },
+    bvn_full: { endpoint: '/bvnfull/', wholesale_cost: 65 },
     nin_v1: { endpoint: '/nin/', wholesale_cost: 90 },
-    phone_v1: { endpoint: '/phone/', wholesale_cost: 80 },
+    phone_v1: { endpoint: '/phone/', wholesale_cost: 90 },
     demo_v1: { endpoint: '/demographic/', wholesale_cost: 90 },
     ipe_clearance: { endpoint: '/ipe/', wholesale_cost: 295 },
     nin_validation: { endpoint: '/validation/', wholesale_cost: 350 },
@@ -945,8 +948,8 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
     nin_personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
     personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
-    nin_express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 0 },
-    express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 0 },
+    nin_express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 295 },
+    express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 295 },
   };
 
   const resolveMappedProviderSpec = (providerId: string, serviceKey: string) => {
@@ -987,6 +990,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     if (!sk) return true;
     if (
       ['nin_express_personalization', 'express_personalization', 'expresspersonalization'].includes(sk) &&
+      pid !== 'thegreendome' &&
       pid !== 'hambak_manual'
     ) {
       return false;
@@ -2592,7 +2596,7 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                           Verified free status checks: <span className="font-mono">/ipe/ipe-webhook.php</span>, <span className="font-mono">/validation/check.php</span> (docs&rsquo; <span className="font-mono">/validation/val-webhook.php</span> returns 404), <span className="font-mono">/personalization/personalization_check.php</span>.
                         </div>
                         <div className="text-[10px] text-amber-700 dark:text-amber-300">
-                          Express Personalisation is not in the supplied OpenAPI docs and remains inactive until endpoint &amp; wholesale cost are confirmed.
+                          Express Personalisation (`/expresspersonalization/`) is live-verified on TheGreenDome at ₦295.00 wholesale.
                         </div>
                       </div>
                     )}

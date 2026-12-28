@@ -5404,6 +5404,41 @@ export const api = {
     });
   },
 
+  async manualCheckByTracking(payload: {
+    tracking_id: string;
+    service_group?: 'ipe_clearance' | 'modification_clearance' | 'personalization' | 'all';
+    service_key?: string;
+  }): Promise<{
+    success: boolean;
+    found: boolean;
+    source?: 'ledger' | 'thegreendome_live' | string;
+    message?: string;
+    request: import('../types').AdditionalServiceRequest | null;
+    lookup: {
+      service_group: string;
+      service_key: string;
+      tracking_id: string;
+      new_tracking_id?: string | null;
+      name?: string | null;
+      nin?: string | null;
+      dob?: string | null;
+      date?: string | null;
+      status: string;
+      is_express?: boolean;
+      reply?: string | null;
+      has_photo?: boolean;
+      photo?: string | null;
+      result_photo_document?: import('../types').ResultDocumentMeta | null;
+      report_layout?: string | null;
+    };
+  }> {
+    return request('/api/additional-services/check-tracking', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: 95000,
+    });
+  },
+
   // Phase 4 Admin Additional & Clearance Services Endpoints
   async getAdminAdditionalServices(params: {
     status?: string;
@@ -9539,6 +9574,8 @@ export interface AdminOpsAccountingReport {
     total_markup_refunded?: number;
     realized_company_profit?: number;
     actual_provider_expenditure: number;
+    thegreendome_direct_transactions?: number;
+    thegreendome_direct_spend?: number;
     current_total_wallet_balance: number;
   };
   reconciliation: {
@@ -9555,10 +9592,26 @@ export interface AdminOpsAccountingReport {
   service_breakdown?: AdminOpsServiceBreakdownRow[];
 }
 
+export interface AdminOpsProviderWalletSnapshot {
+  provider_id: string;
+  provider_name: string;
+  balance: number | null;
+  currency: string;
+  reachable: boolean;
+  status: string;
+  http_code?: number | null;
+  latency_ms?: number;
+  checked_at: string | null;
+  error?: string | null;
+}
+
 export const adminOpsApi = {
   async getWalletSummary(entryType?: string): Promise<{ success: boolean; wallet: AdminOpsWalletSummary; ledger: AdminOpsLedgerEntry[] }> {
     const q = entryType ? `?entry_type=${encodeURIComponent(entryType)}` : '';
     return request(`/api/admin/ops/wallet${q}`);
+  },
+  async getTheGreenDomeWallet(): Promise<{ success: boolean; wallet: AdminOpsProviderWalletSnapshot }> {
+    return request('/api/admin/ops/thegreendome-wallet');
   },
   async getPricingCatalog(): Promise<{ success: boolean; execution_context: string; pricing_mode: string; services: AdminOpsPricingItem[] }> {
     return request('/api/admin/ops/pricing');

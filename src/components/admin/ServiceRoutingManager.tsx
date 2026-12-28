@@ -335,8 +335,9 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
 
   const THEGREENDOME_DEFAULT_SPECS: Record<string, { endpoint: string; wholesale_cost: number }> = {
     bvn_v1: { endpoint: '/bvn/', wholesale_cost: 55 },
+    bvn_full: { endpoint: '/bvnfull/', wholesale_cost: 65 },
     nin_v1: { endpoint: '/nin/', wholesale_cost: 90 },
-    phone_v1: { endpoint: '/phone/', wholesale_cost: 80 },
+    phone_v1: { endpoint: '/phone/', wholesale_cost: 90 },
     demo_v1: { endpoint: '/demographic/', wholesale_cost: 90 },
     ipe_clearance: { endpoint: '/ipe/', wholesale_cost: 295 },
     nin_validation: { endpoint: '/validation/', wholesale_cost: 350 },
@@ -345,8 +346,8 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
     personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
     nin_personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
     personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
-    nin_express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 0 },
-    express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 0 },
+    nin_express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 295 },
+    express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 295 },
   };
 
   const isExpressPersonalizationKey = (key: string) =>
@@ -396,7 +397,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
             supported: false,
             selectable: false,
             reason_tag: 'Not Supported',
-            reason_detail: 'Express Personalisation is unconfirmed and inactive pending exact endpoint and wholesale tariff verification.',
+            reason_detail: 'Express Personalisation is only supported via TheGreenDome (/expresspersonalization/).',
           };
         }
         if (Number(opt.wholesale_cost ?? 0) <= 0) {
@@ -405,7 +406,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
             supported: false,
             selectable: false,
             reason_tag: 'Unconfirmed',
-            reason_detail: 'Express Personalisation is not in the supplied TheGreenDome OpenAPI docs and remains inactive until endpoint & wholesale cost are confirmed.',
+            reason_detail: 'Configure a positive wholesale cost for TheGreenDome Express Personalisation before enabling.',
           };
         }
       }
@@ -456,7 +457,7 @@ export function ServiceRoutingManager({ onServiceUpdated }: ServiceRoutingManage
           selectable: supported && configured,
           reason_tag: !supported ? (isUnconfirmedExpress ? 'Unconfirmed' : 'Not Supported') : !configured ? 'Not Configured' : null,
           reason_detail: isUnconfirmedExpress
-            ? 'Express Personalisation is not in the supplied TheGreenDome OpenAPI docs and remains inactive until endpoint & wholesale cost are confirmed.'
+            ? 'Configure a positive wholesale cost for TheGreenDome Express Personalisation before enabling.'
             : !supported
             ? 'TheGreenDome does not document or support this service.'
             : !configured

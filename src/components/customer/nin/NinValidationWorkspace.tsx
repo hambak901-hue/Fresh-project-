@@ -15,6 +15,8 @@ import {
   AlertTriangle,
   ChevronLeft,
   ChevronRight,
+  Download,
+  Layers,
 } from 'lucide-react';
 import { api } from '../../../lib/api';
 import {
@@ -294,6 +296,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
   const [manualNin, setManualNin] = useState('');
   const [checkingManual, setCheckingManual] = useState(false);
   const [manualError, setManualError] = useState<string | null>(null);
+  const [bulkExportRange, setBulkExportRange] = useState<'today' | '7d' | '30d' | 'all'>('today');
   const [manualLookup, setManualLookup] = useState<{
     found: boolean;
     message: string;
@@ -457,7 +460,13 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
 
   const billableCount = parsedBatch.validNins.length;
   const totalDebit = Number((billableCount * unitPrice).toFixed(2));
-  const insufficientBalance = billableCount > 0 && walletBalance < totalDebit;
+  const isTgdDirectWallet = isAdminOps && String(effectiveProviderId || '').toLowerCase() === 'thegreendome';
+  const tgdWallet = opsCtx?.theGreenDomeWallet;
+  const tgdUnavailable = isTgdDirectWallet && (!tgdWallet || !tgdWallet.reachable || tgdWallet.balance === null);
+  const activeWalletBalance = isTgdDirectWallet ? Number(tgdWallet?.balance ?? 0) : walletBalance;
+  const insufficientBalance = isTgdDirectWallet
+    ? (billableCount > 0 && (tgdUnavailable || activeWalletBalance < totalDebit))
+    : (billableCount > 0 && walletBalance < totalDebit);
 
   const validationRows = useMemo(() => {
     return requests
@@ -566,13 +575,25 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
       setError('NIN Validation pricing is not currently available. Please refresh or contact support.');
       return;
     }
+    if (isTgdDirectWallet && billableCount > 0 && tgdUnavailable) {
+      setError(
+        `TheGreenDome live wallet balance is unavailable${tgdWallet?.error ? ` (${tgdWallet.error})` : ''}. Request blocked — your HAMBAK Operations Wallet will NOT be charged.`
+      );
+      return;
+    }
     if (insufficientBalance) {
       setError(
-        `Insufficient wallet balance (₦${walletBalance.toLocaleString('en-NG', {
-          minimumFractionDigits: 2,
-        })}). Required for ${billableCount} NIN(s): ₦${totalDebit.toLocaleString('en-NG', {
-          minimumFractionDigits: 2,
-        })}.`
+        isTgdDirectWallet
+          ? `Insufficient TheGreenDome account balance (₦${activeWalletBalance.toLocaleString('en-NG', {
+              minimumFractionDigits: 2,
+            })} available). Required for ${billableCount} NIN(s): ₦${totalDebit.toLocaleString('en-NG', {
+              minimumFractionDigits: 2,
+            })}. Please fund your TheGreenDome account directly. HAMBAK Operations Wallet will NOT be charged.`
+          : `Insufficient wallet balance (₦${walletBalance.toLocaleString('en-NG', {
+              minimumFractionDigits: 2,
+            })}). Required for ${billableCount} NIN(s): ₦${totalDebit.toLocaleString('en-NG', {
+              minimumFractionDigits: 2,
+            })}.`
       );
       return;
     }
@@ -642,8 +663,12 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
       }
       setSuccessMsg(summaryParts.join(' '));
       if (isAdminOps) {
-        const nextBal = (res as any).balance_after ?? (res as any).newBalance;
-        opsCtx?.refreshOpsWallet(typeof nextBal === 'number' ? nextBal : undefined);
+        if (isTgdDirectWallet) {
+          void opsCtx?.refreshTheGreenDomeWallet?.();
+        } else {
+          const nextBal = (res as any).balance_after ?? (res as any).newBalance;
+          opsCtx?.refreshOpsWallet(typeof nextBal === 'number' ? nextBal : undefined);
+        }
       }
       await onBatchSubmitted();
     } catch (e: any) {
@@ -958,12 +983,21 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
                 </div>
               )}
 
-              <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <div className={`px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 ${isTgdDirectWallet ? 'bg-teal-50/70 dark:bg-teal-950/30' : ''}`}>
                 <span className="text-slate-500 dark:text-slate-400">
-                  Wallet Balance:{' '}
+                  {isTgdDirectWallet ? 'TheGreenDome Live Balance: ' : 'Wallet Balance: '}
                   <span className="font-mono tabular-nums font-semibold text-slate-800 dark:text-slate-200">
-                    ₦{walletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                    {isTgdDirectWallet && tgdUnavailable
+                      ? tgdWallet?.loading
+                        ? 'Checking…'
+                        : 'Unavailable'
+                      : `₦${activeWalletBalance.toLocaleString('en-NG', { minimumFractionDigits: 2 })}`}
                   </span>
+                  {isTgdDirectWallet && (
+                    <span className="ml-2 rounded bg-teal-100 dark:bg-teal-900/60 px-1.5 py-0.5 text-[10px] font-bold uppercase text-teal-800 dark:text-teal-200">
+                      Direct Debit • Ops Wallet Not Charged
+                    </span>
+                  )}
                 </span>
                 <span
                   className={`font-mono tabular-nums font-semibold ${
@@ -972,11 +1006,15 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
                       : 'text-emerald-700 dark:text-emerald-400'
                   }`}
                 >
-                  {insufficientBalance
-                    ? 'Insufficient Balance'
-                    : `After Debit: ₦${Math.max(0, walletBalance - totalDebit).toLocaleString('en-NG', {
-                        minimumFractionDigits: 2,
-                      })}`}
+                  {isTgdDirectWallet && tgdUnavailable
+                    ? 'Wallet Unavailable'
+                    : insufficientBalance
+                      ? isTgdDirectWallet
+                        ? 'Insufficient TheGreenDome Funds'
+                        : 'Insufficient Balance'
+                      : `After Debit: ₦${Math.max(0, activeWalletBalance - totalDebit).toLocaleString('en-NG', {
+                          minimumFractionDigits: 2,
+                        })}`}
                 </span>
               </div>
             </div>
@@ -1185,6 +1223,86 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
                 Look up any submitted 11-digit NIN to retrieve the latest status, citizen name, DOB, NIMC Tracking ID, and provider reply.
               </div>
             )}
+          </div>
+
+          {/* Bulk Jobs Excel Export Card (matching TheGreenDome Console layout) */}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <Layers className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">Bulk jobs</h4>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Export your validation results as an Excel-compatible spreadsheet.
+              </p>
+            </div>
+            <div className="rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5">
+              <label
+                htmlFor="bulk-export-range"
+                className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300"
+              >
+                Excel of bulk jobs
+              </label>
+              <select
+                id="bulk-export-range"
+                value={bulkExportRange}
+                onChange={e => setBulkExportRange(e.target.value as 'today' | '7d' | '30d' | 'all')}
+                className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+              >
+                <option value="today">Today</option>
+                <option value="7d">Last 7 Days</option>
+                <option value="30d">Last 30 Days</option>
+                <option value="all">All Records</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  const now = Date.now();
+                  const filtered = validationRows.filter(({ req }) => {
+                    if (bulkExportRange === 'all') return true;
+                    const ts = new Date(req.created_at || '').getTime();
+                    if (Number.isNaN(ts)) return false;
+                    if (bulkExportRange === 'today') {
+                      const d = new Date(ts);
+                      const t = new Date();
+                      return d.toDateString() === t.toDateString();
+                    }
+                    const days = bulkExportRange === '7d' ? 7 : 30;
+                    return now - ts <= days * 86400000;
+                  });
+                  const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+                  const header = ['Request No', 'NIN', 'Name', 'DOB', 'Tracking ID', 'Status', 'Reply', 'Date'].join(',');
+                  const lines = filtered.map(({ req, parsed }) => {
+                    return [
+                      req.request_number,
+                      parsed.nin || req.masked_identifier || '',
+                      parsed.name || '',
+                      parsed.dob || '',
+                      parsed.trackingId || '',
+                      req.status,
+                      parsed.reply || '',
+                      req.created_at || '',
+                    ]
+                      .map(esc)
+                      .join(',');
+                  });
+                  const csv = '\uFEFF' + [header, ...lines].join('\r\n');
+                  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `nin_validation_jobs_${bulkExportRange}.csv`;
+                  document.body.appendChild(a);
+                  a.click();
+                  document.body.removeChild(a);
+                  setTimeout(() => URL.revokeObjectURL(url), 1000);
+                }}
+                className="w-full min-h-[42px] px-4 py-2 rounded-xl bg-emerald-950 hover:bg-emerald-900 dark:bg-emerald-700 dark:hover:bg-emerald-600 text-white text-xs font-bold inline-flex items-center justify-center gap-2 transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Excel</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

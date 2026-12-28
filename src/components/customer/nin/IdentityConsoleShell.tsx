@@ -288,6 +288,12 @@ export const IdentityConsoleShell: React.FC<IdentityConsoleShellProps> = ({
           selection: { dedicatedService: 'nin_personalization' },
         },
         {
+          id: 'nin_express_personalization',
+          label: 'Express Personalisation',
+          icon: UserCheck,
+          selection: { dedicatedService: 'nin_express_personalization' },
+        },
+        {
           id: 'modification_clearance',
           label: 'Self-MOD IPE Clearance',
           icon: FileCheck2,
@@ -340,14 +346,6 @@ export const IdentityConsoleShell: React.FC<IdentityConsoleShellProps> = ({
       icon: Info,
       selection: { dedicatedService: 'nin_bvn_arrangement' },
       badge: 'Unavailable',
-      badgeTone: 'muted',
-    },
-    {
-      id: 'nin_express_personalization',
-      label: 'Express Personalisation',
-      icon: Info,
-      selection: { dedicatedService: 'nin_express_personalization' },
-      badge: 'Pending',
       badgeTone: 'muted',
     },
   ];

@@ -41,7 +41,10 @@ import {
 } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { NinServicesPage } from '../customer/NinServicesPage';
-import { AdminOpsWorkbenchProvider } from '../../context/AdminOpsWorkbenchContext';
+import {
+  AdminOpsWorkbenchProvider,
+  type AdminOpsProviderWalletState,
+} from '../../context/AdminOpsWorkbenchContext';
 
 type OpsTab = 'workbench' | 'wallet' | 'approvals' | 'accounting' | 'markup_email';
 
@@ -56,6 +59,17 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
 
   const [tab, setTab] = useState<OpsTab>('workbench');
   const [wallet, setWallet] = useState<AdminOpsWalletSummary | null>(null);
+  const [theGreenDomeWallet, setTheGreenDomeWallet] = useState<AdminOpsProviderWalletState>({
+    provider_id: 'thegreendome',
+    provider_name: 'TheGreenDome',
+    balance: null,
+    currency: 'NGN',
+    reachable: false,
+    status: 'loading',
+    checked_at: null,
+    loading: true,
+    error: null,
+  });
   const [ledger, setLedger] = useState<AdminOpsLedgerEntry[]>([]);
   const [pricing, setPricing] = useState<AdminOpsPricingItem[]>([]);
   const [fundingRequests, setFundingRequests] = useState<AdminOpsFundingRequest[]>([]);
@@ -114,6 +128,36 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
     return () => {
       setApiExecutionContext('CUSTOMER');
     };
+  }, []);
+
+  const refreshTheGreenDomeWallet = useCallback(async () => {
+    setTheGreenDomeWallet(prev => ({ ...prev, loading: true }));
+    try {
+      const res = await adminOpsApi.getTheGreenDomeWallet();
+      const w = res.wallet;
+      setTheGreenDomeWallet({
+        provider_id: w.provider_id || 'thegreendome',
+        provider_name: w.provider_name || 'TheGreenDome',
+        balance: w.balance,
+        currency: w.currency || 'NGN',
+        reachable: Boolean(w.reachable),
+        status: w.status || (w.reachable ? 'live' : 'unavailable'),
+        http_code: w.http_code ?? null,
+        latency_ms: w.latency_ms ?? 0,
+        checked_at: w.checked_at || null,
+        error: w.error || null,
+        loading: false,
+      });
+    } catch (e: any) {
+      setTheGreenDomeWallet(prev => ({
+        ...prev,
+        balance: null,
+        reachable: false,
+        status: 'error',
+        loading: false,
+        error: e?.message || 'Unable to load TheGreenDome wallet balance.',
+      }));
+    }
   }, []);
 
   const loadWalletAndPricing = useCallback(async () => {
@@ -215,7 +259,8 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
   useEffect(() => {
     loadWalletAndPricing();
     loadFundingRequests();
-  }, [loadWalletAndPricing, loadFundingRequests]);
+    void refreshTheGreenDomeWallet();
+  }, [loadWalletAndPricing, loadFundingRequests, refreshTheGreenDomeWallet]);
 
   useEffect(() => {
     if (tab === 'accounting' && isSuperAdmin) {
@@ -431,6 +476,42 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
               <div className="font-mono text-xl font-bold tabular-nums text-white">
                 {formatNgn(wallet?.balance)}
               </div>
+              <div className="text-[10px] text-slate-300">2SureVerify • Veripine • Manual</div>
+            </div>
+            <div className="rounded-xl border border-teal-400/35 bg-teal-950/60 px-4 py-2.5 backdrop-blur">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[11px] font-medium uppercase tracking-wide text-teal-200">
+                  TheGreenDome Wallet
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void refreshTheGreenDomeWallet()}
+                  disabled={Boolean(theGreenDomeWallet.loading)}
+                  className="rounded p-0.5 text-teal-200 transition hover:bg-white/10 hover:text-white disabled:opacity-50"
+                  title="Refresh live TheGreenDome balance"
+                >
+                  <RefreshCw className={`h-3 w-3 ${theGreenDomeWallet.loading ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
+              <div className="flex items-baseline gap-2">
+                <span className="font-mono text-xl font-bold tabular-nums text-white">
+                  {theGreenDomeWallet.loading
+                    ? '…'
+                    : theGreenDomeWallet.reachable && theGreenDomeWallet.balance !== null
+                      ? formatNgn(theGreenDomeWallet.balance)
+                      : 'Unavailable'}
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                    theGreenDomeWallet.reachable
+                      ? 'bg-emerald-500/20 text-emerald-200'
+                      : 'bg-rose-500/25 text-rose-200'
+                  }`}
+                >
+                  {theGreenDomeWallet.loading ? 'Checking' : theGreenDomeWallet.reachable ? 'Live' : 'Offline'}
+                </span>
+              </div>
+              <div className="text-[10px] text-teal-100/80">Direct debit for TheGreenDome requests</div>
             </div>
             <button
               type="button"
@@ -445,6 +526,7 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
               onClick={() => {
                 loadWalletAndPricing();
                 loadFundingRequests();
+                void refreshTheGreenDomeWallet();
                 if (isSuperAdmin && tab === 'accounting') loadAccounting();
                 if (isSuperAdmin && tab === 'markup_email') loadMarkupAndReport();
               }}
@@ -593,6 +675,8 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                   active: true,
                   opsBalance: Number(wallet?.balance ?? 0),
                   refreshOpsWallet,
+                  theGreenDomeWallet,
+                  refreshTheGreenDomeWallet,
                 }}
               >
                 <NinServicesPage />
@@ -625,6 +709,61 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
               <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Pending Funding Requests</div>
               <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-amber-700 dark:text-amber-400">{formatNgn(wallet?.pending_funding_amount)}</div>
               <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">{wallet?.pending_funding_count ?? 0} request(s) awaiting review</div>
+            </div>
+          </div>
+
+          {/* Admin-only Direct Provider Wallet Card */}
+          <div className="rounded-2xl border border-teal-200 dark:border-teal-800/60 bg-teal-50/70 dark:bg-teal-950/30 p-5 shadow-sm">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wide text-teal-800 dark:text-teal-300">
+                    TheGreenDome Live Account Wallet (Direct Provider Debit)
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      theGreenDomeWallet.reachable
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-300'
+                        : 'bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-300'
+                    }`}
+                  >
+                    {theGreenDomeWallet.loading ? 'Checking' : theGreenDomeWallet.reachable ? 'Live' : 'Unavailable'}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-teal-900/80 dark:text-teal-200/80">
+                  Admin-only live balance pulled straight from TheGreenDome. Whenever <strong>TheGreenDome</strong> is selected inside NIN &amp; BVN Operations, charges are taken directly from this wallet — never from your HAMBAK Operations Wallet ({wallet?.wallet_code || 'OPS'}). If this balance is insufficient, requests are blocked.
+                </p>
+                {theGreenDomeWallet.error && (
+                  <p className="mt-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                    {theGreenDomeWallet.error}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-3 shrink-0">
+                <div className="text-right">
+                  <div className="font-mono text-2xl font-bold tabular-nums text-teal-950 dark:text-white">
+                    {theGreenDomeWallet.loading
+                      ? '…'
+                      : theGreenDomeWallet.reachable && theGreenDomeWallet.balance !== null
+                        ? formatNgn(theGreenDomeWallet.balance)
+                        : 'Unavailable'}
+                  </div>
+                  <div className="text-[11px] text-teal-700 dark:text-teal-300">
+                    {theGreenDomeWallet.checked_at
+                      ? `Checked ${new Date(theGreenDomeWallet.checked_at).toLocaleTimeString()}${theGreenDomeWallet.latency_ms ? ` • ${theGreenDomeWallet.latency_ms}ms` : ''}`
+                      : 'Not checked yet'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void refreshTheGreenDomeWallet()}
+                  disabled={Boolean(theGreenDomeWallet.loading)}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-teal-300 dark:border-teal-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-teal-900 dark:text-teal-200 hover:bg-teal-100 dark:hover:bg-teal-900/40 disabled:opacity-60"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${theGreenDomeWallet.loading ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+              </div>
             </div>
           </div>
 
@@ -898,6 +1037,7 @@ export const AdminNinBvnOperationsSection: React.FC = () => {
                   ['Company Markup (Gross)', formatNgn(accounting.summary.total_company_markup ?? 0)],
                   ['Markup Refunded', formatNgn(accounting.summary.total_markup_refunded ?? 0)],
                   ['Realized Profit (Net)', formatNgn(accounting.summary.realized_company_profit ?? 0)],
+                  ['TheGreenDome Direct Spend', formatNgn(accounting.summary.thegreendome_direct_spend ?? 0)],
                   ['Total Wallet Balances', formatNgn(accounting.summary.current_total_wallet_balance)],
                 ].map(([label, value]) => (
                   <div

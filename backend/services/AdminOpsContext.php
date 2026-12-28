@@ -23,6 +23,7 @@ final class AdminOpsContext
     private static ?array $costSpec = null;
     private static ?string $requestedProviderId = null;
     private static ?string $lastOpsTxId = null;
+    private static array $providerWalletSnapshots = [];
 
     public static function enter(array $actor, string $domain, ?string $serviceKey = null, ?array $costSpec = null, ?string $requestedProviderId = null): void
     {
@@ -34,6 +35,7 @@ final class AdminOpsContext
         $pid = $requestedProviderId !== null ? strtolower(trim($requestedProviderId)) : '';
         self::$requestedProviderId = $pid !== '' ? $pid : null;
         self::$lastOpsTxId = null;
+        self::$providerWalletSnapshots = [];
     }
 
     public static function setCostSpec(string $serviceKey, array $costSpec): void
@@ -50,6 +52,26 @@ final class AdminOpsContext
         self::$lastOpsTxId = $opsTxId;
     }
 
+    public static function setProviderWalletSnapshot(string $providerId, array $snapshot): void
+    {
+        if (!self::$active) {
+            return;
+        }
+        $pid = strtolower(trim($providerId));
+        if ($pid !== '') {
+            self::$providerWalletSnapshots[$pid] = $snapshot;
+        }
+    }
+
+    public static function getProviderWalletSnapshot(string $providerId): ?array
+    {
+        if (!self::$active) {
+            return null;
+        }
+        $pid = strtolower(trim($providerId));
+        return self::$providerWalletSnapshots[$pid] ?? null;
+    }
+
     public static function clear(): void
     {
         self::$active = false;
@@ -59,6 +81,7 @@ final class AdminOpsContext
         self::$costSpec = null;
         self::$requestedProviderId = null;
         self::$lastOpsTxId = null;
+        self::$providerWalletSnapshots = [];
     }
 
     public static function isActive(): bool

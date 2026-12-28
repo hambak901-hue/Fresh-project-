@@ -5987,6 +5987,9 @@ class SchemaSync
             'personalization_2' => 'psm_tgd_pers_2_short',
             'nin_personalization' => 'psm_tgd_personalization',
             'nin_personalization_2' => 'psm_tgd_personalization_2',
+            'bvn_full' => 'psm_tgd_bvn_full',
+            'express_personalization' => 'psm_tgd_express_pers_short',
+            'nin_express_personalization' => 'psm_tgd_express_personalization',
         ];
         $tariffs = \HambakTech\Adapters\Verification\TheGreenDomeAdapter::getCatalogTariffs();
         $supportedKeys = [];

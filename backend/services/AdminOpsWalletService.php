@@ -251,7 +251,12 @@ class AdminOpsWalletService
             );
         }
 
-        $markup = $this->computeMarkupForCost($cleanKey, $mappingCost);
+        // TheGreenDome direct-wallet policy inside Admin Ops: billed strictly at merchant wholesale tariff
+        // directly from the live TheGreenDome account wallet (never from HAMBAK Ops Wallet, zero internal markup).
+        $isTgdDirect = ($providerId === 'thegreendome');
+        $markup = $isTgdDirect
+            ? ['markup_type' => 'none', 'markup_rate' => 0.0, 'markup_amount' => 0.0, 'total_charge' => $mappingCost]
+            : $this->computeMarkupForCost($cleanKey, $mappingCost);
         return [
             'service_key' => $cleanKey,
             'service_name' => (string)($cat['name'] ?? $route['name'] ?? $route['service_name'] ?? $cleanKey),
@@ -266,7 +271,9 @@ class AdminOpsWalletService
             'markup_amount' => $markup['markup_amount'],
             'total_charge' => $markup['total_charge'],
             'currency' => 'NGN',
-            'cost_source' => $costSource,
+            'cost_source' => $isTgdDirect ? 'thegreendome_direct_wallet' : $costSource,
+            'funding_source' => $isTgdDirect ? 'thegreendome_wallet' : 'admin_ops_wallet',
+            'direct_provider_wallet' => $isTgdDirect,
             'fulfilment_mode' => $fulfilmentMode ?: 'provider_api',
         ];
     }
@@ -525,15 +532,20 @@ class AdminOpsWalletService
                 $seen[$pid] = true;
                 $candRoute = $router->resolveRoute($cleanKey, $pid);
                 $canRun = $candRoute ? $router->canDispatchExternal($candRoute) : ['allowed' => false, 'reason' => 'Route unavailable'];
-                $markup = $this->computeMarkupForCost($cleanKey, $baseCost);
+                $isTgdDirect = ($pid === 'thegreendome');
+                $markup = $isTgdDirect
+                    ? ['markup_type' => 'none', 'markup_rate' => 0.0, 'markup_amount' => 0.0, 'total_charge' => $baseCost]
+                    : $this->computeMarkupForCost($cleanKey, $baseCost);
 
                 $opt = [
                     'provider_id' => $pid,
                     'provider_name' => (string)($m['provider_name'] ?? $candRoute['provider_name'] ?? $pid),
                     'provider_endpoint' => (string)($m['provider_endpoint'] ?? $candRoute['endpoint'] ?? ''),
                     'fulfilment_mode' => (string)($candRoute['fulfilment_mode'] ?? 'provider_instant'),
-                    'cost_source' => 'provider_service_mapping',
-                    'provider_cost' => $isSuperAdmin ? $baseCost : $markup['total_charge'],
+                    'cost_source' => $isTgdDirect ? 'thegreendome_direct_wallet' : 'provider_service_mapping',
+                    'funding_source' => $isTgdDirect ? 'thegreendome_wallet' : 'admin_ops_wallet',
+                    'direct_provider_wallet' => $isTgdDirect,
+                    'provider_cost' => $isTgdDirect ? $baseCost : ($isSuperAdmin ? $baseCost : $markup['total_charge']),
                     'price' => $markup['total_charge'],
                     'currency' => 'NGN',
                     'is_default' => ($pid === $defaultPidLower),
@@ -794,8 +806,98 @@ class AdminOpsWalletService
     }
 
     /**
+     * Admin-only live read of the configured TheGreenDome merchant wallet via GET /api/user/.
+     * Never exposes Bearer tokens, headers, or credentials.
+     */
+    public function getLiveTheGreenDomeWallet(): array
+    {
+        $checkedAt = gmdate('c');
+        try {
+            $adapter = new \HambakTech\Adapters\Verification\TheGreenDomeAdapter();
+            if (!$adapter->hasCredentials()) {
+                return [
+                    'provider_id' => 'thegreendome',
+                    'provider_name' => 'TheGreenDome',
+                    'balance' => null,
+                    'currency' => 'NGN',
+                    'reachable' => false,
+                    'status' => 'unconfigured',
+                    'http_code' => null,
+                    'latency_ms' => 0,
+                    'checked_at' => $checkedAt,
+                    'error' => 'TheGreenDome API credentials are not configured.',
+                ];
+            }
+
+            $res = $adapter->queryBalance();
+            $ok = !empty($res['success']) && isset($res['balance']) && is_numeric($res['balance']);
+            return [
+                'provider_id' => 'thegreendome',
+                'provider_name' => 'TheGreenDome',
+                'balance' => $ok ? round((float)$res['balance'], 2) : null,
+                'currency' => (string)($res['currency'] ?? 'NGN'),
+                'reachable' => $ok,
+                'status' => $ok ? 'live' : (string)($res['status'] ?? 'unavailable'),
+                'http_code' => isset($res['code']) ? (int)$res['code'] : null,
+                'latency_ms' => (int)($res['latency_ms'] ?? 0),
+                'checked_at' => $checkedAt,
+                'error' => $ok ? null : (string)($res['message'] ?? 'Unable to retrieve live TheGreenDome wallet balance.'),
+            ];
+        } catch (Throwable $e) {
+            return [
+                'provider_id' => 'thegreendome',
+                'provider_name' => 'TheGreenDome',
+                'balance' => null,
+                'currency' => 'NGN',
+                'reachable' => false,
+                'status' => 'error',
+                'http_code' => null,
+                'latency_ms' => 0,
+                'checked_at' => $checkedAt,
+                'error' => 'Unable to reach TheGreenDome wallet service right now.',
+            ];
+        }
+    }
+
+    /**
+     * Strictly verifies that the live TheGreenDome merchant wallet is reachable and covers
+     * $requiredAmount BEFORE any Admin Ops TheGreenDome service is dispatched.
+     * Throws 503 if unreachable, 402 if insufficient — NEVER falls back to HAMBAK Ops Wallet.
+     */
+    public function preflightTheGreenDomeBalance(float $requiredAmount, bool $forceFresh = true): array
+    {
+        $requiredAmount = round(max(0.0, $requiredAmount), 2);
+        $snap = !$forceFresh ? AdminOpsContext::getProviderWalletSnapshot('thegreendome') : null;
+        if (!is_array($snap)) {
+            $snap = $this->getLiveTheGreenDomeWallet();
+            AdminOpsContext::setProviderWalletSnapshot('thegreendome', $snap);
+        }
+
+        if (empty($snap['reachable']) || !isset($snap['balance']) || !is_numeric($snap['balance'])) {
+            $reason = trim((string)($snap['error'] ?? 'gateway unavailable'));
+            throw new RuntimeException(
+                "TheGreenDome live wallet balance could not be verified ({$reason}). Request blocked — your HAMBAK Operations Wallet was NOT charged.",
+                503
+            );
+        }
+
+        $available = round((float)$snap['balance'], 2);
+        if ($available + 0.0001 < $requiredAmount) {
+            throw new RuntimeException(sprintf(
+                'Insufficient TheGreenDome account balance (₦%s available, ₦%s required). Please fund your TheGreenDome account directly. Your HAMBAK Operations Wallet was NOT charged.',
+                number_format($available, 2),
+                number_format($requiredAmount, 2)
+            ), 402);
+        }
+
+        return $snap;
+    }
+
+    /**
      * Atomically debits the Admin Operations Wallet using actual server-resolved provider cost.
-     * Writes both `admin_ops_wallet_ledger` (DEBIT) and `admin_ops_transactions`.
+     * When provider_id is `thegreendome` in ADMIN_INTERNAL mode, funds come STRICTLY from the live
+     * TheGreenDome merchant wallet — `admin_ops_wallets` and `admin_ops_wallet_ledger` are NEVER touched.
+     * Writes both `admin_ops_wallet_ledger` (DEBIT) and `admin_ops_transactions` for non-TheGreenDome providers.
      */
     public function debitForService(
         string $userId,
@@ -814,12 +916,168 @@ class AdminOpsWalletService
         $costSpec = AdminOpsContext::getCostSpec() ?? [];
         $serviceKey = (string)($costSpec['service_key'] ?? AdminOpsContext::getServiceKey() ?? $category);
         $serviceName = (string)($costSpec['service_name'] ?? $serviceKey);
-        $providerId = (string)($costSpec['provider_id'] ?? 'unknown');
+        $providerId = strtolower(trim((string)($costSpec['provider_id'] ?? AdminOpsContext::getRequestedProviderId() ?? 'unknown')));
         $providerServiceId = (string)($costSpec['provider_service_id'] ?? $serviceKey);
         $costSource = (string)($costSpec['cost_source'] ?? 'provider_service_mapping');
         $domain = AdminOpsContext::getDomain();
         $normKey = ($idempotencyKey !== null && trim($idempotencyKey) !== '') ? mb_substr('ops:' . trim($idempotencyKey), 0, 115) : null;
         $maskedId = isset($metadata['masked_identifier']) ? (string)$metadata['masked_identifier'] : (isset($metadata['search_value_masked']) ? (string)$metadata['search_value_masked'] : null);
+
+        // STRICT ISOLATION: TheGreenDome requests in Admin Ops ALWAYS charge the live TheGreenDome account wallet,
+        // NEVER the local HAMBAK Admin Operations Wallet (`admin_ops_wallets`).
+        if ($providerId === 'thegreendome') {
+            $unitBase = round((float)($costSpec['base_provider_cost'] ?? $costSpec['unit_cost'] ?? $amount), 2);
+            $unitMarkup = round((float)($costSpec['markup_amount'] ?? 0.0), 2);
+            $unitTotal = round($unitBase + $unitMarkup, 2);
+            if ($unitTotal > 0 && abs($amount - $unitTotal) > 0.01) {
+                $qty = $amount / $unitTotal;
+                $directCost = round($unitBase * $qty, 2);
+            } else {
+                $directCost = $unitBase > 0 ? $unitBase : $amount;
+            }
+
+            // Pre-flight live balance check (throws 503 if unreachable or 402 if insufficient — never debits HAMBAK Ops Wallet!)
+            $tgdSnap = $this->preflightTheGreenDomeBalance($directCost, false);
+            $tgdBefore = round((float)$tgdSnap['balance'], 2);
+            $tgdAfter = round(max(0.0, $tgdBefore - $directCost), 2);
+
+            return $this->db->withTransaction(function (Database $db) use (
+                $userId, $directCost, $reference, $normKey, $metadata,
+                $serviceKey, $serviceName, $providerId, $providerServiceId, $domain, $maskedId,
+                $tgdSnap, $tgdBefore, $tgdAfter
+            ) {
+                // Idempotency check against admin_ops_transactions
+                if ($normKey !== null) {
+                    $existingKey = $db->fetchOne(
+                        'SELECT * FROM admin_ops_transactions WHERE idempotency_key = :ikey LIMIT 1 FOR UPDATE',
+                        ['ikey' => $normKey]
+                    );
+                    if ($existingKey) {
+                        $opsWalletRow = $this->getOrCreateWallet($userId, false);
+                        $opsBal = round((float)($opsWalletRow['balance'] ?? 0), 2);
+                        AdminOpsContext::setLastOpsTxId((string)$existingKey['id']);
+                        return [
+                            'transaction_id' => (string)$existingKey['id'],
+                            'reference' => (string)$existingKey['reference'],
+                            'status' => 'successful',
+                            'balance_before' => $opsBal,
+                            'balance_after' => $opsBal,
+                            'amount' => 0.00,
+                            'direct_provider_charge' => $directCost,
+                            'funding_source' => 'thegreendome_wallet',
+                            'ops_wallet_debited' => false,
+                            'provider_wallet_balance_before' => $tgdBefore,
+                            'provider_wallet_balance_after' => $tgdAfter,
+                            'duplicate' => true,
+                            'execution_context' => 'ADMIN_INTERNAL',
+                        ];
+                    }
+                }
+
+                $existingRef = $db->fetchOne(
+                    'SELECT * FROM admin_ops_transactions WHERE reference = :ref LIMIT 1 FOR UPDATE',
+                    ['ref' => $reference]
+                );
+                if ($existingRef) {
+                    $opsWalletRow = $this->getOrCreateWallet($userId, false);
+                    $opsBal = round((float)($opsWalletRow['balance'] ?? 0), 2);
+                    AdminOpsContext::setLastOpsTxId((string)$existingRef['id']);
+                    return [
+                        'transaction_id' => (string)$existingRef['id'],
+                        'reference' => (string)$existingRef['reference'],
+                        'status' => 'successful',
+                        'balance_before' => $opsBal,
+                        'balance_after' => $opsBal,
+                        'amount' => 0.00,
+                        'direct_provider_charge' => $directCost,
+                        'funding_source' => 'thegreendome_wallet',
+                        'ops_wallet_debited' => false,
+                        'provider_wallet_balance_before' => $tgdBefore,
+                        'provider_wallet_balance_after' => $tgdAfter,
+                        'duplicate' => true,
+                        'execution_context' => 'ADMIN_INTERNAL',
+                    ];
+                }
+
+                // Read-only lookup for admin wallet attribution (NO balance update, NO ledger entry!)
+                $opsWallet = $this->getOrCreateWallet($userId, false);
+                $opsBalance = round((float)($opsWallet['balance'] ?? 0), 2);
+                $opsTxId = Security::generateUuid();
+
+                $metaPayload = array_merge($metadata ?? [], [
+                    'execution_context' => 'ADMIN_INTERNAL',
+                    'funding_source' => 'thegreendome_wallet',
+                    'ops_wallet_debited' => false,
+                    'direct_provider_charge' => $directCost,
+                    'provider_wallet_balance_before' => $tgdBefore,
+                    'provider_wallet_balance_after' => $tgdAfter,
+                    'provider_wallet_checked_at' => (string)($tgdSnap['checked_at'] ?? gmdate('c')),
+                ]);
+                $metaJson = json_encode($metaPayload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+                $db->execute(
+                    'INSERT INTO admin_ops_transactions
+                     (id, reference, idempotency_key, wallet_id, user_id, execution_context, domain, service_key, service_name, provider_id, provider_service_id, provider_cost, markup_type, markup_rate, markup_amount, total_charged, currency, wallet_debited, refund_amount, provider_cost_refunded, markup_refunded, company_profit_realized, cost_source, debit_ledger_id, status, masked_identifier, metadata, created_at, updated_at)
+                     VALUES
+                     (:id, :ref, :ikey, :wid, :uid, "ADMIN_INTERNAL", :dom, :sk, :sn, :pid, :psid, :pcost, "none", 0.0000, 0.00, :tchg, "NGN", 0.00, 0.00, 0.00, 0.00, 0.00, "thegreendome_direct_wallet", NULL, "pending", :mid, :meta, NOW(), NOW())',
+                    [
+                        'id' => $opsTxId,
+                        'ref' => $reference,
+                        'ikey' => $normKey,
+                        'wid' => $opsWallet['id'],
+                        'uid' => $userId,
+                        'dom' => $domain,
+                        'sk' => $serviceKey,
+                        'sn' => $serviceName,
+                        'pid' => $providerId,
+                        'psid' => $providerServiceId,
+                        'pcost' => $directCost,
+                        'tchg' => $directCost,
+                        'mid' => $maskedId,
+                        'meta' => $metaJson,
+                    ]
+                );
+
+                $actor = $db->fetchOne('SELECT email, role FROM users WHERE id = :id LIMIT 1', ['id' => $userId]);
+                $this->writeAudit(
+                    $userId,
+                    (string)($actor['email'] ?? ''),
+                    (string)($actor['role'] ?? 'admin'),
+                    'ADMIN_OPS_THEGREENDOME_DIRECT_DEBIT',
+                    'admin_ops_transactions',
+                    $opsTxId,
+                    'success',
+                    $reference,
+                    [
+                        'service_key' => $serviceKey,
+                        'provider_id' => 'thegreendome',
+                        'direct_provider_charge' => $directCost,
+                        'ops_wallet_debited' => false,
+                        'ops_wallet_balance_unchanged' => $opsBalance,
+                        'thegreendome_balance_before' => $tgdBefore,
+                        'thegreendome_balance_after_est' => $tgdAfter,
+                        'execution_context' => 'ADMIN_INTERNAL',
+                    ]
+                );
+
+                AdminOpsContext::setLastOpsTxId($opsTxId);
+
+                return [
+                    'transaction_id' => $opsTxId,
+                    'reference' => $reference,
+                    'balance_before' => $opsBalance,
+                    'balance_after' => $opsBalance,
+                    'amount' => 0.00,
+                    'direct_provider_charge' => $directCost,
+                    'funding_source' => 'thegreendome_wallet',
+                    'ops_wallet_debited' => false,
+                    'provider_wallet_balance_before' => $tgdBefore,
+                    'provider_wallet_balance_after' => $tgdAfter,
+                    'status' => 'successful',
+                    'execution_context' => 'ADMIN_INTERNAL',
+                ];
+            });
+        }
 
         return $this->db->withTransaction(function (Database $db) use (
             $userId, $amount, $category, $reference, $description, $metadata, $normKey,
@@ -1091,6 +1349,35 @@ class AdminOpsWalletService
                     'blocked' => false,
                     'refund_reference' => $refundReference,
                     'balance_after' => null,
+                ];
+            }
+
+            // STRICT ISOLATION: Never credit HAMBAK Operations Wallet for transactions charged directly
+            // to the live TheGreenDome merchant account wallet.
+            $txMetaArr = json_decode((string)($tx['metadata'] ?? '{}'), true);
+            $isTgdDirectTx = (($tx['cost_source'] ?? '') === 'thegreendome_direct_wallet')
+                || ((float)($tx['wallet_debited'] ?? 0) <= 0.009 && is_array($txMetaArr) && ($txMetaArr['funding_source'] ?? '') === 'thegreendome_wallet');
+            if ($isTgdDirectTx) {
+                if (!is_array($txMetaArr)) {
+                    $txMetaArr = [];
+                }
+                $txMetaArr['direct_wallet_refund_note'] = $reason;
+                $txMetaArr['direct_wallet_refund_ref'] = $refundReference;
+                $txMetaArr['direct_wallet_refund_checked_at'] = gmdate('c');
+                $db->execute(
+                    'UPDATE admin_ops_transactions SET metadata = :meta, updated_at = NOW() WHERE id = :id',
+                    ['meta' => json_encode($txMetaArr, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'id' => $opsTxId]
+                );
+                $w = $db->fetchOne('SELECT balance FROM admin_ops_wallets WHERE id = :id LIMIT 1', ['id' => $tx['wallet_id']]);
+                return [
+                    'confirmed' => false,
+                    'already_refunded' => false,
+                    'blocked' => true,
+                    'direct_provider_wallet' => true,
+                    'reason' => 'This transaction was charged directly to TheGreenDome account wallet (not the HAMBAK Operations Wallet). Check TheGreenDome for any provider refund.',
+                    'refund_reference' => $refundReference,
+                    'balance_after' => $w ? (float)$w['balance'] : null,
+                    'execution_context' => 'ADMIN_INTERNAL',
                 ];
             }
 
@@ -1757,7 +2044,9 @@ class AdminOpsWalletService
                 COALESCE(SUM(provider_cost_refunded), 0) AS total_provider_cost_refunded,
                 COALESCE(SUM(markup_refunded), 0) AS total_markup_refunded,
                 COALESCE(SUM(company_profit_realized), 0) AS realized_company_profit,
-                COALESCE(SUM(CASE WHEN status NOT IN ('failed','refunded') THEN COALESCE(actual_provider_cost, provider_cost) ELSE 0 END), 0) AS actual_provider_expenditure
+                COALESCE(SUM(CASE WHEN status NOT IN ('failed','refunded') THEN COALESCE(actual_provider_cost, provider_cost) ELSE 0 END), 0) AS actual_provider_expenditure,
+                SUM(CASE WHEN cost_source = 'thegreendome_direct_wallet' THEN 1 ELSE 0 END) AS thegreendome_direct_transactions,
+                COALESCE(SUM(CASE WHEN cost_source = 'thegreendome_direct_wallet' AND status NOT IN ('failed','refunded') THEN COALESCE(actual_provider_cost, provider_cost) ELSE 0 END), 0) AS thegreendome_direct_spend
              FROM admin_ops_transactions{$tClause}",
             $tParams
         );
@@ -1845,6 +2134,8 @@ class AdminOpsWalletService
                 'total_markup_refunded' => round((float)($txStats['total_markup_refunded'] ?? 0), 2),
                 'realized_company_profit' => round((float)($txStats['realized_company_profit'] ?? 0), 2),
                 'actual_provider_expenditure' => round((float)($txStats['actual_provider_expenditure'] ?? 0), 2),
+                'thegreendome_direct_transactions' => (int)($txStats['thegreendome_direct_transactions'] ?? 0),
+                'thegreendome_direct_spend' => round((float)($txStats['thegreendome_direct_spend'] ?? 0), 2),
                 'current_total_wallet_balance' => round($totalBalances, 2),
             ],
             'reconciliation' => [

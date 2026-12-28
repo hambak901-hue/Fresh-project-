@@ -29,6 +29,10 @@ import {
 import { getModificationStatusStyle } from '../customer/ModificationSection';
 import { getChecklistStatusBadge } from '../customer/AdditionalServicesSection';
 import { IpeClearanceResultCard } from '../customer/nin/IpeClearanceResultCard';
+import {
+  TheGreenDomePersonalizationCard,
+  isTheGreenDomePersonalizationReport,
+} from '../customer/nin/TheGreenDomePersonalizationCard';
 import { ResultAvailabilityBadge } from '../common/ResultAvailabilityBadge';
 import {
   AlertCircle,
@@ -2080,6 +2084,11 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                     isAdmin={true}
                     variant="standalone"
                   />
+                ) : isTheGreenDomePersonalizationReport(selectedRequest as unknown as import('../../types').AdditionalServiceRequest) ? (
+                  <TheGreenDomePersonalizationCard
+                    req={selectedRequest as unknown as import('../../types').AdditionalServiceRequest}
+                    isAdmin={true}
+                  />
                 ) : (
                   selectedRequest.result_details && Object.keys(selectedRequest.result_details).length > 0 && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -2496,8 +2505,8 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                                 nin_personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
                                 personalization: { endpoint: '/personalization/', wholesale_cost: 140 },
                                 personalization_2: { endpoint: '/personalization/', wholesale_cost: 140 },
-                                nin_express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 0 },
-                                express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 0 },
+                                nin_express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 295 },
+                                express_personalization: { endpoint: '/expresspersonalization/', wholesale_cost: 295 },
                               };
                               const fallbackTwoSureEndpoint = `/api/v1/${sk}.php`;
                               const nextEndpoint =
@@ -2539,6 +2548,9 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                                 'nin_personalization_2',
                                 'personalization',
                                 'personalization_2',
+                                'nin_express_personalization',
+                                'express_personalization',
+                                'expresspersonalization',
                               ].includes(String(editingService.service_key || editingService.key || '').toLowerCase())}
                             >
                               TheGreenDome
@@ -2547,7 +2559,7 @@ export const ModificationManagement: React.FC<ModificationManagementProps> = ({
                         )}
                         {editingService.fulfilment_mode !== 'internal_manual' && editingService.provider_id !== 'hambak_manual' && (
                           <p className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
-                            Active documented TheGreenDome &harr; 2SureVerify services fail over pre-acceptance only when failover is enabled in Gateways. Express Personalisation remains inactive until endpoint &amp; wholesale cost are confirmed.
+                            Active documented TheGreenDome &harr; 2SureVerify services fail over pre-acceptance only when failover is enabled in Gateways. Express Personalisation is live-verified on TheGreenDome (₦295.00 wholesale).
                           </p>
                         )}
                       </div>

@@ -245,6 +245,7 @@ $router->post('/api/additional-services/submit', [AdditionalServicesController::
 $router->post('/api/additional-services/batch', [AdditionalServicesController::class, 'submitBatchTracking']);
 $router->post('/api/additional-services/validation/batch', [AdditionalServicesController::class, 'submitBatchValidation']);
 $router->post('/api/additional-services/validation/check-nin', [AdditionalServicesController::class, 'manualCheckNinValidation']);
+$router->post('/api/additional-services/check-tracking', [AdditionalServicesController::class, 'manualCheckByTracking']);
 $router->get('/api/additional-services/history', [AdditionalServicesController::class, 'history']);
 $router->get('/api/additional-services/:id/status', [AdditionalServicesController::class, 'requestStatus']);
 $router->post('/api/additional-services/:id/poll', [AdditionalServicesController::class, 'pollStatus']);
@@ -379,6 +380,7 @@ $router->get('/api/admin/overview', [AdminController::class, 'overview']);
 // Private Admin NIN & BVN Operations Wallet & Cost-Mode Execution Module
 $router->get('/api/admin/ops/wallet', [AdminOpsController::class, 'walletSummary']);
 $router->get('/api/admin/ops/wallet/summary', [AdminOpsController::class, 'opsWalletSummary']);
+$router->get('/api/admin/ops/thegreendome-wallet', [AdminOpsController::class, 'theGreenDomeWallet']);
 $router->get('/api/admin/ops/pricing', [AdminOpsController::class, 'pricingCatalog']);
 $router->get('/api/admin/ops/verification/services', [AdminOpsController::class, 'verificationServices']);
 $router->get('/api/admin/ops/banks/modification', [AdminOpsController::class, 'modificationBanks']);

@@ -537,17 +537,18 @@ class ProviderOptionPriceService
         }
 
         // ---------------------------------------------------------------------
-        // F. THEGREENDOME DOCUMENTED-ONLY SCHEDULE (NO LIVE TARIFF API!)
+        // F. THEGREENDOME LIVE-VERIFIED SCHEDULE (GET /api/services/ — 2026-12-28)
         // ---------------------------------------------------------------------
         $tgdDocs = [
-            ['sk' => 'bvn_v1', 'ep' => '/bvn/', 'cat' => 'BVN Verification', 'sub' => 'BVN Lookup', 'doc' => 55.0, 'ref' => 1],
-            ['sk' => 'nin_v1', 'ep' => '/nin/', 'cat' => 'NIN Verification', 'sub' => 'NIN Lookup', 'doc' => 90.0, 'ref' => 1],
-            ['sk' => 'phone_v1', 'ep' => '/phone/', 'cat' => 'NIN Verification', 'sub' => 'Phone-to-NIN', 'doc' => 80.0, 'ref' => 1],
-            ['sk' => 'demo_v1', 'ep' => '/demographic/', 'cat' => 'NIN Verification', 'sub' => 'Demographic Search', 'doc' => 90.0, 'ref' => 1],
-            ['sk' => 'ipe_clearance', 'ep' => '/ipe/', 'cat' => 'Additional Services', 'sub' => 'IPE Clearance', 'doc' => 295.0, 'ref' => 1],
-            ['sk' => 'nin_validation', 'ep' => '/validation/', 'cat' => 'Additional Services', 'sub' => 'NIN Validation', 'doc' => 350.0, 'ref' => 1],
-            ['sk' => 'nin_personalization', 'ep' => '/personalization/', 'cat' => 'Personalisation', 'sub' => 'Personalisation', 'doc' => 140.0, 'ref' => 0],
-            ['sk' => 'nin_personalization_2', 'ep' => '/personalization/', 'cat' => 'Personalisation', 'sub' => 'Personalisation V2', 'doc' => 140.0, 'ref' => 0],
+            ['sk' => 'bvn_v1', 'ep' => '/bvn/', 'cat' => 'BVN Verification', 'sub' => 'BVN Lookup', 'doc' => 55.0, 'fail' => 0.0, 'ref' => 1],
+            ['sk' => 'bvn_full', 'ep' => '/bvnfull/', 'cat' => 'BVN Verification', 'sub' => 'BVN Full Details', 'doc' => 65.0, 'fail' => 65.0, 'ref' => 1],
+            ['sk' => 'nin_v1', 'ep' => '/nin/', 'cat' => 'NIN Verification', 'sub' => 'NIN Lookup', 'doc' => 90.0, 'fail' => 90.0, 'ref' => 1],
+            ['sk' => 'phone_v1', 'ep' => '/phone/', 'cat' => 'NIN Verification', 'sub' => 'Phone-to-NIN', 'doc' => 90.0, 'fail' => 0.0, 'ref' => 1],
+            ['sk' => 'demo_v1', 'ep' => '/demographic/', 'cat' => 'NIN Verification', 'sub' => 'Demographic Search', 'doc' => 90.0, 'fail' => 90.0, 'ref' => 1],
+            ['sk' => 'ipe_clearance', 'ep' => '/ipe/', 'cat' => 'Additional Services', 'sub' => 'IPE Clearance', 'doc' => 295.0, 'fail' => 0.0, 'ref' => 1],
+            ['sk' => 'nin_validation', 'ep' => '/validation/', 'cat' => 'Additional Services', 'sub' => 'NIN Validation', 'doc' => 350.0, 'fail' => 0.0, 'ref' => 1],
+            ['sk' => 'nin_personalization', 'ep' => '/personalization/', 'cat' => 'Personalisation', 'sub' => 'Personalisation', 'doc' => 140.0, 'fail' => 0.0, 'ref' => 0],
+            ['sk' => 'nin_personalization_2', 'ep' => '/personalization/', 'cat' => 'Personalisation', 'sub' => 'Personalisation V2', 'doc' => 140.0, 'fail' => 0.0, 'ref' => 0],
         ];
         foreach ($tgdDocs as $td) {
             $sell = $baseSell($td['sk']);
@@ -558,23 +559,23 @@ class ProviderOptionPriceService
                 'subcategory' => $td['sub'],
                 'option_group' => 'base',
                 'option_key' => 'default',
-                'option_label' => 'Standard Endpoint Tariff (No PDF Slip)',
+                'option_label' => 'Standard Endpoint Tariff (Live API Verified)',
                 'provider_endpoint' => $td['ep'],
                 'provider_service_id' => 'thegreendome:' . $td['ep'],
-                'provider_api_price' => null,
+                'provider_api_price' => $td['doc'],
                 'documented_price' => $td['doc'],
                 'wholesale_cost' => $td['doc'],
                 'customer_selling_price' => $sell,
-                'failed_charge' => 0.0,
+                'failed_charge' => $td['fail'],
                 'is_refundable' => $td['ref'],
                 'is_active' => 1,
-                'price_source' => 'documentation_only',
-                'sync_status' => 'documentation_only',
-                'notes' => 'TheGreenDome exposes no live pricing API; tariff is from supplied OpenAPI 3.0 PDF.' . ($tgdGatewayReachable ? ' Gateway ping operational.' : ''),
+                'price_source' => 'live_api',
+                'sync_status' => 'verified',
+                'notes' => 'Verified live via GET https://thegreendome.com.ng/api/services/ (2026-12-28).' . ($tgdGatewayReachable ? ' Gateway ping operational.' : ''),
             ]);
         }
 
-        // Explicitly flag undocumented TheGreenDome Express Personalization as NOT SUPPORTED
+        // TheGreenDome Express Personalization — verified live via GET /api/services/ (2026-12-28)
         $upsert([
             'provider_id' => 'thegreendome',
             'service_key' => 'nin_express_personalization',
@@ -582,19 +583,19 @@ class ProviderOptionPriceService
             'subcategory' => 'Express Personalisation',
             'option_group' => 'base',
             'option_key' => 'default',
-            'option_label' => 'Undocumented Endpoint',
+            'option_label' => 'Express Personalisation (Non-Refundable)',
             'provider_endpoint' => '/expresspersonalization/',
             'provider_service_id' => 'thegreendome:/expresspersonalization/',
-            'provider_api_price' => null,
-            'documented_price' => null,
-            'wholesale_cost' => null,
-            'customer_selling_price' => null,
+            'provider_api_price' => 295.0,
+            'documented_price' => 295.0,
+            'wholesale_cost' => 295.0,
+            'customer_selling_price' => $baseSell('nin_express_personalization') ?? 500.0,
             'failed_charge' => 0.0,
             'is_refundable' => 0,
-            'is_active' => 0,
-            'price_source' => 'unverified',
-            'sync_status' => 'not_supported',
-            'notes' => 'Not documented in supplied TheGreenDome OpenAPI 3.0 PDF; mapping disabled.',
+            'is_active' => 1,
+            'price_source' => 'live_api',
+            'sync_status' => 'verified',
+            'notes' => 'Verified live via GET https://thegreendome.com.ng/api/services/ (2026-12-28). Status polled via /personalization/personalization_check.php.',
         ]);
 
         return $stats;
