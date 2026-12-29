@@ -208,6 +208,7 @@ class BrowserLlmEngineManager {
           initProgressCallback,
         });
       } else {
+        this.engine.setInitProgressCallback(initProgressCallback);
         await this.engine.reload(targetId);
       }
 

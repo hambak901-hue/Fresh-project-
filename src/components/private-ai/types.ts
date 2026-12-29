@@ -94,6 +94,7 @@ export interface StudioNode {
   mode: 'shared_hosting_management' | 'local_runtime' | 'vps_cpu' | 'gpu';
   endpoint_url: string | null;
   credential_hint: string | null;
+  has_outbound_bearer?: boolean | number;
   runtime_type: 'llama_cpp' | 'ollama' | 'vllm' | 'browser_webllm' | 'mock_test';
   runtime_version: string | null;
   is_external_api: boolean;

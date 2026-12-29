@@ -45,11 +45,18 @@ class PrivateAiStudioController
     public function overview(Request $request): void
     {
         $this->requireSuperAdmin($request);
+        PrivateAiStudioService::ensureRuntimeNodeBearerColumn($this->db);
         $nodes = $this->db->fetchAll(
-            'SELECT id, name, mode, endpoint_url, credential_hint, runtime_type, runtime_version, hardware_json, queue_depth, is_external_api, status, last_heartbeat_at, revoked_at, created_at
+            'SELECT id, name, mode, endpoint_url, credential_hint, (outbound_bearer_encrypted IS NOT NULL AND outbound_bearer_encrypted <> "") AS has_outbound_bearer, runtime_type, runtime_version, hardware_json, queue_depth, is_external_api, status, last_heartbeat_at, revoked_at, created_at
              FROM ai_runtime_nodes ORDER BY created_at DESC'
         );
         $models = $this->db->fetchAll('SELECT * FROM ai_models ORDER BY created_at DESC');
+        $pendingToolApprovals = 0;
+        try {
+            $paRow = $this->db->fetchOne('SELECT COUNT(*) AS cnt FROM ai_tool_runs WHERE status = "pending_approval"');
+            $pendingToolApprovals = (int)($paRow['cnt'] ?? 0);
+        } catch (Throwable) {
+        }
         Response::success([
             'hosting' => PrivateAiStudioService::getHostingCapabilities(),
             'hardware' => PrivateAiStudioService::probeServerHardware(),
@@ -58,6 +65,7 @@ class PrivateAiStudioController
             'models_count' => count($models),
             'nodes_count' => count($nodes),
             'online_nodes' => count(array_filter($nodes, static fn(array $n): bool => ($n['status'] ?? '') === 'online')),
+            'pending_tool_approvals' => $pendingToolApprovals,
             'models' => $models,
             'nodes' => $nodes,
         ]);
@@ -97,7 +105,12 @@ class PrivateAiStudioController
         $user = $this->requireSuperAdmin($request);
         $uploadId = (string)($params['upload_id'] ?? '');
         $chunkNo = (int)($params['chunk_no'] ?? -1);
-        $input = @fopen('php://input', 'rb');
+        $input = null;
+        if (!empty($_FILES['chunk']['tmp_name']) && is_uploaded_file((string)$_FILES['chunk']['tmp_name'])) {
+            $input = @fopen((string)$_FILES['chunk']['tmp_name'], 'rb');
+        } else {
+            $input = @fopen('php://input', 'rb');
+        }
         if ($input === false) {
             Response::error('Unable to read uploaded chunk stream.', 422);
         }
@@ -196,8 +209,9 @@ class PrivateAiStudioController
     public function listNodes(Request $request): void
     {
         $this->requireSuperAdmin($request);
+        PrivateAiStudioService::ensureRuntimeNodeBearerColumn($this->db);
         $nodes = $this->db->fetchAll(
-            'SELECT id, name, mode, endpoint_url, credential_hint, runtime_type, runtime_version, hardware_json, queue_depth, is_external_api, status, last_heartbeat_at, revoked_at, created_at
+            'SELECT id, name, mode, endpoint_url, credential_hint, (outbound_bearer_encrypted IS NOT NULL AND outbound_bearer_encrypted <> "") AS has_outbound_bearer, runtime_type, runtime_version, hardware_json, queue_depth, is_external_api, status, last_heartbeat_at, revoked_at, created_at
              FROM ai_runtime_nodes ORDER BY created_at DESC'
         );
         Response::success(['nodes' => $nodes]);
@@ -229,36 +243,83 @@ class PrivateAiStudioController
                 Response::error((string)($check['error'] ?? 'Invalid endpoint URL.'), 422);
             }
         }
+        PrivateAiStudioService::ensureRuntimeNodeBearerColumn($this->db);
         $rawToken = 'hbk_node_' . bin2hex(random_bytes(18));
+        $outboundBearer = trim((string)($body['outbound_bearer_token'] ?? $body['api_key'] ?? ''));
+        $outboundEnc = (!in_array($runtimeType, ['mock_test', 'browser_webllm'], true) && $outboundBearer !== '')
+            ? PrivateAiStudioService::encryptNodeBearer($outboundBearer)
+            : null;
         $nodeId = 'nod_' . bin2hex(random_bytes(8));
         $this->db->execute(
             'INSERT INTO ai_runtime_nodes
-             (id, name, mode, endpoint_url, credential_hash, credential_hint, runtime_type, is_external_api, status, created_by_user_id)
-             VALUES (:id, :name, :mode, :ep, :ch, :hint, :rt, :ext, :st, :uid)',
+             (id, name, mode, endpoint_url, credential_hash, credential_hint, outbound_bearer_encrypted, runtime_type, is_external_api, status, created_by_user_id)
+             VALUES (:id, :name, :mode, :ep, :ch, :hint, :ob, :rt, :ext, :st, :uid)',
             [
                 'id' => $nodeId, 'name' => $name,
                 'mode' => in_array($mode, ['shared_hosting_management', 'local_runtime', 'vps_cpu', 'gpu'], true) ? $mode : 'local_runtime',
                 'ep' => in_array($runtimeType, ['mock_test', 'browser_webllm'], true) ? null : $endpoint,
                 'ch' => hash('sha256', $rawToken),
                 'hint' => substr($rawToken, 0, 12) . '…',
+                'ob' => $outboundEnc,
                 'rt' => $runtimeType,
                 'ext' => $runtimeType === 'browser_webllm' ? 0 : $isExternal,
                 'st' => in_array($runtimeType, ['mock_test', 'browser_webllm'], true) ? 'online' : 'offline',
                 'uid' => (string)$user['id'],
             ]
         );
-        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'runtime_node_registered', 'runtime_node', $nodeId, null, ['name' => $name, 'runtime_type' => $runtimeType], $request);
-        $node = $this->db->fetchOne('SELECT id, name, mode, endpoint_url, credential_hint, runtime_type, is_external_api, status, created_at FROM ai_runtime_nodes WHERE id = :id', ['id' => $nodeId]);
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'runtime_node_registered', 'runtime_node', $nodeId, null, ['name' => $name, 'runtime_type' => $runtimeType, 'has_outbound_bearer' => $outboundEnc !== null], $request);
+        $node = $this->db->fetchOne('SELECT id, name, mode, endpoint_url, credential_hint, (outbound_bearer_encrypted IS NOT NULL AND outbound_bearer_encrypted <> "") AS has_outbound_bearer, runtime_type, is_external_api, status, created_at FROM ai_runtime_nodes WHERE id = :id', ['id' => $nodeId]);
         Response::success(['node' => $node, 'one_time_credential' => $rawToken], 'Runtime node registered. Store this credential now; it will not be shown again.', 201);
+    }
+
+    public function updateNodeBearer(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        PrivateAiStudioService::ensureRuntimeNodeBearerColumn($this->db);
+        $id = trim((string)($params['id'] ?? ''));
+        $node = $this->db->fetchOne('SELECT id, status, runtime_type FROM ai_runtime_nodes WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$node) {
+            Response::notFound('Runtime node not found.');
+        }
+        if (($node['status'] ?? '') === 'revoked') {
+            Response::error('Cannot attach a bearer token to a revoked runtime node.', 422, null, 'NODE_REVOKED');
+        }
+        $body = $request->getBody() ?: [];
+        $bearer = trim((string)($body['outbound_bearer_token'] ?? $body['bearer_token'] ?? ''));
+        $clear = !empty($body['clear']);
+        if (!$clear && $bearer === '') {
+            Response::error('Provide outbound_bearer_token or set clear=true.', 422);
+        }
+        $enc = $clear ? null : PrivateAiStudioService::encryptNodeBearer($bearer);
+        $this->db->execute('UPDATE ai_runtime_nodes SET outbound_bearer_encrypted = :ob WHERE id = :id', ['ob' => $enc, 'id' => $id]);
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], $clear ? 'runtime_node_bearer_cleared' : 'runtime_node_bearer_updated', 'runtime_node', $id, null, ['has_outbound_bearer' => $enc !== null], $request);
+        Response::success(['id' => $id, 'has_outbound_bearer' => $enc !== null], $clear ? 'Node bearer token cleared.' : 'Node bearer token encrypted and saved.');
     }
 
     public function runtimeHealth(Request $request): void
     {
         $this->requireSuperAdmin($request);
+        PrivateAiStudioService::ensureRuntimeNodeBearerColumn($this->db);
         $nodeId = trim((string)$request->query('node_id', ''));
         $node = $nodeId !== ''
             ? $this->db->fetchOne('SELECT * FROM ai_runtime_nodes WHERE id = :id LIMIT 1', ['id' => $nodeId])
             : $this->db->fetchOne('SELECT * FROM ai_runtime_nodes WHERE status <> "revoked" ORDER BY last_heartbeat_at DESC, created_at DESC LIMIT 1');
+        if ($nodeId !== '' && !$node) {
+            Response::notFound('Runtime node not found.');
+        }
+        if ($node && ($node['status'] ?? '') === 'revoked') {
+            Response::success([
+                'node_id' => $node['id'],
+                'node_status' => 'revoked',
+                'health' => [
+                    'status' => 'revoked',
+                    'runtime_type' => $node['runtime_type'] ?? 'unknown',
+                    'message' => 'This runtime node has been revoked and cannot accept health checks or inference requests.',
+                    'loaded_models' => [],
+                    'checked_at_utc' => gmdate('c'),
+                ],
+            ]);
+        }
         $settings = PrivateAiStudioService::getSettings($this->db);
         $adapter = PrivateAiStudioService::resolveAdapterForNode($node, null, !empty($settings['private_local_models_only']));
         $health = $adapter->health();
@@ -266,7 +327,12 @@ class PrivateAiStudioController
             $newSt = ($health['status'] ?? 'offline') === 'online' ? 'online' : 'offline';
             $this->db->execute('UPDATE ai_runtime_nodes SET status = :st, last_heartbeat_at = NOW() WHERE id = :id', ['st' => $newSt, 'id' => $node['id']]);
         }
-        Response::success(['health' => $health, 'node_id' => $node['id'] ?? null]);
+        Response::success([
+            'health' => $health,
+            'node_id' => $node['id'] ?? null,
+            'node_status' => $node ? (($health['status'] ?? 'offline') === 'online' ? 'online' : 'offline') : 'disconnected',
+            'has_outbound_bearer' => $node ? (!empty($node['outbound_bearer_encrypted'])) : false,
+        ]);
     }
 
     public function hardwareCheck(Request $request): void
@@ -308,9 +374,10 @@ class PrivateAiStudioController
     public function revokeNode(Request $request, array $params = []): void
     {
         $user = $this->requireSuperAdmin($request);
+        PrivateAiStudioService::ensureRuntimeNodeBearerColumn($this->db);
         $id = (string)($params['id'] ?? '');
-        $this->db->execute('UPDATE ai_runtime_nodes SET status = "revoked", revoked_at = NOW(), credential_hash = NULL WHERE id = :id', ['id' => $id]);
-        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'runtime_node_revoked', 'runtime_node', $id, null, ['status' => 'revoked'], $request);
+        $this->db->execute('UPDATE ai_runtime_nodes SET status = "revoked", revoked_at = NOW(), credential_hash = NULL, outbound_bearer_encrypted = NULL WHERE id = :id', ['id' => $id]);
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'runtime_node_revoked', 'runtime_node', $id, null, ['status' => 'revoked', 'bearer_wiped' => true], $request);
         Response::success(['revoked' => true, 'id' => $id]);
     }
 
@@ -353,7 +420,15 @@ class PrivateAiStudioController
             Response::error('Message is required.', 422);
         }
         $convId = trim((string)($body['conversation_id'] ?? ''));
-        if ($convId === '') {
+        if ($convId !== '') {
+            $ownedConv = $this->db->fetchOne(
+                'SELECT id FROM ai_conversations WHERE id = :id AND owner_user_id = :uid LIMIT 1',
+                ['id' => $convId, 'uid' => (string)$user['id']]
+            );
+            if (!$ownedConv) {
+                Response::notFound('Conversation not found.');
+            }
+        } else {
             $convId = 'cnv_' . bin2hex(random_bytes(8));
             $title = mb_substr(preg_replace('/\s+/', ' ', $prompt) ?: 'New conversation', 0, 72);
             $modeRaw = strtolower(trim((string)($body['mode'] ?? 'chat')));
@@ -862,6 +937,7 @@ class PrivateAiStudioController
         $totalBytes = $expectedSize;
         $out = null;
 
+        $downloadCompleted = false;
         try {
             PrivateAiStudioService::patchDownloadJob($jobId, ['status' => 'downloading']);
             // Resolve up to 5 safe public redirects manually (blocks open-redirect SSRF)
@@ -881,7 +957,6 @@ class PrivateAiStudioController
                 if ($hfToken !== '' && str_ends_with($effectiveHost, 'huggingface.co')) {
                     $reqHeaders[] = "Authorization: Bearer {$hfToken}";
                 }
-                $redirectTarget = '';
                 curl_setopt_array($hCh, [
                     CURLOPT_NOBODY => true,
                     CURLOPT_HEADER => true,
@@ -985,6 +1060,7 @@ class PrivateAiStudioController
             if ($ok === false || $httpCode < 200 || $httpCode >= 300) {
                 throw new \RuntimeException($curlErr !== '' ? $curlErr : "Remote server returned HTTP {$httpCode}.");
             }
+            $downloadCompleted = true;
 
             PrivateAiStudioService::patchDownloadJob($jobId, [
                 'status' => 'verifying',
@@ -994,6 +1070,10 @@ class PrivateAiStudioController
             ]);
             $sha = hash_final($hashCtx);
             $modelId = 'mdl_' . bin2hex(random_bytes(8));
+
+            // Reconnect MySQL because large downloads commonly exceed shared-hosting wait_timeout (100s)
+            $this->db->reconnect();
+
             $this->db->execute(
                 'INSERT INTO ai_models
                  (id, name, format, architecture, parameter_count, quantization, context_length, checksum_sha256, storage_key, size_bytes, file_count, upload_owner_id, status, validation_notes)
@@ -1032,6 +1112,7 @@ class PrivateAiStudioController
                 'downloaded_bytes' => $downloaded,
                 'total_bytes' => $downloaded,
                 'percent' => 100,
+                'error_message' => null,
             ]);
             PrivateAiStudioService::audit($this->db, (string)$user['id'], 'model_download_completed', 'model', $modelId, null, [
                 'job_id' => $jobId,
@@ -1042,11 +1123,17 @@ class PrivateAiStudioController
             if (is_resource($out)) {
                 fclose($out);
             }
-            @unlink($finalPath);
+            // Never delete a fully downloaded model file if only DB registration failed
+            if (!$downloadCompleted) {
+                @unlink($finalPath);
+            }
             @unlink($cancelFlag);
             PrivateAiStudioService::patchDownloadJob($jobId, [
                 'status' => 'failed',
-                'error_message' => $e->getMessage(),
+                'error_message' => $downloadCompleted
+                    ? 'File downloaded to private storage but DB registration failed: ' . $e->getMessage()
+                    : $e->getMessage(),
+                'file_preserved' => $downloadCompleted,
             ]);
         }
         exit;

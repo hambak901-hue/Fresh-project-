@@ -128,6 +128,12 @@ class Request
     private function parseBody(): array
     {
         $contentType = strtolower((string)$this->getHeader('content-type', ''));
+        if (
+            str_contains($contentType, 'application/octet-stream')
+            || preg_match('#/api/admin/ai/uploads/[^/]+/chunks/\d+$#', $this->path)
+        ) {
+            return [];
+        }
         $raw = file_get_contents('php://input');
         if (
             str_contains($contentType, 'application/json') ||

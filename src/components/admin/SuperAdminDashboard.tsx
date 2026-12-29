@@ -151,6 +151,10 @@ const PrivateAiStudioPage = lazyRetry(
   () => import('../../pages/admin/PrivateAiStudioPage'),
   'PrivateAiStudioPage'
 );
+const CeoActionRegister = lazyRetry(
+  () => import('./CeoActionRegister'),
+  'CeoActionRegister'
+);
 
 interface SuperAdminDashboardProps {
   onSwitchToCustomerPortal: () => void;
@@ -245,7 +249,8 @@ export type AdminTabKey =
   | 'hacos_settings'
   | 'hacos_audit'
   | 'developer_api_mgmt'
-  | 'private_ai_studio';
+  | 'private_ai_studio'
+  | 'ceo_action_register';
 
 interface AdminNavItem {
   id: AdminTabKey;
@@ -435,6 +440,9 @@ function resolveConfiguredConsoleTab(defaultTab?: string): AdminTabKey | null {
     private_ai_studio: 'private_ai_studio',
     ai_studio: 'private_ai_studio',
     llm_studio: 'private_ai_studio',
+    ceo_action_register: 'ceo_action_register',
+    ceo_register: 'ceo_action_register',
+    action_register: 'ceo_action_register',
   };
   return map[raw] || null;
 }
@@ -570,7 +578,7 @@ function isConsoleTabAllowedInConfig(
   config?: RoleDashboardConfig | null,
   isSuperAdmin = false
 ): boolean {
-  if (isSuperAdmin && (tabId === 'staff' || tabId === 'modules' || tabId === 'overview' || tabId === 'private_ai_studio')) {
+  if (isSuperAdmin && (tabId === 'staff' || tabId === 'modules' || tabId === 'overview' || tabId === 'private_ai_studio' || tabId === 'ceo_action_register')) {
     return true;
   }
   const mods = config?.modules || [];
@@ -588,7 +596,7 @@ function canUserAccessTab(
   config?: RoleDashboardConfig | null,
   isSuperAdmin = false
 ): boolean {
-  if (tabId === 'private_ai_studio') return isSuperAdmin;
+  if (tabId === 'private_ai_studio' || tabId === 'ceo_action_register') return isSuperAdmin;
   if (!isConsoleTabAllowedInConfig(tabId, config, isSuperAdmin)) return false;
   if (!u) return tabId === 'overview';
   const perms = Array.isArray(u.permissions) ? u.permissions : [];
@@ -1338,7 +1346,7 @@ export function SuperAdminDashboard({
       ? user.permissions
       : [];
   const hasPermission = (perm?: string, superAdminOnly?: boolean, permissionsAny?: string[], tabId?: AdminTabKey): boolean => {
-    if (tabId === 'private_ai_studio') return isSuperAdmin;
+    if (tabId === 'private_ai_studio' || tabId === 'ceo_action_register') return isSuperAdmin;
     if (isSuperAdmin || userPermissions.includes('*')) return true;
     if (superAdminOnly) return false;
     const effectiveUser = { id: user.id, role: effectiveConsoleRole, permissions: userPermissions };
@@ -1372,6 +1380,7 @@ export function SuperAdminDashboard({
       icon: LayoutDashboard,
       items: [
         { id: 'overview', label: '1. Admin Overview', icon: LayoutDashboard },
+        { id: 'ceo_action_register', label: 'CEO Action Register', icon: ShieldCheck, badge: 'CEO', superAdminOnly: true },
         { id: 'customers', label: '2. Customer Management', icon: Users, permission: 'customers' },
         { id: 'funding', label: '3. Wallet & Paystack', icon: Wallet, badge: 'Paystack', permission: 'wallet' },
         { id: 'paystack_dva', label: 'Paystack Virtual Accounts', icon: Landmark, badge: 'DVA', permission: 'wallet' },
@@ -2154,6 +2163,8 @@ export function SuperAdminDashboard({
               {safeActiveTab === 'developer_api_mgmt' && <DeveloperApiManagementPage />}
 
               {safeActiveTab === 'private_ai_studio' && isSuperAdmin && <PrivateAiStudioPage />}
+
+              {safeActiveTab === 'ceo_action_register' && isSuperAdmin && <CeoActionRegister />}
 
               {safeActiveTab.startsWith('hacos_') && (
                 <HacosWorkspace

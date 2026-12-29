@@ -4,10 +4,10 @@ import path from 'path';
 import crypto from 'crypto';
 import { spawnSync } from 'child_process';
 
-const SFTP_HOST = '51.89.153.183';
+const SFTP_HOST = process.env.CPANEL_SFTP_HOST || '';
 const SFTP_PORT = '1624';
-const SFTP_USER = 'qfqzpeqx';
-const SFTP_PASS = '2h9PAQk[kE[t96';
+const SFTP_USER = process.env.CPANEL_SFTP_USER || '';
+const SFTP_PASS = process.env.CPANEL_SFTP_PASS || '';
 const PROD_ROOT = '/home/qfqzpeqx/public_html';
 const PROD_URL = 'https://hambaktech.com.ng';
 const STG_URL = 'https://staging.hambaktech.com.ng';

@@ -17,6 +17,7 @@ declare(strict_types=1);
 namespace HambakTech\Services\PrivateAiStudio;
 
 use HambakTech\Core\Database;
+use HambakTech\Core\Encryption;
 use HambakTech\Core\Request;
 use HambakTech\Core\Security;
 use RuntimeException;
@@ -590,8 +591,92 @@ class PrivateAiStudioService
         return $next;
     }
 
+    private const NODE_BEARER_CONTEXT = 'private_ai_runtime_bearer';
+
+    public static function ensureRuntimeNodeBearerColumn(Database $db): void
+    {
+        try {
+            $col = $db->fetchOne('SHOW COLUMNS FROM ai_runtime_nodes LIKE "outbound_bearer_encrypted"');
+            if (!$col) {
+                $db->execute('ALTER TABLE ai_runtime_nodes ADD COLUMN outbound_bearer_encrypted TEXT NULL AFTER credential_hint');
+            }
+        } catch (Throwable) {
+        }
+    }
+
+    public static function encryptNodeBearer(string $plaintext): string
+    {
+        $clean = trim($plaintext);
+        if ($clean === '') {
+            return '';
+        }
+        if (class_exists(Encryption::class) && method_exists(Encryption::class, 'encryptSecret')) {
+            return (string)Encryption::encryptSecret($clean, self::NODE_BEARER_CONTEXT);
+        }
+        $key = hash_hkdf('sha256', (string)(getenv('ENCRYPTION_KEY') ?: getenv('APP_KEY') ?: getenv('JWT_SECRET') ?: 'hambak_node_bearer_key'), 32, self::NODE_BEARER_CONTEXT);
+        $iv = random_bytes(12);
+        $tag = '';
+        $ct = openssl_encrypt($clean, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
+        return 'gcm:' . base64_encode($iv . $tag . ($ct ?: ''));
+    }
+
+    public static function decryptNodeBearer(?string $encoded): ?string
+    {
+        $enc = trim((string)$encoded);
+        if ($enc === '') {
+            return null;
+        }
+        if (class_exists(Encryption::class) && method_exists(Encryption::class, 'decryptSecret')) {
+            try {
+                $pt = Encryption::decryptSecret($enc, self::NODE_BEARER_CONTEXT);
+                if ($pt !== null && $pt !== '') {
+                    return $pt;
+                }
+            } catch (Throwable) {
+            }
+        }
+        if (str_starts_with($enc, 'gcm:')) {
+            $raw = base64_decode(substr($enc, 4), true);
+            if ($raw !== false && strlen($raw) > 28) {
+                $iv = substr($raw, 0, 12);
+                $tag = substr($raw, 12, 16);
+                $ct = substr($raw, 28);
+                $key = hash_hkdf('sha256', (string)(getenv('ENCRYPTION_KEY') ?: getenv('APP_KEY') ?: getenv('JWT_SECRET') ?: 'hambak_node_bearer_key'), 32, self::NODE_BEARER_CONTEXT);
+                $pt = openssl_decrypt($ct, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
+                if ($pt !== false && $pt !== '') {
+                    return $pt;
+                }
+            }
+        }
+        return null;
+    }
+
     /**
-     * Resolve the active runtime adapter for a node row (never exposes credential hashes).
+     * Find the latest online, non-revoked real inference node (never returns mock_test or browser_webllm).
+     * @return array<string, mixed>|null
+     */
+    public static function findOnlinePrivateInferenceNode(Database $db, bool $privateOnly = true): ?array
+    {
+        try {
+            self::ensureRuntimeNodeBearerColumn($db);
+            $extFilter = $privateOnly ? 'AND COALESCE(is_external_api, 0) = 0' : '';
+            $node = $db->fetchOne(
+                "SELECT * FROM ai_runtime_nodes
+                 WHERE status = 'online'
+                   AND runtime_type IN ('llama_cpp', 'ollama', 'vllm')
+                   AND endpoint_url IS NOT NULL AND endpoint_url <> ''
+                   {$extFilter}
+                 ORDER BY last_heartbeat_at DESC, created_at DESC
+                 LIMIT 1"
+            );
+            return $node ?: null;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * Resolve the active runtime adapter for a node row (never exposes credential hashes or raw tokens).
      */
     public static function resolveAdapterForNode(?array $node, ?string $rawBearer = null, bool $privateOnly = true): LlmRuntimeAdapterInterface
     {
@@ -612,7 +697,11 @@ class PrivateAiStudioService
         if ($endpoint === '' || !OpenAiCompatibleRuntimeAdapter::validateEndpointUrl($endpoint)['ok']) {
             return new DisconnectedRuntimeAdapter();
         }
-        return new OpenAiCompatibleRuntimeAdapter($endpoint, $type, $rawBearer);
+        $effectiveBearer = $rawBearer;
+        if (($effectiveBearer === null || $effectiveBearer === '') && !empty($node['outbound_bearer_encrypted'])) {
+            $effectiveBearer = self::decryptNodeBearer((string)$node['outbound_bearer_encrypted']);
+        }
+        return new OpenAiCompatibleRuntimeAdapter($endpoint, $type, $effectiveBearer);
     }
 
     /**

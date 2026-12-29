@@ -2406,6 +2406,20 @@ export const api = {
     return request('/api/admin/overview');
   },
 
+  async getCeoActionRegister(): Promise<CeoActionRegisterResponse> {
+    return request('/api/admin/ceo-action-register');
+  },
+
+  async updateAiRuntimeNodeBearer(
+    nodeId: string,
+    payload: { outbound_bearer_token?: string | null; clear?: boolean }
+  ): Promise<{ success: boolean; message?: string; has_outbound_bearer?: boolean }> {
+    return request(`/api/admin/ai/runtime/nodes/${encodeURIComponent(nodeId)}/token`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async getAdminCustomers(params?: {
     search?: string;
     status?: string;
@@ -9822,4 +9836,51 @@ export const adminOpsApi = {
   },
 };
 
+export interface CeoActionRegisterApprovalHistory {
+  approval_code: string;
+  department_code: string;
+  action_type: string;
+  risk_level: string;
+  status: string;
+  reason: string;
+  decided_by: string;
+  decided_at: string;
+}
 
+export interface CeoActionRegisterItem {
+  id: string;
+  category: string;
+  title: string;
+  amount_ngn?: number;
+  reason: string;
+  evidence: string[];
+  risk: string;
+  owner: string;
+  status: string;
+  approval_history?: CeoActionRegisterApprovalHistory[];
+  safe_next_action: string;
+}
+
+export interface CeoActionRegisterResponse {
+  success: boolean;
+  generated_at_utc: string;
+  requested_by: string;
+  read_only: boolean;
+  summary: {
+    ceo_decisions: number;
+    developer_defects: number;
+    external_blockers: number;
+    total_amount_at_risk_ngn: number;
+    unreconciled_funding_entries: number;
+    delayed_orders_24h: number;
+    open_awaiting_approval_tasks: number;
+    open_knowledge_conflicts: number;
+    open_escalations_on_closed_tickets: number;
+    stuck_running_tasks: number;
+    online_private_ai_nodes: number;
+  };
+  ceo_decisions: CeoActionRegisterItem[];
+  developer_defects: CeoActionRegisterItem[];
+  external_blockers: CeoActionRegisterItem[];
+  recent_approval_history: CeoActionRegisterApprovalHistory[];
+}

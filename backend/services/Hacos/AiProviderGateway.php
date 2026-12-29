@@ -21,6 +21,7 @@ use HambakTech\Core\Database;
 use HambakTech\Core\Security;
 use HambakTech\Services\AdminAuditService;
 use HambakTech\Services\Hacos\Adapters\AiAdapterRegistry;
+use HambakTech\Services\PrivateAiStudio\PrivateAiStudioService;
 use Throwable;
 
 class AiProviderGateway
@@ -483,6 +484,23 @@ class AiProviderGateway
         $plan = self::buildRoutingPlan($db, $aiEmployee, $request);
         $chain = $plan['resolved_rows'];
         if (empty($chain)) {
+            $privateFallback = self::tryPrivateAiStudioFallback(
+                $db,
+                $category,
+                $request,
+                $promptText,
+                $requestId,
+                $runId,
+                $aiEmployeeId,
+                $triggeredByUserId,
+                $deptCode,
+                $countryCode,
+                $plan,
+                'NO_ACTIVE_MODEL_CONFIGURED'
+            );
+            if ($privateFallback !== null) {
+                return $privateFallback;
+            }
             HacosBudgetUsageService::recordUsageLog($db, [
                 'request_id' => $requestId,
                 'run_id' => $runId,
@@ -497,8 +515,9 @@ class AiProviderGateway
             return [
                 'ok' => false,
                 'error_code' => 'NO_ACTIVE_MODEL_CONFIGURED',
-                'message' => "No eligible active provider model matches the routing policy and capability constraints for '{$category}'.",
+                'message' => "No eligible active provider model matches the routing policy and capability constraints for '{$category}', and no online Private AI Studio runtime node is connected.",
                 'skipped_candidates' => $plan['skipped_candidates'],
+                'private_ai_studio_fallback' => 'no_online_node',
                 'estimated_cost_usd' => 0.0,
                 'actual_cost_usd' => null,
             ];
@@ -836,6 +855,24 @@ class AiProviderGateway
 
         HacosBudgetUsageService::releaseBudgetReservation($db, $reservationId, 'released');
 
+        $privateFallback = self::tryPrivateAiStudioFallback(
+            $db,
+            $category,
+            $request,
+            $promptText,
+            $requestId,
+            $runId,
+            $aiEmployeeId,
+            $triggeredByUserId,
+            $deptCode,
+            $countryCode,
+            $plan,
+            $lastErrorCode
+        );
+        if ($privateFallback !== null) {
+            return $privateFallback;
+        }
+
         HacosBudgetUsageService::recordUsageLog($db, [
             'request_id' => $requestId,
             'run_id' => $runId,
@@ -861,9 +898,154 @@ class AiProviderGateway
             'error_code' => $lastErrorCode,
             'message' => $lastError,
             'failover_used' => $failoverUsed,
+            'private_ai_studio_fallback' => $category === 'text' ? 'no_online_node' : 'unsupported_category',
             'estimated_cost_usd' => 0.0,
             'actual_cost_usd' => null,
         ];
+    }
+
+    /**
+     * Route text inference to a real, online Private AI Studio node when external models
+     * are unavailable, circuit-open, or unfunded. Never fabricates output if no node is online.
+     *
+     * @param array<string, mixed> $request
+     * @param array<string, mixed> $plan
+     * @return array<string, mixed>|null
+     */
+    private static function tryPrivateAiStudioFallback(
+        Database $db,
+        string $category,
+        array $request,
+        string $promptText,
+        string $requestId,
+        ?string $runId,
+        string $aiEmployeeId,
+        ?string $triggeredByUserId,
+        string $deptCode,
+        string $countryCode,
+        array $plan,
+        string $upstreamErrorCode
+    ): ?array {
+        if ($category !== 'text') {
+            return null;
+        }
+        try {
+            $settings = PrivateAiStudioService::getSettings($db);
+            $privateOnly = !empty($settings['private_local_models_only']);
+            $node = PrivateAiStudioService::findOnlinePrivateInferenceNode($db, $privateOnly);
+            if ($node === null) {
+                return null;
+            }
+            $adapter = PrivateAiStudioService::resolveAdapterForNode($node, null, $privateOnly);
+            $health = $adapter->health();
+            if (($health['status'] ?? 'offline') !== 'online') {
+                return null;
+            }
+
+            $messages = [];
+            if (!empty($request['messages']) && is_array($request['messages'])) {
+                $messages = $request['messages'];
+            } else {
+                if (!empty($request['system_prompt'])) {
+                    $messages[] = ['role' => 'system', 'content' => (string)$request['system_prompt']];
+                }
+                if ($promptText !== '') {
+                    $messages[] = ['role' => 'user', 'content' => $promptText];
+                }
+            }
+            if (empty($messages)) {
+                return null;
+            }
+
+            $discovered = is_array($health['loaded_models'] ?? null) ? $health['loaded_models'] : [];
+            $modelName = (string)($request['private_model_name'] ?? ($discovered[0]['id'] ?? 'default'));
+            $maxTokens = max(64, min(4096, (int)($request['max_tokens'] ?? 1024)));
+            $options = ['max_tokens' => $maxTokens];
+            if (isset($request['temperature']) && is_numeric($request['temperature'])) {
+                $options['temperature'] = (float)$request['temperature'];
+            }
+
+            $genRes = $adapter->generate([
+                'messages' => $messages,
+                'runtime_model_id' => $modelName,
+                'model_name' => $modelName,
+                'options' => $options,
+            ]);
+            if (empty($genRes['ok']) || !empty($genRes['is_mock'])) {
+                return null;
+            }
+
+            $content = (string)($genRes['content'] ?? '');
+            $totalTokens = max(0, (int)($genRes['token_count'] ?? 0));
+            $estInTokens = max(1, (int)ceil(strlen($promptText) / 4));
+            $outTokens = $totalTokens > $estInTokens ? ($totalTokens - $estInTokens) : max(0, (int)ceil(strlen($content) / 4));
+            $latencyMs = max(0, (int)($genRes['latency_ms'] ?? 0));
+
+            HacosBudgetUsageService::recordUsageLog($db, [
+                'request_id' => $requestId,
+                'run_id' => $runId,
+                'ai_employee_id' => $aiEmployeeId ?: null,
+                'triggered_by_user_id' => $triggeredByUserId,
+                'department_code' => $deptCode,
+                'country_code' => $countryCode,
+                'capability' => $category,
+                'input_tokens' => $estInTokens,
+                'output_tokens' => $outTokens,
+                'cached_tokens' => 0,
+                'fallback_used' => true,
+                'estimated_cost_usd' => 0.0,
+                'actual_cost_usd' => 0.0,
+                'cost_basis' => 'self_hosted',
+                'pricing_source' => 'private_ai_studio',
+                'latency_ms' => $latencyMs,
+                'http_status' => 200,
+                'status' => 'success',
+            ]);
+
+            return [
+                'ok' => true,
+                'request_id' => $requestId,
+                'task_uuid' => Security::generateUuid(),
+                'status' => 'completed',
+                'progress' => 100,
+                'provider_id' => 'private_ai_studio:' . (string)($node['id'] ?? 'node'),
+                'provider_code' => 'PRIVATE_AI_STUDIO',
+                'vendor_type' => 'private_ai_studio_fallback',
+                'model_id' => $modelName,
+                'model_display_name' => (string)($node['name'] ?? 'Private AI Node') . ' (' . $modelName . ')',
+                'runtime_node_id' => (string)($node['id'] ?? ''),
+                'runtime_type' => (string)($node['runtime_type'] ?? ''),
+                'upstream_fallback_reason' => $upstreamErrorCode,
+                'category' => $category,
+                'matched_rule_id' => $plan['matched_rule_id'] ?? null,
+                'matched_assignment_id' => $plan['matched_assignment_id'] ?? null,
+                'matched_source' => 'private_ai_studio_fallback',
+                'failover_used' => true,
+                'retry_count' => 0,
+                'output_text' => $content,
+                'tool_calls' => [],
+                'media' => [],
+                'finish_reason' => 'stop',
+                'input_tokens' => $estInTokens,
+                'output_tokens' => $outTokens,
+                'cached_tokens' => 0,
+                'tokens_used' => $estInTokens + $outTokens,
+                'media_units' => 0,
+                'estimated_cost_usd' => 0.0,
+                'actual_cost_usd' => 0.0,
+                'cost_basis' => 'self_hosted',
+                'latency_ms' => $latencyMs,
+                'summary' => $content !== '' ? $content : sprintf(
+                    'Completed via Private AI Studio fallback (%s / %s) in %dms after %s.',
+                    (string)($node['name'] ?? 'node'),
+                    $modelName,
+                    $latencyMs,
+                    $upstreamErrorCode
+                ),
+            ];
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     /**

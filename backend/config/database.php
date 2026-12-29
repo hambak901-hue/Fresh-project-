@@ -17,6 +17,11 @@ class DatabaseConfig
 {
     private static ?PDO $connection = null;
 
+    public static function resetConnection(): void
+    {
+        self::$connection = null;
+    }
+
     public static function getConnection(): PDO
     {
         if (self::$connection !== null) {

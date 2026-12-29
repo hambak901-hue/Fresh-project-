@@ -594,7 +594,31 @@ class HacosAiEmployeeService
         $toolCalls = 0;
         $toolSummary = null;
         $toolData = null;
+        $runFinalized = false;
 
+        register_shutdown_function(static function () use ($db, $runId, $start, &$runFinalized, &$steps, &$toolCalls): void {
+            if ($runFinalized) {
+                return;
+            }
+            $lastErr = error_get_last();
+            $dur = (int)round((microtime(true) - $start) * 1000);
+            $msg = is_array($lastErr) && !empty($lastErr['message'])
+                ? 'Abnormal shutdown: ' . mb_substr((string)$lastErr['message'], 0, 210)
+                : 'Worker terminated before task run finalized (e.g. early exit or timeout).';
+            try {
+                $db->execute(
+                    'UPDATE hacos_ai_task_runs
+                     SET status = "failed", steps_taken = :steps, tool_calls_count = :tc,
+                         duration_ms = :dur, error_code = "RUN_TERMINATED_ABNORMALLY",
+                         error_message = :emsg, finished_at = NOW()
+                     WHERE id = :id AND status = "running"',
+                    ['steps' => $steps, 'tc' => $toolCalls, 'dur' => $dur, 'emsg' => $msg, 'id' => $runId]
+                );
+            } catch (Throwable) {
+            }
+        });
+
+        try {
         // If no explicit tool_key was specified, automatically execute the employee's primary approved read-only tool
         if ($toolKey === '') {
             try {
@@ -638,12 +662,12 @@ class HacosAiEmployeeService
                      SET status = :st, steps_taken = :steps, tool_calls_count = :tc, duration_ms = :dur,
                          error_code = :ec, error_message = :emsg, finished_at = NOW()
                      WHERE id = :id',
-                    [
-                        'st' => $runStatus, 'steps' => $steps, 'tc' => $toolCalls, 'dur' => $dur,
+                    ['st' => $runStatus, 'steps' => $steps, 'tc' => $toolCalls, 'dur' => $dur,
                         'ec' => $toolRes['error_code'] ?? 'TOOL_BLOCKED', 'emsg' => $toolRes['message'] ?? 'Tool rejected',
                         'id' => $runId,
                     ]
                 );
+                $runFinalized = true;
                 $row = $db->fetchOne('SELECT * FROM hacos_ai_task_runs WHERE id = :id LIMIT 1', ['id' => $runId]);
                 return $row ? self::hydrateTaskRunRow($row) : [];
             }
@@ -818,6 +842,24 @@ class HacosAiEmployeeService
                 ]
             );
         }
+        } catch (Throwable $runEx) {
+            $dur = (int)round((microtime(true) - $start) * 1000);
+            $exMsg = mb_substr($runEx->getMessage(), 0, 240);
+            try {
+                $db->execute(
+                    'UPDATE hacos_ai_task_runs
+                     SET status = "failed", steps_taken = :steps, tool_calls_count = :tc,
+                         duration_ms = :dur, error_code = "RUN_EXCEPTION", error_message = :emsg, finished_at = NOW()
+                     WHERE id = :id AND status = "running"',
+                    ['steps' => $steps, 'tc' => $toolCalls, 'dur' => $dur, 'emsg' => $exMsg, 'id' => $runId]
+                );
+            } catch (Throwable) {
+            }
+            $gwRes = ['ok' => false, 'error_code' => 'RUN_EXCEPTION', 'message' => $exMsg];
+            $usedDeterministicFallback = false;
+            $ragCitations = $ragCitations ?? [];
+        }
+        $runFinalized = true;
 
         HacosFoundationService::appendAuditEvent(
             $db,

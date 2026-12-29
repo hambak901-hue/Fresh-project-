@@ -9,6 +9,7 @@ import {
   Check,
   Copy,
   Download,
+  KeyRound,
   Pause,
   Play,
   RefreshCw,
@@ -136,12 +137,24 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
   const [nodeExternal, setNodeExternal] = useState(false);
   const [oneTimeCred, setOneTimeCred] = useState<string | null>(null);
   const [copiedCred, setCopiedCred] = useState(false);
+  const [tokenNodeId, setTokenNodeId] = useState<string | null>(null);
+  const [tokenDraft, setTokenDraft] = useState('');
+  const [savingToken, setSavingToken] = useState(false);
+  const seenCompletedJobsRef = useRef<Set<string>>(new Set());
 
   const loadDownloads = async () => {
     try {
       const res = await privateAiStudioApi.listDownloadJobs();
-      setDownloadJobs(res.jobs || []);
-      if (res.jobs?.some((j) => j.status === 'completed')) {
+      const jobs = res.jobs || [];
+      setDownloadJobs(jobs);
+      let newlyCompleted = false;
+      for (const j of jobs) {
+        if (j.status === 'completed' && !seenCompletedJobsRef.current.has(j.id)) {
+          seenCompletedJobsRef.current.add(j.id);
+          newlyCompleted = true;
+        }
+      }
+      if (newlyCompleted) {
         await onRefresh();
       }
     } catch {
@@ -520,8 +533,11 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
         name: nodeName.trim(),
         runtime_type: nodeType,
         mode: nodeMode,
-        endpoint_url: nodeType === 'mock_test' ? undefined : nodeEndpoint.trim(),
-        is_external_api: nodeExternal,
+        endpoint_url:
+          nodeType === 'mock_test' || nodeType === 'browser_webllm'
+            ? undefined
+            : nodeEndpoint.trim(),
+        is_external_api: nodeType === 'browser_webllm' ? false : nodeExternal,
       });
       setOneTimeCred(res.one_time_credential);
       setNodeName('');
@@ -540,6 +556,35 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
       await onRefresh();
     } catch (err: any) {
       setActionErr(err?.message || 'Revoke failed.');
+    }
+  };
+
+  const handleSaveNodeToken = async (node: StudioNode, clear = false) => {
+    setActionErr(null);
+    setActionMsg(null);
+    if (!clear && !tokenDraft.trim()) {
+      setActionErr('Enter a bearer token or click Clear token.');
+      return;
+    }
+    setSavingToken(true);
+    try {
+      const res = await privateAiStudioApi.updateNodeBearer(
+        node.id,
+        clear ? { clear: true } : { outbound_bearer_token: tokenDraft.trim() }
+      );
+      setActionMsg(
+        res.message ||
+          (clear
+            ? `Cleared outbound bearer token for '${node.name}'.`
+            : `Saved encrypted outbound bearer token for '${node.name}'.`)
+      );
+      setTokenDraft('');
+      setTokenNodeId(null);
+      await onRefresh();
+    } catch (err: any) {
+      setActionErr(err?.message || 'Failed to update bearer token.');
+    } finally {
+      setSavingToken(false);
     }
   };
 
@@ -1296,7 +1341,7 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                   </select>
                 </label>
 
-                {nodeType !== 'mock_test' && (
+                {nodeType !== 'mock_test' && nodeType !== 'browser_webllm' && (
                   <label className="space-y-1.5">
                     <span className="text-[12px] text-[#C4C7C5]">Endpoint URL</span>
                     <input
@@ -1309,14 +1354,16 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                 )}
               </div>
 
-              <label className="flex items-center gap-2.5 text-[12.5px] text-[#C4C7C5]">
-                <input
-                  type="checkbox"
-                  checked={nodeExternal}
-                  onChange={(e) => setNodeExternal(e.target.checked)}
-                />
-                <span>Mark as external API (blocked automatically when Private Local Models Only is ON)</span>
-              </label>
+              {nodeType !== 'browser_webllm' && (
+                <label className="flex items-center gap-2.5 text-[12.5px] text-[#C4C7C5]">
+                  <input
+                    type="checkbox"
+                    checked={nodeExternal}
+                    onChange={(e) => setNodeExternal(e.target.checked)}
+                  />
+                  <span>Mark as external API (blocked automatically when Private Local Models Only is ON)</span>
+                </label>
+              )}
 
               <button
                 type="submit"
@@ -1357,40 +1404,106 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                 <p className="p-6 text-[13px] text-[#9AA0A6]">No runtime nodes registered yet.</p>
               ) : (
                 <div className="divide-y divide-white/[0.06]">
-                  {nodes.map((node) => (
-                    <div key={node.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-[13.5px] font-medium text-white">
-                          {node.name}{' '}
-                          <span className="text-[11.5px] font-normal text-[#8E918F]">
-                            · {node.runtime_type === 'mock_test' ? 'Mock test only' : node.runtime_type} · {node.status}
-                          </span>
-                        </p>
-                        <p className="text-[11.5px] font-mono text-[#8E918F] truncate mt-0.5">
-                          {node.endpoint_url || 'In-process UI test adapter'} · key {node.credential_hint || 'revoked'}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleHealthCheck(node)}
-                          className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-[12px] text-[#E3E3E3] inline-flex items-center gap-1.5"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                          <span>Health</span>
-                        </button>
-                        {node.status !== 'revoked' && (
-                          <button
-                            type="button"
-                            onClick={() => handleRevokeNode(node)}
-                            className="h-8 px-3 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-[12px] text-red-300"
-                          >
-                            Revoke
-                          </button>
+                  {nodes.map((node) => {
+                    const supportsBearer =
+                      node.runtime_type === 'llama_cpp' ||
+                      node.runtime_type === 'ollama' ||
+                      node.runtime_type === 'vllm';
+                    const hasBearer = Boolean(node.has_outbound_bearer);
+                    const editingToken = tokenNodeId === node.id;
+                    const adapterDesc =
+                      node.endpoint_url ||
+                      (node.runtime_type === 'browser_webllm'
+                        ? 'Runs in administrator browser via WebGPU'
+                        : 'In-process UI test adapter');
+                    return (
+                      <div key={node.id} className="p-4 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-[13.5px] font-medium text-white">
+                              {node.name}{' '}
+                              <span className="text-[11.5px] font-normal text-[#8E918F]">
+                                · {node.runtime_type === 'mock_test' ? 'Mock test only' : node.runtime_type} · {node.status}
+                              </span>
+                            </p>
+                            <p className="text-[11.5px] font-mono text-[#8E918F] truncate mt-0.5">
+                              {adapterDesc} · key {node.credential_hint || 'revoked'}
+                              {supportsBearer ? ` · bearer ${hasBearer ? 'set' : 'none'}` : ''}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                            {supportsBearer && node.status !== 'revoked' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTokenNodeId(editingToken ? null : node.id);
+                                  setTokenDraft('');
+                                }}
+                                className={`h-8 px-3 rounded-lg text-[12px] inline-flex items-center gap-1.5 ${
+                                  editingToken
+                                    ? 'bg-[#2F6FED]/25 text-[#A8C7FA]'
+                                    : 'bg-white/[0.06] hover:bg-white/[0.1] text-[#E3E3E3]'
+                                }`}
+                              >
+                                <KeyRound className="w-3.5 h-3.5" />
+                                <span>Token</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleHealthCheck(node)}
+                              className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-[12px] text-[#E3E3E3] inline-flex items-center gap-1.5"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              <span>Health</span>
+                            </button>
+                            {node.status !== 'revoked' && (
+                              <button
+                                type="button"
+                                onClick={() => handleRevokeNode(node)}
+                                className="h-8 px-3 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-[12px] text-red-300"
+                              >
+                                Revoke
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {editingToken && supportsBearer && node.status !== 'revoked' && (
+                          <div className="p-3 rounded-xl bg-[#131314] border border-white/[0.08] flex flex-col sm:flex-row sm:items-center gap-2">
+                            <input
+                              type="password"
+                              value={tokenDraft}
+                              onChange={(e) => setTokenDraft(e.target.value)}
+                              placeholder={hasBearer ? 'Paste new bearer token to rotate…' : 'Paste outbound bearer token…'}
+                              autoComplete="off"
+                              className="flex-1 h-9 px-3 rounded-lg bg-[#1E1F20] border border-white/[0.1] text-[12.5px] text-white font-mono"
+                            />
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={savingToken || !tokenDraft.trim()}
+                                onClick={() => handleSaveNodeToken(node, false)}
+                                className="h-9 px-3.5 rounded-lg bg-[#2F6FED] hover:bg-[#3B7BFA] disabled:opacity-40 text-white text-[12px] font-medium"
+                              >
+                                {savingToken ? 'Saving…' : 'Save token'}
+                              </button>
+                              {hasBearer && (
+                                <button
+                                  type="button"
+                                  disabled={savingToken}
+                                  onClick={() => handleSaveNodeToken(node, true)}
+                                  className="h-9 px-3 rounded-lg bg-red-500/15 hover:bg-red-500/25 disabled:opacity-40 text-red-300 text-[12px]"
+                                >
+                                  Clear token
+                                </button>
+                              )}
+                            </div>
+                          </div>
                         )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

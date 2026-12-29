@@ -36,11 +36,56 @@ class Database
         return $this->pdo;
     }
 
+    /**
+     * Re-establish the PDO connection cleanly (e.g. after long cURL downloads exceed MySQL wait_timeout).
+     */
+    public function reconnect(): void
+    {
+        DatabaseConfig::resetConnection();
+        $this->pdo = DatabaseConfig::getConnection();
+    }
+
+    /**
+     * Verify connection liveness and reconnect transparently if idle MySQL socket closed.
+     */
+    public function ensureConnected(): void
+    {
+        try {
+            $this->pdo->query('SELECT 1');
+        } catch (Throwable $e) {
+            if (self::isDisconnectError($e)) {
+                $this->reconnect();
+                return;
+            }
+            throw $e;
+        }
+    }
+
+    private static function isDisconnectError(Throwable $e): bool
+    {
+        $msg = strtolower($e->getMessage());
+        return str_contains($msg, '2006')
+            || str_contains($msg, '2013')
+            || str_contains($msg, 'server has gone away')
+            || str_contains($msg, 'lost connection')
+            || str_contains($msg, 'broken pipe');
+    }
+
     public function query(string $sql, array $params = []): PDOStatement
     {
-        $stmt = $this->pdo->prepare($sql);
-        $stmt->execute($params);
-        return $stmt;
+        try {
+            $stmt = $this->pdo->prepare($sql);
+            $stmt->execute($params);
+            return $stmt;
+        } catch (Throwable $e) {
+            if (!$this->pdo->inTransaction() && self::isDisconnectError($e)) {
+                $this->reconnect();
+                $stmt = $this->pdo->prepare($sql);
+                $stmt->execute($params);
+                return $stmt;
+            }
+            throw $e;
+        }
     }
 
     public function fetchOne(string $sql, array $params = []): ?array
@@ -58,9 +103,19 @@ class Database
 
     public function execute(string $sql, array $params = []): int
     {
-        $stmt = $this->pdo->prepare($sql);
-        $stmt->execute($params);
-        return $stmt->rowCount();
+        try {
+            $stmt = $this->pdo->prepare($sql);
+            $stmt->execute($params);
+            return $stmt->rowCount();
+        } catch (Throwable $e) {
+            if (!$this->pdo->inTransaction() && self::isDisconnectError($e)) {
+                $this->reconnect();
+                $stmt = $this->pdo->prepare($sql);
+                $stmt->execute($params);
+                return $stmt->rowCount();
+            }
+            throw $e;
+        }
     }
 
     public function lastInsertId(): string

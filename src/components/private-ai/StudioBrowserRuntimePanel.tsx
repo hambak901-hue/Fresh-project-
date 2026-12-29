@@ -13,7 +13,7 @@
  * - View Inference Speed
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -85,6 +85,7 @@ export const StudioBrowserRuntimePanel: React.FC<StudioBrowserRuntimePanelProps>
 
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const appliedMobileDefaultRef = useRef(false);
 
   useEffect(() => {
     const unsub = browserLlmEngine.subscribe(setSnap);
@@ -105,6 +106,24 @@ export const StudioBrowserRuntimePanel: React.FC<StudioBrowserRuntimePanelProps>
   useEffect(() => {
     void browserLlmEngine.refreshCacheFlags(catalog.map((m) => m.model_id));
   }, [catalog]);
+
+  // Default mobile / <=4 GB RAM devices to a compact model so users don't accidentally stall on a 1.95 GB pull
+  useEffect(() => {
+    if (appliedMobileDefaultRef.current || snap.loadedModelId || snap.lifecycle === 'downloading_to_device') {
+      return;
+    }
+    appliedMobileDefaultRef.current = true;
+    const nav = typeof navigator !== 'undefined' ? (navigator as any) : null;
+    const isMobileUa = Boolean(nav?.userAgent && /Android|iPhone|iPad|iPod|Mobile/i.test(nav.userAgent));
+    const memGb = typeof nav?.deviceMemory === 'number' ? nav.deviceMemory : null;
+    if (isMobileUa || (memGb !== null && memGb <= 4)) {
+      const compactId = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
+      if (snap.selectedModelId !== compactId) {
+        browserLlmEngine.setSelectedModel(compactId);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const selectedCatalogModel =
     catalog.find((m) => m.model_id === snap.selectedModelId) ||
@@ -311,16 +330,25 @@ export const StudioBrowserRuntimePanel: React.FC<StudioBrowserRuntimePanelProps>
           })}
         </div>
         {isDownloading && (
-          <div className="space-y-1.5 pt-1">
+          <div className="space-y-2 pt-1">
             <div className="h-2 rounded-full bg-white/[0.08] overflow-hidden">
               <div
                 className="h-full bg-[#2F6FED] transition-all duration-200"
                 style={{ width: `${snap.progressPercent}%` }}
               />
             </div>
-            <p className="text-[11.5px] text-[#C4C7C5] font-mono tabular-nums">
-              {snap.progressPercent}% · {snap.progressText}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11.5px] text-[#C4C7C5] font-mono tabular-nums min-w-0 flex-1">
+                {snap.progressPercent}% · {snap.progressText}
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleUnload()}
+                className="h-8 px-3 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-200 text-[12px] font-medium shrink-0"
+              >
+                Cancel download
+              </button>
+            </div>
           </div>
         )}
         {!isDownloading && (
@@ -377,6 +405,25 @@ export const StudioBrowserRuntimePanel: React.FC<StudioBrowserRuntimePanelProps>
             <p className="text-white font-medium mt-0.5">{selectedCatalogModel.recommended_for}</p>
           </div>
         </div>
+
+        {device &&
+          device.device_memory_gb !== null &&
+          selectedCatalogModel.recommended_ram_gb > device.device_memory_gb && (
+            <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-amber-500/10 border border-amber-400/25 text-amber-200 text-[12px]">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+              <div className="space-y-0.5">
+                <p className="font-medium">
+                  Memory warning: {selectedCatalogModel.display_name} recommends {selectedCatalogModel.recommended_ram_gb} GB+ RAM,
+                  but this device reports ~{device.device_memory_gb} GB.
+                </p>
+                <p className="text-amber-200/80">
+                  Downloads may be slow or crash the tab on memory-constrained devices. Consider{' '}
+                  <strong>SmolLM2 360M Instruct (Q4F16)</strong> (~240 MB) or{' '}
+                  <strong>Qwen2.5 Coder 0.5B Instruct (Q4F16)</strong> (~420 MB).
+                </p>
+              </div>
+            </div>
+          )}
 
         {/* All Required Action Controls */}
         <div className="flex flex-wrap gap-2">

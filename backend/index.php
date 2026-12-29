@@ -67,6 +67,7 @@ use HambakTech\Controllers\HacosGovernanceOpsController;
 use HambakTech\Controllers\HacosProviderDocIntakeController;
 use HambakTech\Controllers\PrivateAiStudioController;
 use HambakTech\Controllers\GlobalServiceActivityController;
+use HambakTech\Controllers\CeoActionRegisterController;
 
 $request = new Request();
 RateLimitMiddleware::handle($request);
@@ -1483,7 +1484,9 @@ $router->get('/api/admin/ai/runtime/nodes', [PrivateAiStudioController::class, '
 $router->post('/api/admin/ai/runtime/nodes/register', [PrivateAiStudioController::class, 'registerNode']);
 $router->get('/api/admin/ai/runtime/health', [PrivateAiStudioController::class, 'runtimeHealth']);
 $router->get('/api/admin/ai/runtime/hardware-check', [PrivateAiStudioController::class, 'hardwareCheck']);
+$router->post('/api/admin/ai/runtime/nodes/:id/token', [PrivateAiStudioController::class, 'updateNodeBearer']);
 $router->post('/api/admin/ai/runtime/nodes/:id/revoke', [PrivateAiStudioController::class, 'revokeNode']);
+$router->get('/api/admin/ceo-action-register', [CeoActionRegisterController::class, 'index']);
 $router->post('/api/admin/ai/chat', [PrivateAiStudioController::class, 'chat']);
 $router->get('/api/admin/ai/conversations', [PrivateAiStudioController::class, 'listConversations']);
 $router->get('/api/admin/ai/conversations/:id', [PrivateAiStudioController::class, 'getConversation']);

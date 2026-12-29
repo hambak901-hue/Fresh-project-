@@ -62,11 +62,18 @@ class OpenAiCompatibleRuntimeAdapter implements LlmRuntimeAdapterInterface
         $checkPath = $this->runtimeType === 'ollama' ? '/api/tags' : '/health';
         $res = $this->requestJson('GET', $checkPath);
         if (!$res['ok']) {
+            $httpCode = (int)($res['http_code'] ?? 0);
+            $authFailed = in_array($httpCode, [401, 403], true);
             return [
-                'status' => 'offline',
+                'status' => $authFailed ? 'auth_failed' : 'offline',
                 'runtime_type' => $this->runtimeType,
                 'runtime_version' => null,
-                'message' => (string)($res['error'] ?? 'Unable to reach runtime node.'),
+                'http_code' => $httpCode,
+                'auth_failed' => $authFailed,
+                'bearer_sent' => $this->bearerToken !== null && $this->bearerToken !== '',
+                'message' => $authFailed
+                    ? "Runtime node rejected bearer authentication (HTTP {$httpCode})."
+                    : (string)($res['error'] ?? 'Unable to reach runtime node.'),
                 'loaded_models' => [],
                 'queue_depth' => 0,
                 'checked_at_utc' => gmdate('c'),
@@ -79,11 +86,24 @@ class OpenAiCompatibleRuntimeAdapter implements LlmRuntimeAdapterInterface
                     $models[] = ['id' => (string)$m['name'], 'size' => (int)($m['size'] ?? 0)];
                 }
             }
+        } else {
+            // Discover loaded models on llama.cpp / vLLM OpenAI-compatible servers
+            $mRes = $this->requestJson('GET', '/v1/models');
+            if ($mRes['ok'] && is_array($mRes['data']['data'] ?? null)) {
+                foreach ($mRes['data']['data'] as $m) {
+                    if (is_array($m) && !empty($m['id'])) {
+                        $models[] = ['id' => (string)$m['id'], 'owned_by' => (string)($m['owned_by'] ?? $this->runtimeType)];
+                    }
+                }
+            }
         }
         return [
             'status' => 'online',
             'runtime_type' => $this->runtimeType,
             'runtime_version' => (string)($res['data']['version'] ?? 'detected'),
+            'http_code' => (int)($res['http_code'] ?? 200),
+            'auth_failed' => false,
+            'bearer_sent' => $this->bearerToken !== null && $this->bearerToken !== '',
             'message' => 'Runtime node responded cleanly.',
             'loaded_models' => $models,
             'queue_depth' => (int)($res['data']['queue_depth'] ?? 0),
@@ -166,9 +186,11 @@ class OpenAiCompatibleRuntimeAdapter implements LlmRuntimeAdapterInterface
             ];
             $res = $this->requestJson('POST', '/api/chat', $payload);
             if (!$res['ok']) {
+                $httpCode = (int)($res['http_code'] ?? 0);
                 return [
                     'ok' => false,
-                    'status' => 'error',
+                    'status' => in_array($httpCode, [401, 403], true) ? 'auth_failed' : 'error',
+                    'http_code' => $httpCode,
                     'is_mock' => false,
                     'content' => (string)($res['error'] ?? 'Ollama inference failed.'),
                     'token_count' => 0,
@@ -200,9 +222,11 @@ class OpenAiCompatibleRuntimeAdapter implements LlmRuntimeAdapterInterface
 
         $res = $this->requestJson('POST', '/v1/chat/completions', $payload);
         if (!$res['ok']) {
+            $httpCode = (int)($res['http_code'] ?? 0);
             return [
                 'ok' => false,
-                'status' => 'error',
+                'status' => in_array($httpCode, [401, 403], true) ? 'auth_failed' : 'error',
+                'http_code' => $httpCode,
                 'is_mock' => false,
                 'content' => (string)($res['error'] ?? 'Runtime inference request failed.'),
                 'token_count' => 0,

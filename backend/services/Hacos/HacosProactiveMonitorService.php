@@ -1061,10 +1061,12 @@ class HacosProactiveMonitorService
                 $taskId = (string)$t['id'];
                 $taskCode = (string)$t['task_code'];
                 $notes = (string)($t['resolution_notes'] ?? '');
-                // Dedup escalations to at most once every 12 hours per task
-                if (preg_match('/\[sla_escalated_utc=([^\]]+)\]/', $notes, $m)) {
-                    $lastTs = strtotime($m[1]);
-                    if ($lastTs !== false && (time() - $lastTs) < 43200) {
+                // Dedup escalations to at most once every 24 hours per task using the LATEST marker
+                // (Previously preg_match matched the oldest first timestamp forever, spamming every 15 min!)
+                if (preg_match_all('/\[sla_escalated_utc=([^\]]+)\]/', $notes, $m) && !empty($m[1])) {
+                    $lastMarker = end($m[1]);
+                    $lastTs = strtotime((string)$lastMarker);
+                    if ($lastTs !== false && (time() - $lastTs) < 86400) {
                         continue;
                     }
                 }
@@ -1072,13 +1074,15 @@ class HacosProactiveMonitorService
                 $newPri = ($hoursOverdue >= 24 || strtolower((string)$t['priority']) === 'critical') ? 'critical' : (string)$t['priority'];
                 $stamp = gmdate('Y-m-d H:i:s');
                 $noteLine = sprintf('[sla_escalated_utc=%s] Overdue by %dh — escalated to EXEC/CEO.', $stamp, $hoursOverdue);
+                $trimmedNotes = mb_strlen($notes) > 2000 ? ('...' . mb_substr($notes, -1600)) : $notes;
+                $updatedNotes = trim($trimmedNotes . "\n" . $noteLine);
                 $db->execute(
                     'UPDATE hacos_department_tasks
                      SET priority = :pri,
-                         resolution_notes = CONCAT(COALESCE(resolution_notes, ""), "\n", :nl),
+                         resolution_notes = :notes,
                          updated_at = NOW()
                      WHERE id = :id',
-                    ['pri' => $newPri, 'nl' => $noteLine, 'id' => $taskId]
+                    ['pri' => $newPri, 'notes' => $updatedNotes, 'id' => $taskId]
                 );
                 // Ensure the note doesn't keep stacking old timestamps infinitely — keep recent tail
                 $summary['escalated']++;

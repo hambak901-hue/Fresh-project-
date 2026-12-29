@@ -132,12 +132,12 @@ class HacosAutonomousWatchdogService
             'SELECT COUNT(*) AS cnt FROM modification_requests WHERE status IN ("pending","processing") AND created_at < DATE_SUB(NOW(), INTERVAL 24 HOUR)'
         ))['cnt'] ?? 0);
 
-        // 7. Determine whether Chief of Staff needs to report (new error / auto-fix / daily digest / forced)
+        // 7. Determine whether Chief of Staff needs to report (new real incident / daily WAT brief / forced)
+        // NOTE: Routine stale_runs_reconciled is logged in chat/pulse but must NEVER trigger a 15-min email storm.
+        $hasCriticalFailure = !empty($healthChecks['failures']);
         $hasNewEvent = !empty($devTriage['created'])
             || !empty($devTriage['reopened'])
-            || ($autoFixes['stale_runs_reconciled'] > 0)
-            || ($autoFixes['stale_tasks_reclaimed'] > 0)
-            || !empty($healthChecks['failures']);
+            || $hasCriticalFailure;
 
         $sigPayload = [
             'date_wat' => $todayWat,
@@ -148,7 +148,6 @@ class HacosAutonomousWatchdogService
             'open_api_codes' => array_column($openApiIncidents, 'incident_code'),
             'failed_tx_24h' => $failedTx24h,
             'failed_kyc_24h' => $failedKyc24h,
-            'auto_fixed_total' => $autoFixes['stale_runs_reconciled'] + $autoFixes['stale_tasks_reclaimed'],
         ];
         $digestSig = hash('sha256', json_encode($sigPayload, JSON_UNESCAPED_SLASHES) ?: '{}');
 
@@ -156,12 +155,30 @@ class HacosAutonomousWatchdogService
         $prevState = json_decode((string)($prevRow['setting_value'] ?? '{}'), true) ?: [];
         $prevSig = (string)($prevState['sig'] ?? '');
         $prevDate = (string)($prevState['date_wat'] ?? '');
-        $isNewDayBrief = ($prevDate !== $todayWat) && ((int)$watNow->format('H') >= 8);
-        $shouldReport = $forceReport || $hasNewEvent || $isNewDayBrief || ($prevSig !== $digestSig);
+        $lastEmailAtTs = !empty($prevState['last_email_at_utc']) ? (strtotime((string)$prevState['last_email_at_utc']) ?: 0) : 0;
+        $lastDailyBriefDate = (string)($prevState['last_daily_brief_wat'] ?? '');
+        $isNewDayBrief = ($lastDailyBriefDate !== $todayWat) && ((int)$watNow->format('H') >= 8);
+        $stateChangedEnough = ($prevSig !== $digestSig) && ((time() - $lastEmailAtTs) >= 7200);
+        $shouldReport = $forceReport || $hasNewEvent || $isNewDayBrief || $stateChangedEnough;
+
+        // Determine explicit email cooldown to guarantee max 1 daily brief/day & max 1 identical alert/6h
+        $shouldSendEmail = false;
+        if ($forceReport) {
+            $shouldSendEmail = true;
+        } elseif ($hasCriticalFailure) {
+            $shouldSendEmail = ($prevSig !== $digestSig) || ((time() - $lastEmailAtTs) >= 3600);
+        } elseif ($hasNewEvent) {
+            $shouldSendEmail = ($prevSig !== $digestSig) || ((time() - $lastEmailAtTs) >= 21600);
+        } elseif ($isNewDayBrief) {
+            $shouldSendEmail = true;
+        } elseif ($stateChangedEnough) {
+            $shouldSendEmail = true;
+        }
 
         $reporting = [
             'triggered' => $shouldReport,
-            'reason' => $forceReport ? 'forced' : ($hasNewEvent ? 'new_event_or_autofix' : ($isNewDayBrief ? 'daily_wat_brief' : ($prevSig !== $digestSig ? 'state_changed' : 'unchanged_deduped'))),
+            'email_triggered' => $shouldSendEmail,
+            'reason' => $forceReport ? 'forced' : ($hasNewEvent ? 'new_event_or_incident' : ($isNewDayBrief ? 'daily_wat_brief' : ($stateChangedEnough ? 'state_changed' : 'unchanged_deduped'))),
             'chat_posted' => false,
             'chat_thread_code' => self::WATCHDOG_THREAD_CODE,
             'chat_message_id' => null,
@@ -239,30 +256,39 @@ class HacosAutonomousWatchdogService
             } catch (Throwable) {
             }
 
-            // C) Send richly styled executive HTML email to CEO(s) via MailService (when configured) and log honestly in hacos_report_deliveries
-            $reportHtml = self::buildChiefOfStaffReportHtml(
-                $todayWat,
-                $nowUtc,
-                'WDG-' . gmdate('Ymd') . '-' . strtoupper(substr($digestSig, 0, 4)),
-                hash('sha256', $reportMd),
-                $healthChecks,
-                $logFindings,
-                $autoFixes,
-                $devTriage,
-                $pulse,
-                $openAlerts,
-                $openDevTasks,
-                $openApiIncidents,
-                $failedTx24h,
-                $failedKyc24h,
-                $openTickets,
-                $delayedMods
-            );
-            $reporting['email_results'] = self::sendCeoEmailReport($db, $subject, $reportMd, $digestSig, $todayWat, $sigPayload, $reportHtml);
+            // C) Send richly styled executive HTML email to CEO(s) ONLY when cooldown permits
+            if ($shouldSendEmail) {
+                $reportHtml = self::buildChiefOfStaffReportHtml(
+                    $todayWat,
+                    $nowUtc,
+                    'WDG-' . gmdate('Ymd') . '-' . strtoupper(substr($digestSig, 0, 4)),
+                    hash('sha256', $reportMd),
+                    $healthChecks,
+                    $logFindings,
+                    $autoFixes,
+                    $devTriage,
+                    $pulse,
+                    $openAlerts,
+                    $openDevTasks,
+                    $openApiIncidents,
+                    $failedTx24h,
+                    $failedKyc24h,
+                    $openTickets,
+                    $delayedMods
+                );
+                $reporting['email_results'] = self::sendCeoEmailReport($db, $subject, $reportMd, $digestSig, $todayWat, $sigPayload, $reportHtml);
+            }
 
-            // Persist dedup signature so unchanged ticks don't spam
+            // Persist dedup signature & email cooldown state so unchanged ticks don't spam
             try {
-                $stateJson = json_encode(['sig' => $digestSig, 'date_wat' => $todayWat, 'reported_at_utc' => $nowUtc, 'reason' => $reporting['reason']], JSON_UNESCAPED_SLASHES) ?: '{}';
+                $stateJson = json_encode([
+                    'sig' => $digestSig,
+                    'date_wat' => $todayWat,
+                    'reported_at_utc' => $nowUtc,
+                    'last_email_at_utc' => $shouldSendEmail ? $nowUtc : ($prevState['last_email_at_utc'] ?? null),
+                    'last_daily_brief_wat' => ($isNewDayBrief && $shouldSendEmail) ? $todayWat : $lastDailyBriefDate,
+                    'reason' => $reporting['reason'],
+                ], JSON_UNESCAPED_SLASHES) ?: '{}';
                 $db->execute(
                     'INSERT INTO system_settings (id, setting_key, setting_value, category, description, updated_at)
                      VALUES (:id, :k, :v, "hacos", "Chief of Staff autonomous watchdog report dedup state", NOW())
@@ -447,7 +473,7 @@ class HacosAutonomousWatchdogService
                     $entryLines[] = $lines[$j];
                 }
                 $contextBlock = implode("\n", $entryLines);
-                if (preg_match('/\/(_tmp_|_cos_|_probe_|_lint_check_|_mig_verify_|_hacos_|_pa_verify_|_tgd_audit_|_audit_)[a-z0-9_]*\.php/i', $contextBlock)) {
+                if (preg_match('/\/(_tmp_|_cos_|_probe_|_lint_check_|_mig_verify_|_hacos_|_pa_verify_|_tgd_audit_|_audit_|_hbk_|_ipe_|_rd_|_hd_)[a-z0-9_]*\.php/i', $contextBlock)) {
                     continue;
                 }
 
@@ -507,8 +533,9 @@ class HacosAutonomousWatchdogService
                 'UPDATE hacos_ai_task_runs
                  SET status = "failed",
                      error_code = "STALE_WORKER_ABORTED",
-                     error_message = "Auto-reconciled by HACOS Watchdog: run remained stuck in running >2h without worker heartbeat."
-                 WHERE status = "running" AND created_at < DATE_SUB(NOW(), INTERVAL 2 HOUR)'
+                     error_message = "Auto-reconciled by HACOS Watchdog: run remained stuck in running >30m without worker completion.",
+                     finished_at = COALESCE(finished_at, NOW())
+                 WHERE status = "running" AND created_at < DATE_SUB(NOW(), INTERVAL 30 MINUTE)'
             );
         } catch (Throwable) {
         }

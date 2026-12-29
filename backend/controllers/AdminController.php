@@ -355,32 +355,57 @@ class AdminController
              FROM providers'
         );
 
-        // 4b. Additional business verticals (Printing, NECO, Academy) — read-only safe queries
+        // 4b. Additional business verticals (Printing, NECO, Academy) — realized/paid figures ONLY
+        // Unpaid printing quotes must NEVER be deducted as realized cost from platform margin.
         $extraVerticals = [
-            'printing' => ['revenue' => 0.0, 'cost' => 0.0, 'profit' => 0.0, 'included' => false],
+            'printing' => ['revenue' => 0.0, 'cost' => 0.0, 'profit' => 0.0, 'unpaid_quote_cost' => 0.0, 'unpaid_quote_value' => 0.0, 'included' => false],
             'neco' => ['revenue' => 0.0, 'cost' => 0.0, 'profit' => 0.0, 'included' => false],
             'academy' => ['revenue' => 0.0, 'cost' => 0.0, 'profit' => 0.0, 'included' => false],
             'store' => ['revenue' => 0.0, 'cost' => 0.0, 'profit' => 0.0, 'included' => false, 'note' => 'No settled store_orders table yet'],
         ];
         try {
             $prRev = $this->db->fetchOne(
-                'SELECT COALESCE(SUM(CASE WHEN status = "Completed" THEN GREATEST(amount_paid, total_amount) ELSE amount_paid END), 0) AS rev,
-                        COALESCE(SUM(internal_production_cost), 0) AS cost
+                'SELECT
+                    COALESCE(SUM(CASE
+                        WHEN status = "Completed" THEN GREATEST(amount_paid, total_amount)
+                        WHEN amount_paid > 0 THEN amount_paid
+                        ELSE 0 END), 0) AS rev,
+                    COALESCE(SUM(CASE
+                        WHEN status = "Completed" OR amount_paid > 0 THEN internal_production_cost
+                        ELSE 0 END), 0) AS realized_cost,
+                    COALESCE(SUM(CASE
+                        WHEN status NOT IN ("Completed", "Rejected", "Cancelled", "Refunded") AND COALESCE(amount_paid, 0) <= 0 THEN internal_production_cost
+                        ELSE 0 END), 0) AS unpaid_cost,
+                    COALESCE(SUM(CASE
+                        WHEN status NOT IN ("Completed", "Rejected", "Cancelled", "Refunded") AND COALESCE(amount_paid, 0) <= 0 THEN total_amount
+                        ELSE 0 END), 0) AS unpaid_val
                  FROM printing_orders WHERE status NOT IN ("Rejected", "Cancelled", "Refunded")'
             );
             if ($prRev) {
-                $rVal = (float)$prRev['rev']; $cVal = (float)$prRev['cost'];
-                $extraVerticals['printing'] = ['revenue' => $rVal, 'cost' => $cVal, 'profit' => $rVal - $cVal, 'included' => true];
+                $rVal = (float)$prRev['rev'];
+                $cVal = (float)$prRev['realized_cost'];
+                $extraVerticals['printing'] = [
+                    'revenue' => $rVal,
+                    'cost' => $cVal,
+                    'profit' => round($rVal - $cVal, 2),
+                    'unpaid_quote_cost' => (float)$prRev['unpaid_cost'],
+                    'unpaid_quote_value' => (float)$prRev['unpaid_val'],
+                    'included' => true,
+                ];
             }
         } catch (Throwable) {
         }
         try {
             $necoRev = $this->db->fetchOne(
-                'SELECT COALESCE(SUM(amount), 0) AS rev FROM neco_batch_payments WHERE status IN ("paid", "confirmed", "successful", "verified", "approved")'
+                'SELECT COALESCE(SUM(total_amount - COALESCE(refunded_amount, 0)), 0) AS rev,
+                        COALESCE(SUM(COALESCE(portal_cost_total, 0) + COALESCE(internal_cost_total, 0)), 0) AS cost
+                 FROM neco_batch_payments
+                 WHERE status IN ("paid", "confirmed", "successful", "verified", "approved")'
             );
             if ($necoRev) {
                 $rVal = (float)$necoRev['rev'];
-                $extraVerticals['neco'] = ['revenue' => $rVal, 'cost' => 0.0, 'profit' => $rVal, 'included' => true];
+                $cVal = (float)$necoRev['cost'];
+                $extraVerticals['neco'] = ['revenue' => $rVal, 'cost' => $cVal, 'profit' => round($rVal - $cVal, 2), 'included' => true];
             }
         } catch (Throwable) {
         }
@@ -396,15 +421,31 @@ class AdminController
         }
 
         $totalSales = (float)($txStats['total_service_sales'] ?? 0);
+        $telecomRev = round((float)($orderStats['provider_expenditure'] ?? 0) + (float)($orderStats['gross_profit'] ?? 0), 2);
         $identityExternalCost = (float)($vrfStats['vrf_external_cost'] ?? 0) + (float)$modOverview['ext'] + (float)$enrOverview['ext'];
         $identityInternalCost = (float)($vrfStats['vrf_internal_cost'] ?? 0) + (float)$modOverview['int'] + (float)$enrOverview['int'];
         $identityWholesale = (float)($vrfStats['vrf_wholesale'] ?? 0) + (float)$modOverview['cost'] + (float)$enrOverview['cost'];
         $identityRevenue = (float)($vrfStats['vrf_revenue'] ?? 0) + (float)$modOverview['rev'] + (float)$enrOverview['rev'];
         $extraRevSum = $extraVerticals['printing']['revenue'] + $extraVerticals['neco']['revenue'] + $extraVerticals['academy']['revenue'];
         $extraCostSum = $extraVerticals['printing']['cost'] + $extraVerticals['neco']['cost'] + $extraVerticals['academy']['cost'];
-        $totalExternalExpenditure = (float)($orderStats['provider_expenditure'] ?? 0) + $identityExternalCost;
-        $totalExpenditure = (float)($orderStats['provider_expenditure'] ?? 0) + $identityWholesale + $extraCostSum;
-        $grossProfit = (float)($orderStats['gross_profit'] ?? 0) + ($identityRevenue - $identityWholesale) + ($extraRevSum - $extraCostSum);
+        $unpaidPrintCost = (float)($extraVerticals['printing']['unpaid_quote_cost'] ?? 0);
+        $completedServiceRevenue = round($telecomRev + $identityRevenue + $extraRevSum, 2);
+        $totalExternalExpenditure = round((float)($orderStats['provider_expenditure'] ?? 0) + $identityExternalCost, 2);
+        $totalExpenditure = round((float)($orderStats['provider_expenditure'] ?? 0) + $identityWholesale + $extraCostSum, 2);
+        $grossProfit = round($completedServiceRevenue - $totalExpenditure, 2);
+        $walletTxRevenueGap = round($completedServiceRevenue - $totalSales, 2);
+        $marginReconciliationNote = null;
+        if (abs($walletTxRevenueGap) >= 1.0) {
+            $marginReconciliationNote = sprintf(
+                'Completed-order revenue (₦%s) differs from wallet-debit transactions (₦%s) by ₦%s due to historical/manual/batch settlements outside standard wallet debits. Net margin matches completed orders strictly%s.',
+                number_format($completedServiceRevenue, 2),
+                number_format($totalSales, 2),
+                number_format(abs($walletTxRevenueGap), 2),
+                $unpaidPrintCost > 0 ? sprintf('; unpaid printing quote est. cost (₦%s) is excluded until paid', number_format($unpaidPrintCost, 2)) : ''
+            );
+        } elseif ($unpaidPrintCost > 0) {
+            $marginReconciliationNote = sprintf('Unpaid printing quote estimated cost (₦%s) is excluded from realized margin until payment is confirmed.', number_format($unpaidPrintCost, 2));
+        }
 
         $printingSummary = null;
         if ($canPrinting) {
@@ -441,7 +482,8 @@ class AdminController
         $walletFloatVal = $canFinance ? (float)($walletStats['total_wallet_balances'] ?? 0) : 0.0;
         $walletFundingVal = $canFinance ? (float)($txStats['total_wallet_funding'] ?? 0) : 0.0;
         $refundsVal = $canFinance ? (float)($txStats['total_refunds'] ?? 0) : 0.0;
-        $salesVal = $canFinance ? $totalSales : 0.0;
+        $salesVal = $canFinance ? $completedServiceRevenue : 0.0;
+        $walletTxSalesVal = $canFinance ? $totalSales : 0.0;
         $expenditureVal = $canFinance ? $totalExpenditure : 0.0;
         $profitVal = $canFinance ? $grossProfit : 0.0;
         $succTxVal = $canFinance ? (int)($txStats['successful_transactions'] ?? 0) : 0;
@@ -471,6 +513,11 @@ class AdminController
             'totalRefunds' => $refundsVal,
             'total_service_sales' => $salesVal,
             'totalServiceSales' => $salesVal,
+            'completed_service_revenue' => $salesVal,
+            'wallet_tx_service_sales' => $walletTxSalesVal,
+            'wallet_tx_revenue_gap' => $canFinance ? $walletTxRevenueGap : 0.0,
+            'printing_unpaid_quote_cost' => $canFinance ? $unpaidPrintCost : 0.0,
+            'reconciliation_note' => $canFinance ? $marginReconciliationNote : null,
             'provider_expenditure' => $expenditureVal,
             'providerExpenditure' => $expenditureVal,
             'external_provider_cost' => $canFinance ? $totalExternalExpenditure : 0.0,
@@ -577,6 +624,160 @@ class AdminController
             $paystackDvaSummary = $dvaSummary;
         }
 
+        // 7. Real Analytics Time Series (daily 14d, weekly 8w, monthly 6m) for executive charts
+        $analyticsSeries = null;
+        if ($canFinance) {
+            $analyticsSeries = ['daily' => [], 'weekly' => [], 'monthly' => []];
+            try {
+                // Helper: map date-bucketed rows for completed revenue/cost across operational tables
+                $buildBuckets = function (string $sqlFmt, string $sinceSql, array $keys, callable $labelFn) use ($canCustomers): array {
+                    $map = [];
+                    foreach ($keys as $k) {
+                        $map[$k] = [
+                            'key' => $k,
+                            'label' => $labelFn($k),
+                            'revenue' => 0.0,
+                            'cost' => 0.0,
+                            'margin' => 0.0,
+                            'funding' => 0.0,
+                            'tx_count' => 0,
+                            'new_customers' => 0,
+                        ];
+                    }
+                    // Telecom completed
+                    foreach ($this->db->fetchAll("SELECT DATE_FORMAT(created_at, '{$sqlFmt}') AS bk, COALESCE(SUM(amount),0) AS rev, COALESCE(SUM(cost_price),0) AS cost FROM telecom_orders WHERE status = 'successful' AND created_at >= {$sinceSql} GROUP BY bk") as $r) {
+                        $k = (string)$r['bk'];
+                        if (isset($map[$k])) {
+                            $map[$k]['revenue'] += (float)$r['rev'];
+                            $map[$k]['cost'] += (float)$r['cost'];
+                        }
+                    }
+                    // Verification completed
+                    foreach ($this->db->fetchAll("SELECT DATE_FORMAT(created_at, '{$sqlFmt}') AS bk, COALESCE(SUM(cost),0) AS rev, COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode,'provider_instant')='internal_manual' OR COALESCE(provider,'')='hambak_manual' THEN COALESCE(internal_fulfilment_cost,0) ELSE COALESCE(provider_cost,0) END),0) AS cost FROM verification_records WHERE status = 'completed' AND created_at >= {$sinceSql} GROUP BY bk") as $r) {
+                        $k = (string)$r['bk'];
+                        if (isset($map[$k])) {
+                            $map[$k]['revenue'] += (float)$r['rev'];
+                            $map[$k]['cost'] += (float)$r['cost'];
+                        }
+                    }
+                    // Modification completed
+                    foreach ($this->db->fetchAll("SELECT DATE_FORMAT(created_at, '{$sqlFmt}') AS bk, COALESCE(SUM(customer_price),0) AS rev, COALESCE(SUM(CASE WHEN COALESCE(fulfilment_mode,'provider_async')='internal_manual' OR COALESCE(provider_id,'')='hambak_manual' THEN COALESCE(internal_fulfilment_cost,0) ELSE COALESCE(provider_cost,0) END),0) AS cost FROM modification_requests WHERE status = 'completed' AND created_at >= {$sinceSql} GROUP BY bk") as $r) {
+                        $k = (string)$r['bk'];
+                        if (isset($map[$k])) {
+                            $map[$k]['revenue'] += (float)$r['rev'];
+                            $map[$k]['cost'] += (float)$r['cost'];
+                        }
+                    }
+                    // Wallet funding & transaction counts
+                    foreach ($this->db->fetchAll("SELECT DATE_FORMAT(created_at, '{$sqlFmt}') AS bk, COALESCE(SUM(CASE WHEN type='credit' AND category='funding' AND status='successful' THEN amount ELSE 0 END),0) AS fund, COUNT(*) AS cnt FROM transactions WHERE created_at >= {$sinceSql} GROUP BY bk") as $r) {
+                        $k = (string)$r['bk'];
+                        if (isset($map[$k])) {
+                            $map[$k]['funding'] += (float)$r['fund'];
+                            $map[$k]['tx_count'] += (int)$r['cnt'];
+                        }
+                    }
+                    // Customer signups
+                    if ($canCustomers) {
+                        foreach ($this->db->fetchAll("SELECT DATE_FORMAT(created_at, '{$sqlFmt}') AS bk, COUNT(*) AS cnt FROM users WHERE role IN ('customer','student','agent') AND created_at >= {$sinceSql} GROUP BY bk") as $r) {
+                            $k = (string)$r['bk'];
+                            if (isset($map[$k])) {
+                                $map[$k]['new_customers'] += (int)$r['cnt'];
+                            }
+                        }
+                    }
+                    $out = [];
+                    foreach ($map as $row) {
+                        $row['revenue'] = round($row['revenue'], 2);
+                        $row['cost'] = round($row['cost'], 2);
+                        $row['margin'] = round($row['revenue'] - $row['cost'], 2);
+                        $row['funding'] = round($row['funding'], 2);
+                        $out[] = $row;
+                    }
+                    return $out;
+                };
+
+                // Daily: last 14 days
+                $dailyKeys = [];
+                for ($i = 13; $i >= 0; $i--) {
+                    $dailyKeys[] = gmdate('Y-m-d', strtotime("-{$i} days"));
+                }
+                $analyticsSeries['daily'] = $buildBuckets(
+                    '%Y-%m-%d',
+                    'DATE_SUB(CURDATE(), INTERVAL 13 DAY)',
+                    $dailyKeys,
+                    static fn(string $k): string => date('j M', strtotime($k) ?: time())
+                );
+
+                // Weekly: last 8 ISO weeks
+                $weeklyKeys = [];
+                for ($i = 7; $i >= 0; $i--) {
+                    $ts = strtotime("-{$i} weeks");
+                    $weeklyKeys[] = gmdate('o-W', $ts);
+                }
+                $weeklyKeys = array_values(array_unique($weeklyKeys));
+                $analyticsSeries['weekly'] = $buildBuckets(
+                    '%x-%v',
+                    'DATE_SUB(CURDATE(), INTERVAL 56 DAY)',
+                    $weeklyKeys,
+                    static function (string $k): string {
+                        [$yr, $wk] = array_pad(explode('-', $k), 2, '1');
+                        $dt = new \DateTimeImmutable();
+                        $dt = $dt->setISODate((int)$yr, (int)$wk);
+                        return $dt->format('j M');
+                    }
+                );
+
+                // Monthly: last 6 calendar months
+                $monthlyKeys = [];
+                for ($i = 5; $i >= 0; $i--) {
+                    $monthlyKeys[] = gmdate('Y-m', strtotime("first day of -{$i} months"));
+                }
+                $analyticsSeries['monthly'] = $buildBuckets(
+                    '%Y-%m',
+                    'DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 5 MONTH), "%Y-%m-01")',
+                    $monthlyKeys,
+                    static fn(string $k): string => date('M Y', strtotime($k . '-01') ?: time())
+                );
+            } catch (Throwable) {
+            }
+        }
+
+        // 8. Compact HACOS Executive Intelligence summary & top open alerts
+        $hacosSummary = null;
+        $openAlertsPreview = [];
+        if ($isSuperActor || Auth::hasPermission($actor, 'hacos') || Auth::hasPermission($actor, 'reports')) {
+            try {
+                $deptCnt = (int)(($this->db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_departments WHERE status = "active"'))['cnt'] ?? 0);
+                $aiCnt = (int)(($this->db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_ai_employees WHERE status = "active"'))['cnt'] ?? 0);
+                $openAlertCnt = (int)(($this->db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_executive_alerts WHERE status = "open"'))['cnt'] ?? 0);
+                $pendApprCnt = (int)(($this->db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_approvals WHERE status = "pending"'))['cnt'] ?? 0);
+                $openTaskCnt = (int)(($this->db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status IN ("open","in_progress","blocked","awaiting_approval")'))['cnt'] ?? 0);
+                $overdueTaskCnt = (int)(($this->db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_department_tasks WHERE status IN ("open","in_progress","blocked") AND due_at IS NOT NULL AND due_at < NOW()'))['cnt'] ?? 0);
+                $openTicketCnt = (int)(($this->db->fetchOne('SELECT COUNT(*) AS cnt FROM support_tickets WHERE status IN ("open","pending","in_progress")'))['cnt'] ?? 0);
+                $cosRow = $this->db->fetchOne('SELECT MAX(updated_at) AS last_at FROM hacos_cos_threads');
+                $llmHealthyRow = $this->db->fetchOne('SELECT COUNT(*) AS cnt FROM hacos_ai_providers p LEFT JOIN hacos_ai_provider_circuits c ON c.provider_id = p.id WHERE p.status = "active" AND COALESCE(c.circuit_state, "closed") <> "open" AND (c.last_error_code IS NULL OR c.last_error_code <> "AI_INSUFFICIENT_CREDITS") AND (c.last_error_message IS NULL OR c.last_error_message NOT LIKE "%Insufficient credits%")');
+                $hacosSummary = [
+                    'active_departments' => $deptCnt,
+                    'active_ai_staff' => $aiCnt,
+                    'open_alerts' => $openAlertCnt,
+                    'pending_approvals' => $pendApprCnt,
+                    'open_tasks' => $openTaskCnt,
+                    'overdue_tasks' => $overdueTaskCnt,
+                    'open_tickets' => $openTicketCnt,
+                    'last_cos_update' => $cosRow['last_at'] ?? null,
+                    'llm_providers_funded' => ((int)($llmHealthyRow['cnt'] ?? 0)) > 0,
+                ];
+                $openAlertsPreview = $this->db->fetchAll(
+                    'SELECT alert_code, department_code, severity, title, created_at
+                     FROM hacos_executive_alerts
+                     WHERE status = "open"
+                     ORDER BY FIELD(severity, "critical", "high", "warning", "medium", "low"), created_at DESC
+                     LIMIT 8'
+                );
+            } catch (Throwable) {
+            }
+        }
+
         $scopedRegistrations = $canCustomers ? $recentUsers : [];
         $scopedFundings = $canWallet ? $pendingFundings : [];
         $scopedOrders = $canFinance ? $recentOrders : [];
@@ -587,6 +788,9 @@ class AdminController
             'metrics' => $metrics,
             'stats' => $metrics,
             'vertical_breakdown' => $canFinance ? $extraVerticals : null,
+            'analytics_series' => $analyticsSeries,
+            'hacos_summary' => $hacosSummary,
+            'open_alerts_preview' => $openAlertsPreview,
             'recent_registrations' => $scopedRegistrations,
             'recentRegistrations' => $scopedRegistrations,
             'pending_fundings' => $scopedFundings,

@@ -1673,7 +1673,19 @@ export interface PrintingOverviewSummary {
   completed: number;
 }
 
+export interface AdminAnalyticsPoint {
+  key: string;
+  label: string;
+  revenue: number;
+  cost: number;
+  margin: number;
+  funding: number;
+  tx_count: number;
+  new_customers: number;
+}
+
 export interface AdminOverviewData {
+  generated_at?: string;
   metrics: {
     totalCustomers: number;
     activeCustomers: number;
@@ -1682,7 +1694,14 @@ export interface AdminOverviewData {
     totalWalletBalances: number;
     totalWalletFunding: number;
     totalServiceSales: number;
+    completed_service_revenue?: number;
+    wallet_tx_service_sales?: number;
+    wallet_tx_revenue_gap?: number;
+    printing_unpaid_quote_cost?: number;
+    reconciliation_note?: string | null;
     providerExpenditure: number;
+    external_provider_cost?: number;
+    internal_fulfilment_cost?: number;
     grossProfit: number;
     successfulTransactions: number;
     pendingTransactions: number;
@@ -1691,6 +1710,46 @@ export interface AdminOverviewData {
     pendingKycCount: number;
     today_registrations?: number;
   };
+  vertical_breakdown?: {
+    printing?: { revenue: number; cost: number; profit: number; unpaid_quote_cost?: number; unpaid_quote_value?: number; included: boolean };
+    neco?: { revenue: number; cost: number; profit: number; included: boolean };
+    academy?: { revenue: number; cost: number; profit: number; included: boolean };
+    store?: { revenue: number; cost: number; profit: number; included: boolean; note?: string };
+  } | null;
+  analytics_series?: {
+    daily: AdminAnalyticsPoint[];
+    weekly: AdminAnalyticsPoint[];
+    monthly: AdminAnalyticsPoint[];
+  } | null;
+  hacos_summary?: {
+    active_departments: number;
+    active_ai_staff: number;
+    open_alerts: number;
+    pending_approvals: number;
+    open_tasks: number;
+    overdue_tasks: number;
+    open_tickets: number;
+    last_cos_update?: string | null;
+    llm_providers_funded?: boolean;
+  } | null;
+  open_alerts_preview?: Array<{
+    alert_code: string;
+    department_code: string;
+    severity: string;
+    title: string;
+    created_at?: string;
+  }>;
+  providers?: Array<{
+    id: string;
+    name: string;
+    provider_type?: string;
+    is_active: number | boolean;
+    is_default?: number | boolean;
+    balance?: number | string | null;
+    last_ping_status?: string | null;
+    last_ping_latency?: number | null;
+    last_ping_at?: string | null;
+  }>;
   printing_summary?: PrintingOverviewSummary;
   printingSummary?: PrintingOverviewSummary;
   paystack_dva_summary?: {

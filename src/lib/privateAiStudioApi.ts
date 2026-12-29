@@ -245,6 +245,15 @@ export const privateAiStudioApi = {
       { method: 'POST' }
     ),
 
+  updateNodeBearer: (
+    id: string,
+    payload: { outbound_bearer_token?: string | null; clear?: boolean }
+  ) =>
+    requestJson<{ success: boolean; id: string; has_outbound_bearer: boolean; message?: string }>(
+      `/runtime/nodes/${encodeURIComponent(id)}/token`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
   getRuntimeHealth: (nodeId?: string) =>
     requestJson<{ success: boolean; health: StudioRuntimeHealth }>(
       nodeId ? `/runtime/health?node_id=${encodeURIComponent(nodeId)}` : '/runtime/health'
