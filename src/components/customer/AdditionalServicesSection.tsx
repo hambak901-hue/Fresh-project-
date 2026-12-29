@@ -41,7 +41,6 @@ import { ProtectedResultPhoto } from './nin/ProtectedResultPhoto';
 import { IpeClearanceResultCard } from './nin/IpeClearanceResultCard';
 import {
   TheGreenDomePersonalizationCard,
-  buildTheGreenDomeSlipRecord,
   isTheGreenDomePersonalizationReport,
 } from './nin/TheGreenDomePersonalizationCard';
 import { IdentitySlipModal } from './IdentitySlipModal';
@@ -2279,6 +2278,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                   isAdmin={isAdminOps}
                   polling={pollingId === trackingMatchedReq.id}
                   downloading={downloadingId === `${trackingMatchedReq.id}_primary`}
+                  downloadingPhoto={downloadingId === `${trackingMatchedReq.id}_photo`}
                   onPollRow={r => void handlePollStatus(r)}
                   onOpenDetail={r => {
                     setDetailReq(r);
@@ -2286,7 +2286,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                     setInfoDocs({});
                   }}
                   onDownloadSlip={r => void handleDownloadPdf(r)}
-                  onOpenSlipModal={r => setSlipModalRecord(buildTheGreenDomeSlipRecord(r))}
+                  onDownloadPhoto={r => r.result_photo_document && void handleDownloadPdf(r, r.result_photo_document, 'photo')}
                 />
               )}
             </div>
@@ -2440,6 +2440,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                       isAdmin={isAdminOps}
                       polling={pollingId === req.id}
                       downloading={downloadingId === `${req.id}_primary`}
+                      downloadingPhoto={downloadingId === `${req.id}_photo`}
                       onPollRow={r => void handlePollStatus(r)}
                       onOpenDetail={r => {
                         setDetailReq(r);
@@ -2447,7 +2448,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                         setInfoDocs({});
                       }}
                       onDownloadSlip={r => void handleDownloadPdf(r)}
-                      onOpenSlipModal={r => setSlipModalRecord(buildTheGreenDomeSlipRecord(r))}
+                      onDownloadPhoto={r => r.result_photo_document && void handleDownloadPdf(r, r.result_photo_document, 'photo')}
                     />
                   );
                 }
@@ -2715,9 +2716,10 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                 isAdmin={isAdminOps}
                 polling={pollingId === detailReq.id}
                 downloading={downloadingId === `${detailReq.id}_primary`}
+                downloadingPhoto={downloadingId === `${detailReq.id}_photo`}
                 onPollRow={r => void handlePollStatus(r)}
                 onDownloadSlip={r => void handleDownloadPdf(r)}
-                onOpenSlipModal={r => setSlipModalRecord(buildTheGreenDomeSlipRecord(r))}
+                onDownloadPhoto={r => r.result_photo_document && void handleDownloadPdf(r, r.result_photo_document, 'photo')}
               />
             ) : (
               <>
@@ -2899,9 +2901,10 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
               </>
             )}
 
-            {String(detailReq.status || '').toLowerCase() === 'completed' && !detailReq.has_result_document && (
+            {String(detailReq.status || '').toLowerCase() === 'completed' && !detailReq.has_result_document && !isTheGreenDomePersonalizationReport(detailReq) && (
               <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300">
-                {detailReq.result_availability_message ||
+                {detailReq.document_status_message ||
+                  detailReq.result_availability_message ||
                   'This service request is marked Completed. No downloadable PDF document is currently attached for this order.'}
               </div>
             )}
@@ -3102,52 +3105,10 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
           ['completed', 'complete', 'successful', 'success', 'cleared', 'done', 'delivered'].includes(
             String(lookupModalData.status || '').toLowerCase()
           ) &&
-          (lookupModalReq?.has_result_document ||
-            lookupModalData.nin ||
-            lookupModalData.name ||
-            lookupModalData.dob ||
-            lookupModalData.photo)
+          lookupModalReq?.has_result_document
             ? () => {
                 if (lookupModalReq?.has_result_document) {
                   void handleDownloadPdf(lookupModalReq);
-                } else if (lookupModalReq) {
-                  setSlipModalRecord(buildTheGreenDomeSlipRecord(lookupModalReq));
-                  setLookupModalOpen(false);
-                } else if (lookupModalData) {
-                  const nameParts = (lookupModalData.name || '').trim().split(/\s+/).filter(Boolean);
-                  const surname = nameParts.length > 1 ? nameParts[nameParts.length - 1] : nameParts[0] || '';
-                  const firstname = nameParts.length > 1 ? nameParts[0] : '';
-                  const middlename = nameParts.length > 2 ? nameParts.slice(1, -1).join(' ') : '';
-                  setSlipModalRecord({
-                    id: lookupModalData.tracking_id,
-                    reference: lookupModalData.tracking_id,
-                    service_key: lookupModalData.service_key || 'nin_personalization',
-                    service_name: lookupModalData.is_express ? 'NIN Personalisation (Express)' : 'NIN Personalisation',
-                    status: 'successful',
-                    created_at: lookupModalData.date || new Date().toISOString(),
-                    verified_at: lookupModalData.date || new Date().toISOString(),
-                    nin: lookupModalData.nin || undefined,
-                    tracking_id: lookupModalData.tracking_id,
-                    photo: lookupModalData.photo || undefined,
-                    full_name: lookupModalData.name || undefined,
-                    firstname: firstname || undefined,
-                    middlename: middlename || undefined,
-                    surname: surname || undefined,
-                    dob: lookupModalData.dob || undefined,
-                    birthdate: lookupModalData.dob || undefined,
-                    result_data: {
-                      nin: lookupModalData.nin || undefined,
-                      tracking_id: lookupModalData.tracking_id,
-                      full_name: lookupModalData.name || undefined,
-                      firstname: firstname || undefined,
-                      middlename: middlename || undefined,
-                      surname: surname || undefined,
-                      dob: lookupModalData.dob || undefined,
-                      birthdate: lookupModalData.dob || undefined,
-                      photo: lookupModalData.photo || undefined,
-                    },
-                  });
-                  setLookupModalOpen(false);
                 }
               }
             : undefined

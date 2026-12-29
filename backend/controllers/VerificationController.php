@@ -3339,7 +3339,44 @@ class VerificationController
                 return;
             }
 
-            $isConfirmedFail = in_array($statusLower, ['failed', 'rejected', 'not_found', 'no_record', 'cancelled'], true)
+            // Never auto-fail or auto-refund on a lookup miss (HTTP 404 / not_found) when the upstream provider
+            // has NOT confirmed a refund — e.g. when a mid-stream HTTP 200 timeout prevented capturing the
+            // provider-assigned reference (2SureVerify generates server-side refs and ignores client refs).
+            $isLookupNotFound = (!empty($res['lookup_not_found']) || $statusLower === 'not_found')
+                && empty($res['provider_refunded']);
+            if ($isLookupNotFound) {
+                $sanitizedNfResp = ProviderResponseSanitizer::appendEventHistory(
+                    is_string($record['provider_response'] ?? null) ? $record['provider_response'] : null,
+                    'status_poll_not_found',
+                    $res['raw'] ?? $res,
+                    'unreconciled_not_found'
+                );
+                try {
+                    $this->db->execute(
+                        'UPDATE verification_records SET provider_status = "unreconciled_not_found", provider_response = :pres, updated_at = NOW() WHERE id = :id',
+                        ['pres' => $sanitizedNfResp, 'id' => $record['id']]
+                    );
+                } catch (Throwable) {
+                    $this->db->execute(
+                        'UPDATE verification_records SET provider_status = "unreconciled_not_found", updated_at = NOW() WHERE id = :id',
+                        ['id' => $record['id']]
+                    );
+                }
+                $routerService->releaseDispatchLock('verification_records', (string)$record['id'], 'Status lookup could not match reference; held for reconciliation.');
+                Response::success([
+                    'status' => 'pending',
+                    'normalized_status' => StatusNormalizationService::STATUS_PENDING,
+                    'status_label' => StatusNormalizationService::getLabel(StatusNormalizationService::STATUS_PENDING),
+                    'pending' => true,
+                    'needs_reconciliation' => true,
+                    'provider_status' => $isAdmin ? 'unreconciled_not_found' : 'processing',
+                    'record_id' => $record['id'],
+                    'reference' => $record['reference'],
+                ], 'We could not confirm this transaction automatically yet. No duplicate charge was made — please wait for reconciliation or contact support before retrying.');
+                return;
+            }
+
+            $isConfirmedFail = in_array($statusLower, ['failed', 'rejected', 'no_record', 'cancelled'], true)
                 || !empty($res['provider_refunded']);
 
             if (!empty($res['success'])) {
@@ -3401,10 +3438,14 @@ class VerificationController
                         $pollDoneStat
                     );
 
+                    $pollProvRef = trim((string)($res['reference'] ?? $nested['reference'] ?? $provRef));
+                    $pollProvTx = trim((string)($res['provider_transaction_id'] ?? $res['transaction_id'] ?? $nested['transaction_id'] ?? $provTxId));
                     try {
                         $this->db->execute(
                             'UPDATE verification_records
                              SET status = "completed", normalized_status = "completed", has_slip = :hslip, provider_cost = :pc,
+                                 provider_reference = COALESCE(NULLIF(:pref, ""), provider_reference),
+                                 provider_transaction_id = COALESCE(NULLIF(:ptx, ""), provider_transaction_id),
                                  result_document_id = COALESCE(:rdid, result_document_id),
                                  result_source = CASE WHEN :rdid2 IS NOT NULL THEN :rsrc ELSE result_source END,
                                  result_retrieval_status = :rstat,
@@ -3416,6 +3457,8 @@ class VerificationController
                             [
                                 'hslip' => $hasAsyncSlip,
                                 'pc' => $pCost,
+                                'pref' => $pollProvRef,
+                                'ptx' => $pollProvTx,
                                 'rdid' => $storedAsyncDoc['id'] ?? null,
                                 'rdid2' => $storedAsyncDoc['id'] ?? null,
                                 'rsrc' => $storedAsyncDoc['document_source'] ?? null,
@@ -3660,15 +3703,20 @@ class VerificationController
             }
 
             // Ambiguous / transient provider response — keep pending and never auto-fail or double-charge
+            $isPollUnsupported = !empty($res['poll_unsupported']);
             $routerService->releaseDispatchLock('verification_records', (string)$record['id'], (string)($res['message'] ?? ''));
             Response::success([
                 'status' => 'pending',
                 'normalized_status' => StatusNormalizationService::STATUS_PENDING,
                 'status_label' => StatusNormalizationService::getLabel(StatusNormalizationService::STATUS_PENDING),
                 'pending' => true,
+                'poll_unsupported' => $isPollUnsupported,
+                'needs_reconciliation' => $isPollUnsupported,
                 'record_id' => $record['id'],
                 'reference' => $record['reference'],
-            ], 'Status check complete; request remains pending.');
+            ], $isPollUnsupported
+                ? 'This request requires administrator review because the provider does not offer automated status lookup for this service.'
+                : 'Status check complete; request remains pending.');
         } catch (Throwable $e) {
             $lastErr = $e->getMessage();
             $routerService->releaseDispatchLock('verification_records', (string)$record['id'], $lastErr);

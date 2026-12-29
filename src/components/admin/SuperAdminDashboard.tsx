@@ -92,6 +92,11 @@ import {
   Workflow,
   Plug,
   Headset,
+  ChevronDown,
+  Search,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Briefcase,
 } from 'lucide-react';
 import {
   canAccessManualSection,
@@ -141,6 +146,10 @@ const HacosWorkspace = lazyRetry(() => import('../../pages/admin/hacos/HacosWork
 const DeveloperApiManagementPage = lazyRetry(
   () => import('../../pages/admin/DeveloperApiManagementPage'),
   'DeveloperApiManagementPage'
+);
+const PrivateAiStudioPage = lazyRetry(
+  () => import('../../pages/admin/PrivateAiStudioPage'),
+  'PrivateAiStudioPage'
 );
 
 interface SuperAdminDashboardProps {
@@ -235,7 +244,8 @@ export type AdminTabKey =
   | 'hacos_developer'
   | 'hacos_settings'
   | 'hacos_audit'
-  | 'developer_api_mgmt';
+  | 'developer_api_mgmt'
+  | 'private_ai_studio';
 
 interface AdminNavItem {
   id: AdminTabKey;
@@ -245,10 +255,12 @@ interface AdminNavItem {
   permission?: string;
   permissionsAny?: string[];
   superAdminOnly?: boolean;
+  subGroup?: string;
 }
 
 interface AdminNavSection {
   title: string;
+  icon?: React.FC<{ className?: string }>;
   items: AdminNavItem[];
 }
 
@@ -420,6 +432,9 @@ function resolveConfiguredConsoleTab(defaultTab?: string): AdminTabKey | null {
     developer_api_mgmt: 'developer_api_mgmt',
     developer_api_management: 'developer_api_mgmt',
     public_api_admin: 'developer_api_mgmt',
+    private_ai_studio: 'private_ai_studio',
+    ai_studio: 'private_ai_studio',
+    llm_studio: 'private_ai_studio',
   };
   return map[raw] || null;
 }
@@ -555,7 +570,7 @@ function isConsoleTabAllowedInConfig(
   config?: RoleDashboardConfig | null,
   isSuperAdmin = false
 ): boolean {
-  if (isSuperAdmin && (tabId === 'staff' || tabId === 'modules' || tabId === 'overview')) {
+  if (isSuperAdmin && (tabId === 'staff' || tabId === 'modules' || tabId === 'overview' || tabId === 'private_ai_studio')) {
     return true;
   }
   const mods = config?.modules || [];
@@ -573,6 +588,7 @@ function canUserAccessTab(
   config?: RoleDashboardConfig | null,
   isSuperAdmin = false
 ): boolean {
+  if (tabId === 'private_ai_studio') return isSuperAdmin;
   if (!isConsoleTabAllowedInConfig(tabId, config, isSuperAdmin)) return false;
   if (!u) return tabId === 'overview';
   const perms = Array.isArray(u.permissions) ? u.permissions : [];
@@ -741,6 +757,59 @@ export function SuperAdminDashboard({
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   useBackOverlay(mobileMenuOpen, () => setMobileMenuOpen(false), 'admin_mobile_drawer');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('hambak_admin_sidebar_collapsed_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [navSearch, setNavSearch] = useState('');
+  const [openNavSections, setOpenNavSections] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = localStorage.getItem('hambak_admin_sidebar_sections_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return { 'Executive Intelligence': true };
+  });
+  const [openSubGroups, setOpenSubGroups] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = localStorage.getItem('hambak_admin_sidebar_subgroups_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return { 'Command & Operations': true };
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('hambak_admin_sidebar_collapsed_v1', sidebarCollapsed ? '1' : '0');
+    } catch {
+      // ignore storage errors
+    }
+  }, [sidebarCollapsed]);
+  useEffect(() => {
+    try {
+      localStorage.setItem('hambak_admin_sidebar_sections_v1', JSON.stringify(openNavSections));
+    } catch {
+      // ignore storage errors
+    }
+  }, [openNavSections]);
+  useEffect(() => {
+    try {
+      localStorage.setItem('hambak_admin_sidebar_subgroups_v1', JSON.stringify(openSubGroups));
+    } catch {
+      // ignore storage errors
+    }
+  }, [openSubGroups]);
   const [adminEmail, setAdminEmail] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -1269,6 +1338,7 @@ export function SuperAdminDashboard({
       ? user.permissions
       : [];
   const hasPermission = (perm?: string, superAdminOnly?: boolean, permissionsAny?: string[], tabId?: AdminTabKey): boolean => {
+    if (tabId === 'private_ai_studio') return isSuperAdmin;
     if (isSuperAdmin || userPermissions.includes('*')) return true;
     if (superAdminOnly) return false;
     const effectiveUser = { id: user.id, role: effectiveConsoleRole, permissions: userPermissions };
@@ -1299,6 +1369,7 @@ export function SuperAdminDashboard({
   const allNavSections: AdminNavSection[] = [
     {
       title: 'Executive Intelligence',
+      icon: LayoutDashboard,
       items: [
         { id: 'overview', label: '1. Admin Overview', icon: LayoutDashboard },
         { id: 'customers', label: '2. Customer Management', icon: Users, permission: 'customers' },
@@ -1310,6 +1381,7 @@ export function SuperAdminDashboard({
     },
     {
       title: 'HAMBAK MANUAL',
+      icon: ClipboardCheck,
       items: [
         { id: 'hm_overview', label: 'Overview', icon: LayoutDashboard },
         { id: 'hm_queue', label: 'Application Queue', icon: ListChecks },
@@ -1328,6 +1400,7 @@ export function SuperAdminDashboard({
     },
     {
       title: 'Business Management & Accounting',
+      icon: TrendingUp,
       items: [
         { id: 'acc_overview', label: '1. Financial Overview', icon: TrendingUp, badge: 'WAT', permissionsAny: ['accounting', 'reports'] },
         { id: 'acc_website', label: '2. Website Accounting', icon: Globe, permission: 'accounting' },
@@ -1344,6 +1417,7 @@ export function SuperAdminDashboard({
     },
     {
       title: 'Commercial & Services',
+      icon: Briefcase,
       items: [
         { id: 'services', label: 'Core Services & Pricing', icon: Cpu, permission: 'services' },
         { id: 'neco_catalog', label: 'NECO NCEE Catalog & Pricing', icon: GraduationCap, permission: 'services' },
@@ -1362,6 +1436,7 @@ export function SuperAdminDashboard({
     },
     {
       title: 'Communication & Delivery',
+      icon: Mail,
       items: [
         { id: 'notifications_admin', label: 'Broadcasts & Announcements', icon: Bell, permission: 'notifications' },
         { id: 'smtp', label: 'SMTP Server Settings', icon: Server, badge: 'Phase 8', permission: 'settings' },
@@ -1371,6 +1446,7 @@ export function SuperAdminDashboard({
     },
     {
       title: 'Content & User Experience',
+      icon: Sliders,
       items: [
         { id: 'global_settings', label: 'Global Settings (25 Sections)', icon: Sliders, badge: '25 Tabs', permission: 'settings' },
         { id: 'website', label: 'Website Management (CMS)', icon: Globe, permission: 'cms' },
@@ -1379,6 +1455,7 @@ export function SuperAdminDashboard({
     },
     {
       title: 'Governance & Security',
+      icon: ShieldAlert,
       items: [
         { id: 'footprints', label: 'Footprints & Telemetry', icon: Activity, badge: 'Live Audit', permission: 'audit' },
         { id: 'kyc_admin', label: 'KYC & PIN Policies', icon: ShieldCheck, badge: 'Compliance', permission: 'kyc' },
@@ -1389,32 +1466,34 @@ export function SuperAdminDashboard({
     },
     {
       title: 'Executive Operating System (HACOS)',
+      icon: Crown,
       items: [
-        { id: 'hacos_overview', label: 'HACOS Overview', icon: LayoutDashboard, badge: 'Phase E', permissionsAny: ['hacos', 'hacos.overview.view'] },
-        { id: 'hacos_command_centre', label: 'CEO Command Centre', icon: Crown, badge: 'Phase I', permissionsAny: ['hacos.command_centre.view', 'hacos.command_centre.manage', 'hacos.briefs.generate', 'hacos.tasks.view', 'hacos.tasks.manage', 'hacos.audit.read'] },
-        { id: 'hacos_tasks_projects', label: 'Tasks & Projects', icon: FolderKanban, badge: 'Phase J', permissionsAny: ['hacos.projects.view', 'hacos.projects.manage', 'hacos.tasks.view', 'hacos.tasks.manage', 'hacos.tasks.assign', 'hacos.tasks.verify', 'hacos.audit.read'] },
-        { id: 'hacos_department_workflows', label: 'Dept Workflows & Templates', icon: Workflow, badge: 'Phase K', permissionsAny: ['hacos.workflows.view', 'hacos.workflows.manage', 'hacos.workflows.execute', 'hacos.organization.view', 'hacos.org.manage', 'hacos.audit.read'] },
-        { id: 'hacos_business_integrations', label: 'Business Integrations', icon: Plug, badge: 'Phase L', permissionsAny: ['hacos.integrations.view', 'hacos.integrations.manage', 'hacos.integrations.execute', 'hacos.audit.read'] },
-        { id: 'hacos_customer_service', label: 'Customer Service AI', icon: Headset, badge: 'Phase M', permissionsAny: ['hacos.cs.view', 'hacos.cs.triage', 'hacos.cs.approve_reply', 'hacos.audit.read'] },
-        { id: 'hacos_finance_recon', label: 'Finance & Reconciliation', icon: Scale, badge: 'Phase N', permissionsAny: ['hacos.finance.view', 'hacos.finance.reconcile', 'hacos.finance.propose_correction', 'hacos.audit.read'] },
-        { id: 'hacos_reports_automation', label: 'Reporting & Automation', icon: BarChart3, badge: 'Phase T', permissionsAny: ['hacos.reports.view', 'hacos.reports.build', 'hacos.reports.export', 'hacos.schedules.view', 'hacos.schedules.manage', 'hacos.automation.manage', 'hacos.automation.execute', 'hacos.dead_letters.manage', 'hacos.audit.read'] },
-        { id: 'hacos_security_compliance', label: 'Security & Compliance', icon: ShieldAlert, badge: 'Phase U', permissionsAny: ['hacos.security.view', 'hacos.security.manage', 'hacos.compliance.manage', 'hacos.privacy.manage', 'hacos.audit.read'] },
-        { id: 'hacos_performance_resilience', label: 'Perf & Resilience', icon: Activity, badge: 'Phase V', permissionsAny: ['hacos.resilience.view', 'hacos.resilience.manage', 'hacos.audit.read'] },
-        { id: 'hacos_operations_ops', label: 'Production Operations', icon: ClipboardCheck, badge: 'Phase X', permissionsAny: ['hacos.ops.view', 'hacos.ops.manage', 'hacos.incidents.manage', 'hacos.changes.manage', 'hacos.audit.read'] },
-        { id: 'hacos_scale_multi_tenant', label: 'Scale & Multi-Tenant', icon: Globe, badge: 'Phase Y', permissionsAny: ['hacos.platform.view', 'hacos.platform.manage', 'hacos.tenants.manage', 'hacos.countries.manage', 'hacos.audit.read'] },
-        { id: 'hacos_organization', label: 'Organization & Staff', icon: Layers, badge: 'Phase E', permissionsAny: ['hacos', 'hacos.organization.view'] },
-        { id: 'hacos_identity', label: 'Identity & Access', icon: KeyRound, permissionsAny: ['hacos.identity.view', 'hacos.roles.manage', 'hacos.permissions.manage', 'hacos.sessions.manage', 'hacos.audit.read'] },
-        { id: 'hacos_ai_employees', label: 'AI Employees', icon: Bot, badge: 'Phase E', permissionsAny: ['hacos.ai_employees.view', 'hacos.ai_employees.manage', 'hacos.tools.execute', 'hacos.audit.read'] },
-        { id: 'hacos_ai_providers', label: 'AI Providers & Models', icon: Cpu, badge: 'Phase E', permissionsAny: ['hacos.models.view', 'hacos.models.manage', 'hacos.providers.manage', 'hacos.audit.read'] },
-        { id: 'hacos_ai_tools', label: 'AI Tool Registry', icon: Wrench, permissionsAny: ['hacos.tools.view', 'hacos.tools.manage', 'hacos.tools.execute', 'hacos.audit.read'] },
-        { id: 'hacos_approvals', label: 'Governance Approvals', icon: CheckCircle2, badge: 'Phase E', permissionsAny: ['hacos.approvals.view', 'hacos.approvals.decide', 'hacos.audit.read'] },
-        { id: 'hacos_budgets', label: 'AI Budgets & Usage', icon: Wallet, badge: 'Phase E', permissionsAny: ['hacos.budgets.view', 'hacos.budgets.manage', 'hacos.usage.view', 'hacos.audit.read'] },
-        { id: 'hacos_knowledge', label: 'Knowledge Repository', icon: BookOpen, badge: 'Phase H', permissionsAny: ['hacos.knowledge.view', 'hacos.knowledge.read', 'hacos.knowledge.write', 'hacos.knowledge.publish', 'hacos.knowledge.manage', 'hacos.audit.read'] },
-        { id: 'hacos_commercial', label: 'Commercial AI & Billing', icon: Store, badge: 'Phase F/G', permissionsAny: ['hacos.commercial.view', 'hacos.commercial.manage', 'hacos.audit.read'] },
-        { id: 'developer_api_mgmt', label: 'Developer API Management', icon: KeyRound, badge: 'Unified', permissionsAny: ['hacos.commercial.view', 'hacos.commercial.manage', 'hacos.audit.read'] },
-        { id: 'hacos_developer', label: 'Developer Workforce', icon: Terminal, badge: 'Phase G', permissionsAny: ['hacos.developer.view', 'hacos.developer.audit', 'hacos.developer.execute', 'hacos.developer.escalate', 'hacos.role.developer', 'hacos.audit.read'] },
-        { id: 'hacos_settings', label: 'HACOS Settings & Flags', icon: Sliders, permission: 'hacos.settings.view' },
-        { id: 'hacos_audit', label: 'HACOS Audit Ledger', icon: ShieldCheck, permission: 'hacos.audit.read' },
+        { id: 'hacos_overview', label: 'HACOS Overview', icon: LayoutDashboard, badge: 'Phase E', subGroup: 'Command & Operations', permissionsAny: ['hacos', 'hacos.overview.view'] },
+        { id: 'hacos_command_centre', label: 'CEO Command Centre', icon: Crown, badge: 'Phase I', subGroup: 'Command & Operations', permissionsAny: ['hacos.command_centre.view', 'hacos.command_centre.manage', 'hacos.briefs.generate', 'hacos.tasks.view', 'hacos.tasks.manage', 'hacos.audit.read'] },
+        { id: 'hacos_tasks_projects', label: 'Tasks & Projects', icon: FolderKanban, badge: 'Phase J', subGroup: 'Command & Operations', permissionsAny: ['hacos.projects.view', 'hacos.projects.manage', 'hacos.tasks.view', 'hacos.tasks.manage', 'hacos.tasks.assign', 'hacos.tasks.verify', 'hacos.audit.read'] },
+        { id: 'hacos_department_workflows', label: 'Dept Workflows & Templates', icon: Workflow, badge: 'Phase K', subGroup: 'Command & Operations', permissionsAny: ['hacos.workflows.view', 'hacos.workflows.manage', 'hacos.workflows.execute', 'hacos.organization.view', 'hacos.org.manage', 'hacos.audit.read'] },
+        { id: 'hacos_business_integrations', label: 'Business Integrations', icon: Plug, badge: 'Phase L', subGroup: 'Command & Operations', permissionsAny: ['hacos.integrations.view', 'hacos.integrations.manage', 'hacos.integrations.execute', 'hacos.audit.read'] },
+        { id: 'hacos_customer_service', label: 'Customer Service AI', icon: Headset, badge: 'Phase M', subGroup: 'Command & Operations', permissionsAny: ['hacos.cs.view', 'hacos.cs.triage', 'hacos.cs.approve_reply', 'hacos.audit.read'] },
+        { id: 'hacos_finance_recon', label: 'Finance & Reconciliation', icon: Scale, badge: 'Phase N', subGroup: 'Command & Operations', permissionsAny: ['hacos.finance.view', 'hacos.finance.reconcile', 'hacos.finance.propose_correction', 'hacos.audit.read'] },
+        { id: 'hacos_reports_automation', label: 'Reporting & Automation', icon: BarChart3, badge: 'Phase T', subGroup: 'Command & Operations', permissionsAny: ['hacos.reports.view', 'hacos.reports.build', 'hacos.reports.export', 'hacos.schedules.view', 'hacos.schedules.manage', 'hacos.automation.manage', 'hacos.automation.execute', 'hacos.dead_letters.manage', 'hacos.audit.read'] },
+        { id: 'hacos_performance_resilience', label: 'Perf & Resilience', icon: Activity, badge: 'Phase V', subGroup: 'Command & Operations', permissionsAny: ['hacos.resilience.view', 'hacos.resilience.manage', 'hacos.audit.read'] },
+        { id: 'hacos_operations_ops', label: 'Production Operations', icon: ClipboardCheck, badge: 'Phase X', subGroup: 'Command & Operations', permissionsAny: ['hacos.ops.view', 'hacos.ops.manage', 'hacos.incidents.manage', 'hacos.changes.manage', 'hacos.audit.read'] },
+        { id: 'hacos_scale_multi_tenant', label: 'Scale & Multi-Tenant', icon: Globe, badge: 'Phase Y', subGroup: 'Command & Operations', permissionsAny: ['hacos.platform.view', 'hacos.platform.manage', 'hacos.tenants.manage', 'hacos.countries.manage', 'hacos.audit.read'] },
+        { id: 'hacos_organization', label: 'Organization & Staff', icon: Layers, badge: 'Phase E', subGroup: 'Identity, Security & Compliance', permissionsAny: ['hacos', 'hacos.organization.view'] },
+        { id: 'hacos_identity', label: 'Identity & Access', icon: KeyRound, subGroup: 'Identity, Security & Compliance', permissionsAny: ['hacos.identity.view', 'hacos.roles.manage', 'hacos.permissions.manage', 'hacos.sessions.manage', 'hacos.audit.read'] },
+        { id: 'hacos_security_compliance', label: 'Security & Compliance', icon: ShieldAlert, badge: 'Phase U', subGroup: 'Identity, Security & Compliance', permissionsAny: ['hacos.security.view', 'hacos.security.manage', 'hacos.compliance.manage', 'hacos.privacy.manage', 'hacos.audit.read'] },
+        { id: 'hacos_audit', label: 'HACOS Audit Ledger', icon: ShieldCheck, subGroup: 'Identity, Security & Compliance', permission: 'hacos.audit.read' },
+        { id: 'hacos_ai_employees', label: 'AI Employees', icon: Bot, badge: 'Phase E', subGroup: 'AI Workforce & Knowledge', permissionsAny: ['hacos.ai_employees.view', 'hacos.ai_employees.manage', 'hacos.tools.execute', 'hacos.audit.read'] },
+        { id: 'hacos_ai_providers', label: 'AI Providers & Models', icon: Cpu, badge: 'Phase E', subGroup: 'AI Workforce & Knowledge', permissionsAny: ['hacos.models.view', 'hacos.models.manage', 'hacos.providers.manage', 'hacos.audit.read'] },
+        { id: 'hacos_ai_tools', label: 'AI Tool Registry', icon: Wrench, subGroup: 'AI Workforce & Knowledge', permissionsAny: ['hacos.tools.view', 'hacos.tools.manage', 'hacos.tools.execute', 'hacos.audit.read'] },
+        { id: 'hacos_approvals', label: 'Governance Approvals', icon: CheckCircle2, badge: 'Phase E', subGroup: 'AI Workforce & Knowledge', permissionsAny: ['hacos.approvals.view', 'hacos.approvals.decide', 'hacos.audit.read'] },
+        { id: 'hacos_budgets', label: 'AI Budgets & Usage', icon: Wallet, badge: 'Phase E', subGroup: 'AI Workforce & Knowledge', permissionsAny: ['hacos.budgets.view', 'hacos.budgets.manage', 'hacos.usage.view', 'hacos.audit.read'] },
+        { id: 'hacos_knowledge', label: 'Knowledge Repository', icon: BookOpen, badge: 'Phase H', subGroup: 'AI Workforce & Knowledge', permissionsAny: ['hacos.knowledge.view', 'hacos.knowledge.read', 'hacos.knowledge.write', 'hacos.knowledge.publish', 'hacos.knowledge.manage', 'hacos.audit.read'] },
+        { id: 'hacos_commercial', label: 'Commercial AI & Billing', icon: Store, badge: 'Phase F/G', subGroup: 'Commercial, Dev & Studio', permissionsAny: ['hacos.commercial.view', 'hacos.commercial.manage', 'hacos.audit.read'] },
+        { id: 'developer_api_mgmt', label: 'Developer API Management', icon: KeyRound, badge: 'Unified', subGroup: 'Commercial, Dev & Studio', permissionsAny: ['hacos.commercial.view', 'hacos.commercial.manage', 'hacos.audit.read'] },
+        { id: 'hacos_developer', label: 'Developer Workforce', icon: Terminal, badge: 'Phase G', subGroup: 'Commercial, Dev & Studio', permissionsAny: ['hacos.developer.view', 'hacos.developer.audit', 'hacos.developer.execute', 'hacos.developer.escalate', 'hacos.role.developer', 'hacos.audit.read'] },
+        { id: 'hacos_settings', label: 'HACOS Settings & Flags', icon: Sliders, subGroup: 'Commercial, Dev & Studio', permission: 'hacos.settings.view' },
+        { id: 'private_ai_studio', label: 'Private AI Studio', icon: Cpu, badge: 'Private', subGroup: 'Commercial, Dev & Studio', superAdminOnly: true },
       ],
     },
   ];
@@ -1437,20 +1516,127 @@ export function SuperAdminDashboard({
   const handleSelectTab = (tab: AdminTabKey) => {
     setMobileMenuOpen(false);
     setActiveTab(tab);
+    const parentSection = navSections.find(sec => sec.items.some(i => i.id === tab));
+    if (parentSection) {
+      setOpenNavSections(prev => ({ ...prev, [parentSection.title]: true }));
+      const matchedItem = parentSection.items.find(i => i.id === tab);
+      if (matchedItem?.subGroup) {
+        setOpenSubGroups(prev => ({ ...prev, [matchedItem.subGroup as string]: true }));
+      }
+    }
     const nextUrl = tab === 'overview' ? '/#admin' : `/#admin?tab=${encodeURIComponent(tab)}`;
     navHistory.pushRoute({ phase: '04', adminTab: tab }, nextUrl);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Resolve current active title
+  // Resolve current active title & section
   let currentTitle = 'Admin Overview';
+  let activeSectionTitle = '';
+  let activeSubGroupTitle = '';
   for (const sec of navSections) {
     const item = sec.items.find(i => i.id === safeActiveTab);
     if (item) {
       currentTitle = item.label;
+      activeSectionTitle = sec.title;
+      activeSubGroupTitle = item.subGroup || '';
       break;
     }
   }
+
+  const toggleSection = (title: string) => {
+    setOpenNavSections(prev => ({ ...prev, [title]: !prev[title] }));
+  };
+
+  const toggleSubGroup = (name: string) => {
+    setOpenSubGroups(prev => ({ ...prev, [name]: !prev[name] }));
+  };
+
+  const expandAllSections = () => {
+    const nextSecs: Record<string, boolean> = {};
+    const nextSubs: Record<string, boolean> = {};
+    for (const sec of navSections) {
+      nextSecs[sec.title] = true;
+      for (const it of sec.items) {
+        if (it.subGroup) nextSubs[it.subGroup] = true;
+      }
+    }
+    setOpenNavSections(nextSecs);
+    setOpenSubGroups(nextSubs);
+  };
+
+  const collapseAllSections = () => {
+    const nextSecs: Record<string, boolean> = {};
+    if (activeSectionTitle) nextSecs[activeSectionTitle] = true;
+    setOpenNavSections(nextSecs);
+    setOpenSubGroups(activeSubGroupTitle ? { [activeSubGroupTitle]: true } : {});
+  };
+
+  const trimmedQuery = navSearch.trim().toLowerCase();
+  const filteredNavSections: AdminNavSection[] = trimmedQuery
+    ? navSections
+        .map(sec => ({
+          ...sec,
+          items: sec.items.filter(
+            item =>
+              item.label.toLowerCase().includes(trimmedQuery) ||
+              (item.badge || '').toLowerCase().includes(trimmedQuery) ||
+              sec.title.toLowerCase().includes(trimmedQuery) ||
+              (item.subGroup || '').toLowerCase().includes(trimmedQuery)
+          ),
+        }))
+        .filter(sec => sec.items.length > 0)
+    : navSections;
+
+  const renderNavItemButton = (item: AdminNavItem, compact = false) => {
+    const Icon = item.icon;
+    const isActive = safeActiveTab === item.id;
+    if (compact) {
+      return (
+        <button
+          key={item.id}
+          type="button"
+          onClick={() => handleSelectTab(item.id)}
+          title={item.badge ? `${item.label} (${item.badge})` : item.label}
+          className={`w-full flex items-center justify-center p-2 rounded-xl transition ${
+            isActive
+              ? 'bg-blue-700 text-white shadow-md shadow-blue-700/20'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60'
+          }`}
+        >
+          <Icon className="w-4 h-4 shrink-0" />
+        </button>
+      );
+    }
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => handleSelectTab(item.id)}
+        title={item.label}
+        className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-[12px] font-medium transition ${
+          isActive
+            ? 'bg-blue-700 text-white font-semibold shadow-sm shadow-blue-700/20'
+            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60'
+        }`}
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <Icon className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-white' : 'text-slate-500 dark:text-slate-400'}`} />
+          <span className="truncate">{item.label}</span>
+        </div>
+        {item.badge && (
+          <span
+            className={`text-[9px] font-mono px-1.5 py-0.5 rounded shrink-0 ${
+              isActive
+                ? 'bg-blue-800 text-blue-100'
+                : 'bg-blue-500/10 text-blue-700 dark:bg-indigo-500/20 dark:text-indigo-300'
+            }`}
+          >
+            {item.badge}
+          </span>
+        )}
+      </button>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex font-sans selection:bg-blue-700 selection:text-white transition-colors">
@@ -1466,16 +1652,16 @@ export function SuperAdminDashboard({
       {/* Sidebar Navigation */}
       <aside
         data-nav-managed="true"
-        className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-72 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col justify-between transition-transform duration-200 ease-in-out ${
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
-        }`}
+        className={`fixed lg:sticky top-0 left-0 z-50 h-screen bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col justify-between transition-all duration-200 ease-in-out ${
+          sidebarCollapsed ? 'w-72 lg:w-[70px]' : 'w-72'
+        } ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
-        <div className="flex flex-col h-full">
+        <div className="flex flex-col h-full min-h-0">
           {/* Header Brand */}
-          <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-950/50">
-            <div className="min-w-0 space-y-1.5">
+          <div className={`border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-950/50 shrink-0 ${sidebarCollapsed ? 'p-3 lg:flex-col lg:py-3' : 'p-3.5'}`}>
+            <div className={`min-w-0 space-y-1 ${sidebarCollapsed ? 'lg:flex lg:flex-col lg:items-center lg:space-y-1' : ''}`}>
               <BrandLogo src={logoSrc} alt={brandName} variant="sidebar" />
-              <div className="flex items-center gap-1.5">
+              <div className={`flex items-center gap-1.5 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
                 <span className="font-extrabold text-xs text-slate-900 dark:text-white tracking-tight truncate">
                   {brandName}
                 </span>
@@ -1493,97 +1679,284 @@ export function SuperAdminDashboard({
                   {effectiveConsoleRole === 'superadmin' ? 'ROOT' : effectiveConsoleRole.toUpperCase()}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              <p className={`text-[11px] text-slate-500 dark:text-slate-400 truncate ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
                 {activeConfig?.badge_text || getDashboardLabel(effectiveConsoleRole)}
               </p>
             </div>
-            <button
-              onClick={() => setMobileMenuOpen(false)}
-              className="lg:hidden p-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white shrink-0"
-              aria-label="Close navigation menu"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(prev => !prev)}
+                className="hidden lg:inline-flex p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition"
+                title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              >
+                {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="lg:hidden p-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white shrink-0"
+                aria-label="Close navigation menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
           </div>
 
-          {/* Nav Items List */}
-          <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-            {navSections.map(section => (
-              <div key={section.title} className="space-y-1">
-                <p className="px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-                  {section.title}
-                </p>
-                <div className="space-y-0.5">
-                  {section.items.map(item => {
-                    const Icon = item.icon;
-                    const isActive = safeActiveTab === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => handleSelectTab(item.id)}
-                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium transition ${
-                          isActive
-                            ? 'bg-blue-700 text-white font-semibold shadow-md shadow-blue-700/20'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/60'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 truncate">
-                          <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-500 dark:text-slate-400'}`} />
-                          <span className="truncate">{item.label}</span>
-                        </div>
-                        {item.badge && (
-                          <span className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
-                            isActive
-                              ? 'bg-blue-800 text-blue-100'
-                              : 'bg-blue-500/10 text-blue-700 dark:bg-indigo-500/20 dark:text-indigo-300'
-                          }`}>
-                            {item.badge}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+          {/* Search & Expand/Collapse Controls (hidden in collapsed desktop rail) */}
+          <div className={`px-3 pt-2.5 pb-2 border-b border-slate-200/80 dark:border-slate-800/80 space-y-1.5 shrink-0 ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={navSearch}
+                onChange={e => setNavSearch(e.target.value)}
+                placeholder="Search menu..."
+                aria-label="Search admin menu"
+                className="w-full pl-8 pr-7 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-600 focus:border-blue-600"
+              />
+              {navSearch && (
+                <button
+                  type="button"
+                  onClick={() => setNavSearch('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                  aria-label="Clear menu search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <div className="flex items-center justify-between px-0.5 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+              <span>{navSections.length} Groups</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={expandAllSections}
+                  className="hover:text-blue-700 dark:hover:text-indigo-300 transition"
+                >
+                  Expand all
+                </button>
+                <span className="text-slate-300 dark:text-slate-700">|</span>
+                <button
+                  type="button"
+                  onClick={collapseAllSections}
+                  className="hover:text-blue-700 dark:hover:text-indigo-300 transition"
+                >
+                  Collapse all
+                </button>
               </div>
-            ))}
+            </div>
+          </div>
+
+          {/* Nav Items List (Collapsible Accordions) */}
+          <nav className="flex-1 min-h-0 overflow-y-auto px-2.5 py-2.5 space-y-1.5">
+            {sidebarCollapsed && (
+              <div className="hidden lg:flex flex-col space-y-1.5">
+                {navSections.map(section => {
+                  const SectionIcon = section.icon || LayoutDashboard;
+                  const containsActive = section.title === activeSectionTitle;
+                  return (
+                    <button
+                      key={section.title}
+                      type="button"
+                      onClick={() => {
+                        setSidebarCollapsed(false);
+                        setOpenNavSections(prev => ({ ...prev, [section.title]: true }));
+                      }}
+                      title={`${section.title} (${section.items.length})`}
+                      className={`w-full flex items-center justify-center p-2.5 rounded-xl transition relative ${
+                        containsActive
+                          ? 'bg-blue-700 text-white shadow-sm shadow-blue-700/20'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                      }`}
+                    >
+                      <SectionIcon className="w-4 h-4 shrink-0" />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className={sidebarCollapsed ? 'lg:hidden space-y-1.5' : 'space-y-1.5'}>
+              {filteredNavSections.length === 0 ? (
+                <p className="px-3 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                  No menu items match &ldquo;{navSearch}&rdquo;.
+                </p>
+              ) : (
+                filteredNavSections.map(section => {
+                  const SectionIcon = section.icon || LayoutDashboard;
+                  const containsActive = section.title === activeSectionTitle;
+                  const isOpen = trimmedQuery
+                    ? true
+                    : openNavSections[section.title] !== undefined
+                    ? Boolean(openNavSections[section.title])
+                    : containsActive;
+
+                  // Check if section uses nested sub-groups (e.g., HACOS)
+                  const hasSubGroups = section.items.some(i => Boolean(i.subGroup));
+                  const subGroupOrder: string[] = [];
+                  const subGroupBuckets: Record<string, AdminNavItem[]> = {};
+                  if (hasSubGroups) {
+                    for (const it of section.items) {
+                      const sg = it.subGroup || 'General';
+                      if (!subGroupBuckets[sg]) {
+                        subGroupBuckets[sg] = [];
+                        subGroupOrder.push(sg);
+                      }
+                      subGroupBuckets[sg].push(it);
+                    }
+                  }
+
+                  return (
+                    <div
+                      key={section.title}
+                      className={`rounded-xl border transition-colors ${
+                        isOpen
+                          ? 'border-slate-200/80 dark:border-slate-800/90 bg-slate-50/60 dark:bg-slate-950/35'
+                          : containsActive
+                          ? 'border-blue-300/70 dark:border-blue-700/50 bg-blue-50/40 dark:bg-blue-950/20'
+                          : 'border-transparent hover:bg-slate-100/60 dark:hover:bg-slate-800/40'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleSection(section.title)}
+                        aria-expanded={isOpen}
+                        className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-left transition"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <SectionIcon
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              containsActive
+                                ? 'text-blue-700 dark:text-indigo-400'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          />
+                          <span
+                            className={`text-[11px] font-bold uppercase tracking-wide truncate ${
+                              containsActive
+                                ? 'text-blue-800 dark:text-indigo-300'
+                                : 'text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            {section.title}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {containsActive && !isOpen && (
+                            <span className="w-1.5 h-1.5 rounded-full bg-blue-700 dark:bg-indigo-400" />
+                          )}
+                          <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+                            {section.items.length}
+                          </span>
+                          {isOpen ? (
+                            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                          )}
+                        </div>
+                      </button>
+
+                      {isOpen && (
+                        <div className="px-1.5 pb-2 pt-0.5 space-y-1">
+                          {hasSubGroups ? (
+                            subGroupOrder.map(sgName => {
+                              const sgItems = subGroupBuckets[sgName];
+                              const sgContainsActive = sgItems.some(i => i.id === safeActiveTab);
+                              const sgOpen = trimmedQuery
+                                ? true
+                                : openSubGroups[sgName] !== undefined
+                                ? Boolean(openSubGroups[sgName])
+                                : sgContainsActive;
+                              return (
+                                <div
+                                  key={sgName}
+                                  className="rounded-lg border border-slate-200/70 dark:border-slate-800/80 bg-white/80 dark:bg-slate-900/60"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleSubGroup(sgName)}
+                                    aria-expanded={sgOpen}
+                                    className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-left hover:bg-slate-100/70 dark:hover:bg-slate-800/50 transition"
+                                  >
+                                    <span
+                                      className={`text-[10px] font-semibold truncate ${
+                                        sgContainsActive
+                                          ? 'text-blue-700 dark:text-indigo-300'
+                                          : 'text-slate-600 dark:text-slate-400'
+                                      }`}
+                                    >
+                                      {sgName}
+                                    </span>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      <span className="text-[9px] font-mono text-slate-400">{sgItems.length}</span>
+                                      {sgOpen ? (
+                                        <ChevronDown className="w-3 h-3 text-slate-400" />
+                                      ) : (
+                                        <ChevronRight className="w-3 h-3 text-slate-400" />
+                                      )}
+                                    </div>
+                                  </button>
+                                  {sgOpen && (
+                                    <div className="px-1 pb-1.5 space-y-0.5">
+                                      {sgItems.map(item => renderNavItemButton(item))}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })
+                          ) : (
+                            <div className="space-y-0.5">
+                              {section.items.map(item => renderNavItemButton(item))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </nav>
 
           {/* Quick Switchers & User Session Card */}
-          <div className="p-3 border-t border-slate-200 dark:border-slate-800 space-y-2 bg-slate-50 dark:bg-slate-900/60">
-            <InstallAppButton variant="sidebar" onAfterClick={() => setMobileMenuOpen(false)} />
+          <div className={`border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 shrink-0 ${sidebarCollapsed ? 'p-3 lg:p-2 lg:flex lg:flex-col lg:items-center lg:gap-1.5' : 'p-2.5 space-y-1.5'}`}>
+            <div className={sidebarCollapsed ? 'lg:hidden w-full space-y-1.5' : 'space-y-1.5'}>
+              <InstallAppButton variant="sidebar" onAfterClick={() => setMobileMenuOpen(false)} />
 
-            {/* Preview Customer Portal (Admin / SuperAdmin / Authorized Previewers Only) */}
-            {canPreviewDashboards && (
+              {/* Preview Customer Portal (Admin / SuperAdmin / Authorized Previewers Only) */}
+              {canPreviewDashboards && (
+                <button
+                  type="button"
+                  onClick={onSwitchToCustomerPortal}
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] text-blue-700 dark:text-indigo-300 hover:text-blue-900 dark:hover:text-white bg-blue-50 dark:bg-transparent hover:bg-blue-100 dark:hover:bg-indigo-950/30 border border-blue-200 dark:border-indigo-500/20 transition"
+                >
+                  <div className="flex items-center gap-2">
+                    <Layers className="w-3.5 h-3.5 text-blue-700 dark:text-indigo-400" />
+                    <span>Preview Customer Portal</span>
+                  </div>
+                  <ChevronRight className="w-3 h-3 text-slate-400 dark:text-slate-500" />
+                </button>
+              )}
+
+              {/* Switch to Public Website */}
               <button
                 type="button"
-                onClick={onSwitchToCustomerPortal}
-                className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs text-blue-700 dark:text-indigo-300 hover:text-blue-900 dark:hover:text-white bg-blue-50 dark:bg-transparent hover:bg-blue-100 dark:hover:bg-indigo-950/30 border border-blue-200 dark:border-indigo-500/20 transition"
+                onClick={onSwitchToPublic}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition"
               >
                 <div className="flex items-center gap-2">
-                  <Layers className="w-3.5 h-3.5 text-blue-700 dark:text-indigo-400" />
-                  <span>Preview Customer Portal</span>
+                  <ExternalLink className="w-3.5 h-3.5 text-amber-600 dark:text-emerald-400" />
+                  <span>Back to Public Website</span>
                 </div>
                 <ChevronRight className="w-3 h-3 text-slate-400 dark:text-slate-500" />
               </button>
-            )}
-
-            {/* Switch to Public Website */}
-            <button
-              type="button"
-              onClick={onSwitchToPublic}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/70 dark:hover:bg-slate-800 transition"
-            >
-              <div className="flex items-center gap-2">
-                <ExternalLink className="w-3.5 h-3.5 text-amber-600 dark:text-emerald-400" />
-                <span>Back to Public Website</span>
-              </div>
-              <ChevronRight className="w-3 h-3 text-slate-400 dark:text-slate-500" />
-            </button>
+            </div>
 
             {/* Admin User info & logout */}
-            <div className="pt-2 border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-between px-2 text-xs">
-              <div className="truncate">
+            <div className={`pt-1.5 border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-between text-xs ${sidebarCollapsed ? 'lg:border-t-0 lg:pt-0 lg:flex-col lg:gap-1' : 'px-1.5'}`}>
+              <div className={`truncate ${sidebarCollapsed ? 'lg:hidden' : ''}`}>
                 <p className="font-semibold text-slate-900 dark:text-white truncate">{user?.full_name || 'Super Admin'}</p>
                 <p className="text-[10px] text-amber-600 dark:text-amber-400 font-mono capitalize">Role: {user?.role || 'superadmin'}</p>
               </div>
@@ -1658,8 +2031,14 @@ export function SuperAdminDashboard({
         </header>
 
         {/* View Router */}
-        <main className="p-4 sm:p-8 max-w-7xl w-full mx-auto space-y-5">
-          {activeConfig?.announcement_banner?.enabled && activeConfig.announcement_banner.message && (
+        <main
+          className={
+            safeActiveTab === 'private_ai_studio'
+              ? 'flex-1 w-full bg-[#131314] min-h-0 flex flex-col'
+              : 'p-4 sm:p-8 max-w-7xl w-full mx-auto space-y-5'
+          }
+        >
+          {safeActiveTab !== 'private_ai_studio' && activeConfig?.announcement_banner?.enabled && activeConfig.announcement_banner.message && (
             <div className="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30 text-indigo-900 dark:text-indigo-200 text-xs flex items-start gap-2.5">
               <Bell className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
               <div>
@@ -1773,6 +2152,8 @@ export function SuperAdminDashboard({
               )}
 
               {safeActiveTab === 'developer_api_mgmt' && <DeveloperApiManagementPage />}
+
+              {safeActiveTab === 'private_ai_studio' && isSuperAdmin && <PrivateAiStudioPage />}
 
               {safeActiveTab.startsWith('hacos_') && (
                 <HacosWorkspace

@@ -1,0 +1,7 @@
+{
+  "id": "2sureverify",
+  "name": "2SureVerify Gateway (Primary)",
+  "base_url": "https://2sureverify.com",
+  "is_active": 1,
+  "timeout_seconds": 30
+}

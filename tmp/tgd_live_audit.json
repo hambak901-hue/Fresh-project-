@@ -1,0 +1,2013 @@
+{
+    "tables": [
+        "AuditLog",
+        "EmailVerification",
+        "Enrollment",
+        "FailedLoginAttempt",
+        "IntegrationProvider",
+        "LegalDocument",
+        "LegalDocumentHistory",
+        "NINServiceRequest",
+        "NinSlipConfig",
+        "NinSlipOrder",
+        "PaymentWebhook",
+        "ProviderPriceHistory",
+        "ProviderProduct",
+        "ProviderTransaction",
+        "ProviderWebhookConfig",
+        "ProviderWebhookLog",
+        "Service",
+        "ServiceAssignment",
+        "ServiceCategory",
+        "ServicePricingTier",
+        "ServiceRequirement",
+        "ServiceTariff",
+        "VerificationRecord",
+        "accounting_adjustment_audit_logs",
+        "accounting_periodic_report_logs",
+        "accounting_report_logs",
+        "admin_ops_daily_report_logs",
+        "admin_ops_service_markups",
+        "ai_audit_logs",
+        "audit_logs",
+        "bvn_modification_banks",
+        "email_logs",
+        "email_verifications",
+        "enrolment_orders",
+        "enrolment_sample_documents",
+        "enrolment_status_history",
+        "hacos_ai_provider_circuits",
+        "hacos_ai_providers",
+        "hacos_ai_tool_execution_logs",
+        "hacos_ai_usage_logs",
+        "hacos_api_incident_events",
+        "hacos_api_incidents",
+        "hacos_commercial_services",
+        "hacos_credential_usage_logs",
+        "hacos_customer_api_accounts",
+        "hacos_customer_api_keys",
+        "hacos_customer_api_usage_logs",
+        "hacos_developer_api_pricing",
+        "hacos_developer_doc_feedback",
+        "hacos_developer_webhook_deliveries",
+        "hacos_developer_webhooks",
+        "hacos_knowledge_documents",
+        "hacos_knowledge_retrieval_logs",
+        "hacos_notification_logs",
+        "hacos_outbound_provider_logs",
+        "hacos_outbound_provider_proposals",
+        "hacos_outbound_providers",
+        "hacos_provider_cost_snapshots",
+        "hacos_provider_doc_intakes",
+        "hacos_public_api_abuse_counters",
+        "hacos_public_api_apps",
+        "hacos_public_api_endpoints",
+        "hacos_public_api_requests",
+        "hacos_service_provider_routes",
+        "identity_result_documents",
+        "identity_webhook_deliveries",
+        "login_attempts",
+        "manual_cost_audit_logs",
+        "modification_bvn_types",
+        "modification_requests",
+        "modification_status_history",
+        "neco_document_downloads",
+        "pricing_cost_verifications",
+        "pricing_exception_usage_logs",
+        "printing_service_categories",
+        "provider_health_snapshots",
+        "provider_logs",
+        "provider_price_audit_snapshots",
+        "provider_routing_decisions",
+        "provider_service_mappings",
+        "provider_service_option_prices",
+        "providers",
+        "push_delivery_logs",
+        "referral_audit_logs",
+        "service_availability_events",
+        "service_availability_incidents",
+        "service_availability_states",
+        "service_catalogue",
+        "service_categories",
+        "service_manual_cost_tiers",
+        "service_notification_deliveries",
+        "service_routing_audit_logs",
+        "service_security_rules",
+        "slip_templates",
+        "sms_logs",
+        "uploaded_documents",
+        "verification_records",
+        "verification_status_history",
+        "webhook_deliveries"
+    ],
+    "columns": {
+        "modification_requests": [
+            "id",
+            "request_number",
+            "user_id",
+            "identity_type",
+            "service_key",
+            "service_name",
+            "masked_identifier",
+            "submitted_fields",
+            "supporting_documents",
+            "enrollment_type",
+            "customer_price",
+            "provider_cost",
+            "profit",
+            "provider_id",
+            "endpoint",
+            "processing_tier_key",
+            "processing_tier_label",
+            "payment_reference",
+            "refund_reference",
+            "idempotency_key",
+            "provider_reference",
+            "provider_status",
+            "provider_remarks",
+            "provider_response",
+            "admin_notes",
+            "reviewed_by",
+            "reviewed_at",
+            "estimated_completion_text",
+            "status",
+            "completed_at",
+            "created_at",
+            "updated_at",
+            "result_document_id",
+            "result_source",
+            "provider_tracking_id",
+            "result_payload",
+            "result_retrieval_status",
+            "result_retrieval_error",
+            "result_retrieved_at",
+            "additional_info_history",
+            "provider_transaction_id",
+            "is_refundable",
+            "provider_refunded",
+            "provider_refunded_amount",
+            "assigned_to",
+            "assigned_staff_name",
+            "assigned_at",
+            "document_review_checklist",
+            "requested_corrections",
+            "fulfilment_mode",
+            "routing_snapshot",
+            "sla_due_at",
+            "routing_legacy_review",
+            "claimed_by",
+            "claimed_at",
+            "awaiting_admin_review",
+            "completion_approved_by",
+            "completion_approved_at",
+            "internal_fulfilment_cost",
+            "dispatch_locked_at",
+            "dispatch_attempts",
+            "last_dispatch_error",
+            "refunded_at",
+            "assigned_by",
+            "assignment_accepted_at",
+            "result_verified_by",
+            "result_verified_at",
+            "result_verification_status",
+            "result_verification_notes",
+            "clarification_deadline",
+            "cancelled_at",
+            "cancelled_by",
+            "cancellation_reason"
+        ],
+        "enrolment_requests": [],
+        "verification_requests": [],
+        "identity_result_documents": [
+            "id",
+            "domain",
+            "record_id",
+            "user_id",
+            "document_source",
+            "is_provider_issued",
+            "original_name",
+            "stored_name",
+            "file_path",
+            "mime_type",
+            "file_size",
+            "sha256_hash",
+            "provider_document_ref",
+            "provider_reference",
+            "tracking_id",
+            "uploaded_by",
+            "retrieval_status",
+            "retrieval_error",
+            "retrieved_at",
+            "created_at",
+            "updated_at",
+            "version_number",
+            "is_current",
+            "supersedes_document_id",
+            "verification_status",
+            "verified_by",
+            "verified_at",
+            "verification_notes",
+            "release_status",
+            "released_at",
+            "storage_root_key",
+            "relative_path"
+        ],
+        "provider_logs": [
+            "id",
+            "provider_id",
+            "endpoint",
+            "method",
+            "status_code",
+            "request_body",
+            "response_body",
+            "latency_ms",
+            "reference",
+            "created_at"
+        ],
+        "provider_webhooks": [],
+        "provider_api_logs": []
+    },
+    "modifications": {
+        "summary": [
+            {
+                "cat": "",
+                "sk": "nin_validation",
+                "prov": "thegreendome",
+                "status": "completed",
+                "cnt": 171,
+                "has_res_doc": "0",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            },
+            {
+                "cat": "",
+                "sk": "nin_validation",
+                "prov": "thegreendome",
+                "status": "refunded",
+                "cnt": 50,
+                "has_res_doc": "0",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            },
+            {
+                "cat": "",
+                "sk": "nin_validation",
+                "prov": "thegreendome",
+                "status": "pending",
+                "cnt": 17,
+                "has_res_doc": "0",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            },
+            {
+                "cat": "",
+                "sk": "ipe_clearance",
+                "prov": "thegreendome",
+                "status": "completed",
+                "cnt": 4,
+                "has_res_doc": "0",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            },
+            {
+                "cat": "",
+                "sk": "nin_express_personalization",
+                "prov": "thegreendome",
+                "status": "pending",
+                "cnt": 2,
+                "has_res_doc": "0",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            },
+            {
+                "cat": "",
+                "sk": "nin_express_personalization",
+                "prov": "thegreendome",
+                "status": "completed",
+                "cnt": 2,
+                "has_res_doc": "0",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            },
+            {
+                "cat": "",
+                "sk": "ipe_clearance",
+                "prov": "thegreendome",
+                "status": "pending",
+                "cnt": 1,
+                "has_res_doc": "0",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            },
+            {
+                "cat": "",
+                "sk": "ipe_clearance",
+                "prov": "2sureverify",
+                "status": "refunded",
+                "cnt": 1,
+                "has_res_doc": "0",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            },
+            {
+                "cat": "",
+                "sk": "ipe_clearance",
+                "prov": "2sureverify",
+                "status": "completed",
+                "cnt": 1,
+                "has_res_doc": "0",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            },
+            {
+                "cat": "",
+                "sk": "nin_mod_dob",
+                "prov": "hambak_manual",
+                "status": "completed",
+                "cnt": 1,
+                "has_res_doc": "1",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            },
+            {
+                "cat": "",
+                "sk": "nin_mod_name",
+                "prov": "2sureverify",
+                "status": "refunded",
+                "cnt": 1,
+                "has_res_doc": "0",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            },
+            {
+                "cat": "",
+                "sk": "nin_mod_name",
+                "prov": "2sureverify",
+                "status": "completed",
+                "cnt": 1,
+                "has_res_doc": "1",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            },
+            {
+                "cat": "",
+                "sk": "nin_personalization",
+                "prov": "thegreendome",
+                "status": "completed",
+                "cnt": 1,
+                "has_res_doc": "0",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            },
+            {
+                "cat": "",
+                "sk": "nin_personalization",
+                "prov": "2sureverify",
+                "status": "refunded",
+                "cnt": 1,
+                "has_res_doc": "0",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            },
+            {
+                "cat": "",
+                "sk": "nin_personalization",
+                "prov": "hambak_manual",
+                "status": "rejected",
+                "cnt": 1,
+                "has_res_doc": "0",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            },
+            {
+                "cat": "",
+                "sk": "nin_personalization_2",
+                "prov": "thegreendome",
+                "status": "completed",
+                "cnt": 1,
+                "has_res_doc": "0",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            },
+            {
+                "cat": "",
+                "sk": "nin_validation",
+                "prov": "2sureverify",
+                "status": "completed",
+                "cnt": 1,
+                "has_res_doc": "0",
+                "has_sec_doc": 0,
+                "has_photo_doc": 0
+            }
+        ],
+        "samples": {
+            "nin_express_personalization|thegreendome|pending": [
+                {
+                    "has_res_doc": false,
+                    "has_sec_doc": false,
+                    "has_photo_doc": false,
+                    "result_source": null,
+                    "updated_at": "2026-12-28 14:50:17",
+                    "provider_response_schema": {
+                        "events": {
+                            "list_count": 7,
+                            "sample": {
+                                "payload": {
+                                    "id": "number",
+                                    "status": "string(len=11)",
+                                    "message": "string(len=71)",
+                                    "service": "string(len=23)",
+                                    "success": "bool:true",
+                                    "tracking_id": "string(len=13)"
+                                },
+                                "event_type": "string(len=14)",
+                                "recorded_at": "string(len=25)",
+                                "provider_status": "string(len=11)"
+                            }
+                        },
+                        "latest": {
+                            "id": "number",
+                            "status": "string(len=11)",
+                            "service": "string(len=23)",
+                            "success": "bool:true",
+                            "tracking_id": "string(len=13)"
+                        },
+                        "updated_at": "string(len=25)",
+                        "latest_event": "string(len=11)",
+                        "provider_status": "string(len=7)"
+                    },
+                    "result_details_schema": "null",
+                    "doc_or_url_keys": []
+                },
+                {
+                    "has_res_doc": false,
+                    "has_sec_doc": false,
+                    "has_photo_doc": false,
+                    "result_source": null,
+                    "updated_at": "2026-12-28 14:50:15",
+                    "provider_response_schema": {
+                        "events": {
+                            "list_count": 20,
+                            "sample": {
+                                "payload": {
+                                    "id": "number",
+                                    "status": "string(len=11)",
+                                    "message": "string(len=71)",
+                                    "service": "string(len=23)",
+                                    "success": "bool:true",
+                                    "tracking_id": "string(len=13)"
+                                },
+                                "event_type": "string(len=14)",
+                                "recorded_at": "string(len=25)",
+                                "provider_status": "string(len=11)"
+                            }
+                        },
+                        "latest": {
+                            "id": "number",
+                            "status": "string(len=11)",
+                            "service": "string(len=23)",
+                            "success": "bool:true",
+                            "tracking_id": "string(len=13)"
+                        },
+                        "updated_at": "string(len=25)",
+                        "latest_event": "string(len=11)",
+                        "provider_status": "string(len=7)"
+                    },
+                    "result_details_schema": "null",
+                    "doc_or_url_keys": []
+                }
+            ],
+            "ipe_clearance|thegreendome|pending": [
+                {
+                    "has_res_doc": false,
+                    "has_sec_doc": false,
+                    "has_photo_doc": false,
+                    "result_source": null,
+                    "updated_at": "2026-12-28 14:50:15",
+                    "provider_response_schema": {
+                        "events": {
+                            "list_count": 20,
+                            "sample": {
+                                "payload": {
+                                    "data": {
+                                        "response": {
+                                            "status": "[max_depth]"
+                                        },
+                                        "tracking_id": "string(len=13)"
+                                    },
+                                    "price": "number",
+                                    "status": "string(len=7)",
+                                    "message": "string(len=32)",
+                                    "reportID": "string(len=19)"
+                                },
+                                "event_type": "string(len=14)",
+                                "recorded_at": "string(len=25)",
+                                "provider_status": "string(len=10)"
+                            }
+                        },
+                        "latest": {
+                            "status": "string(len=7)",
+                            "response": "string(len=58)",
+                            "tracking_id": "string(len=13)"
+                        },
+                        "updated_at": "string(len=25)",
+                        "latest_event": "string(len=11)",
+                        "provider_status": "string(len=7)"
+                    },
+                    "result_details_schema": "null",
+                    "doc_or_url_keys": {
+                        "pr.events.0.payload.reportID": "string(len=19)"
+                    }
+                }
+            ],
+            "nin_validation|thegreendome|pending": [
+                {
+                    "has_res_doc": false,
+                    "has_sec_doc": false,
+                    "has_photo_doc": false,
+                    "result_source": null,
+                    "updated_at": "2026-12-28 14:50:14",
+                    "provider_response_schema": {
+                        "events": {
+                            "list_count": 20,
+                            "sample": {
+                                "payload": {
+                                    "data": {
+                                        "nin": "string(len=11)",
+                                        "response": {
+                                            "status": "[max_depth]"
+                                        }
+                                    },
+                                    "price": "number",
+                                    "status": "string(len=7)",
+                                    "message": "string(len=21)",
+                                    "reportID": "string(len=19)"
+                                },
+                                "event_type": "string(len=14)",
+                                "recorded_at": "string(len=25)",
+                                "provider_status": "string(len=10)"
+                            }
+                        },
+                        "latest": {
+                            "nin": "string(len=11)",
+                            "status": "string(len=7)",
+                            "response": "string(len=58)"
+                        },
+                        "updated_at": "string(len=25)",
+                        "latest_event": "string(len=11)",
+                        "provider_status": "string(len=7)"
+                    },
+                    "result_details_schema": "null",
+                    "doc_or_url_keys": {
+                        "pr.events.0.payload.reportID": "string(len=19)"
+                    }
+                },
+                {
+                    "has_res_doc": false,
+                    "has_sec_doc": false,
+                    "has_photo_doc": false,
+                    "result_source": null,
+                    "updated_at": "2026-12-28 14:50:14",
+                    "provider_response_schema": {
+                        "events": {
+                            "list_count": 20,
+                            "sample": {
+                                "payload": {
+                                    "data": {
+                                        "nin": "string(len=11)",
+                                        "response": {
+                                            "status": "[max_depth]"
+                                        }
+                                    },
+                                    "price": "number",
+                                    "status": "string(len=7)",
+                                    "message": "string(len=21)",
+                                    "reportID": "string(len=19)"
+                                },
+                                "event_type": "string(len=14)",
+                                "recorded_at": "string(len=25)",
+                                "provider_status": "string(len=10)"
+                            }
+                        },
+                        "latest": {
+                            "nin": "string(len=11)",
+                            "status": "string(len=7)",
+                            "response": "string(len=58)"
+                        },
+                        "updated_at": "string(len=25)",
+                        "latest_event": "string(len=11)",
+                        "provider_status": "string(len=7)"
+                    },
+                    "result_details_schema": "null",
+                    "doc_or_url_keys": {
+                        "pr.events.0.payload.reportID": "string(len=19)"
+                    }
+                }
+            ],
+            "nin_express_personalization|thegreendome|completed": [
+                {
+                    "has_res_doc": false,
+                    "has_sec_doc": false,
+                    "has_photo_doc": false,
+                    "result_source": null,
+                    "updated_at": "2026-12-28 13:20:14",
+                    "provider_response_schema": {
+                        "events": {
+                            "list_count": 20,
+                            "sample": {
+                                "payload": {
+                                    "id": "number",
+                                    "status": "string(len=11)",
+                                    "message": "string(len=71)",
+                                    "service": "string(len=23)",
+                                    "success": "bool:true",
+                                    "tracking_id": "string(len=13)"
+                                },
+                                "event_type": "string(len=14)",
+                                "recorded_at": "string(len=25)",
+                                "provider_status": "string(len=11)"
+                            }
+                        },
+                        "latest": {
+                            "id": "number",
+                            "data": {
+                                "nin": "string(len=11)",
+                                "photo": "string(len=47)",
+                                "gender": "empty_string",
+                                "status": "string(len=10)",
+                                "surname": "string(len=7)",
+                                "idNumber": "string(len=11)",
+                                "lastName": "string(len=7)",
+                                "birthdate": "string(len=10)",
+                                "firstName": "string(len=5)",
+                                "firstname": "string(len=5)",
+                                "middleName": "string(len=6)",
+                                "middlename": "string(len=6)",
+                                "dateOfBirth": "string(len=10)",
+                                "tracking_id": "string(len=13)",
+                                "personalization_id": "number"
+                            },
+                            "status": "string(len=10)",
+                            "service": "string(len=23)",
+                            "success": "bool:true",
+                            "tracking_id": "string(len=13)"
+                        },
+                        "updated_at": "string(len=25)",
+                        "latest_event": "string(len=11)",
+                        "provider_status": "string(len=9)"
+                    },
+                    "result_details_schema": "null",
+                    "doc_or_url_keys": {
+                        "pr.events.19.payload.data.photo": "string(len=47)",
+                        "pr.latest.data.photo": "string(len=47)"
+                    }
+                },
+                {
+                    "has_res_doc": false,
+                    "has_sec_doc": false,
+                    "has_photo_doc": false,
+                    "result_source": null,
+                    "updated_at": "2026-12-28 13:20:08",
+                    "provider_response_schema": {
+                        "events": {
+                            "list_count": 20,
+                            "sample": {
+                                "payload": {
+                                    "id": "number",
+                                    "status": "string(len=11)",
+                                    "message": "string(len=71)",
+                                    "service": "string(len=23)",
+                                    "success": "bool:true",
+                                    "tracking_id": "string(len=13)"
+                                },
+                                "event_type": "string(len=14)",
+                                "recorded_at": "string(len=25)",
+                                "provider_status": "string(len=11)"
+                            }
+                        },
+                        "latest": {
+                            "id": "number",
+                            "data": {
+                                "nin": "string(len=11)",
+                                "photo": "string(len=47)",
+                                "gender": "empty_string",
+                                "status": "string(len=10)",
+                                "surname": "string(len=9)",
+                                "idNumber": "string(len=11)",
+                                "lastName": "string(len=9)",
+                                "birthdate": "string(len=10)",
+                                "firstName": "string(len=4)",
+                                "firstname": "string(len=4)",
+                                "middleName": "string(len=8)",
+                                "middlename": "string(len=8)",
+                                "dateOfBirth": "string(len=10)",
+                                "tracking_id": "string(len=13)",
+                                "personalization_id": "number"
+                            },
+                            "status": "string(len=10)",
+                            "service": "string(len=23)",
+                            "success": "bool:true",
+                            "tracking_id": "string(len=13)"
+                        },
+                        "updated_at": "string(len=25)",
+                        "latest_event": "string(len=11)",
+                        "provider_status": "string(len=9)"
+                    },
+                    "result_details_schema": "null",
+                    "doc_or_url_keys": {
+                        "pr.events.19.payload.data.photo": "string(len=47)",
+                        "pr.latest.data.photo": "string(len=47)"
+                    }
+                }
+            ],
+            "nin_validation|thegreendome|completed": [
+                {
+                    "has_res_doc": false,
+                    "has_sec_doc": false,
+                    "has_photo_doc": false,
+                    "result_source": null,
+                    "updated_at": "2026-12-28 13:00:35",
+                    "provider_response_schema": {
+                        "events": {
+                            "list_count": 20,
+                            "sample": {
+                                "payload": {
+                                    "data": {
+                                        "nin": "string(len=11)",
+                                        "response": {
+                                            "status": "[max_depth]"
+                                        }
+                                    },
+                                    "price": "number",
+                                    "status": "string(len=7)",
+                                    "message": "string(len=21)",
+                                    "reportID": "string(len=19)"
+                                },
+                                "event_type": "string(len=14)",
+                                "recorded_at": "string(len=25)",
+                                "provider_status": "string(len=10)"
+                            }
+                        },
+                        "latest": {
+                            "dob": "string(len=10)",
+                            "nin": "string(len=11)",
+                            "name": "string(len=22)",
+                            "photo": "string(len=47)",
+                            "reply": "string(len=35)",
+                            "status": "string(len=7)",
+                            "response": "string(len=35)",
+                            "tracking_id": "string(len=13)"
+                        },
+                        "updated_at": "string(len=25)",
+                        "latest_event": "string(len=11)",
+                        "provider_status": "string(len=9)"
+                    },
+                    "result_details_schema": "null",
+                    "doc_or_url_keys": {
+                        "pr.events.0.payload.reportID": "string(len=19)",
+                        "pr.events.19.payload.photo": "string(len=47)",
+                        "pr.latest.photo": "string(len=47)"
+                    }
+                },
+                {
+                    "has_res_doc": false,
+                    "has_sec_doc": false,
+                    "has_photo_doc": false,
+                    "result_source": null,
+                    "updated_at": "2026-12-28 08:20:04",
+                    "provider_response_schema": {
+                        "events": {
+                            "list_count": 20,
+                            "sample": {
+                                "payload": {
+                                    "data": {
+                                        "nin": "string(len=11)",
+                                        "response": {
+                                            "id": "[max_depth]",
+                                            "api": "[max_depth]",
+                                            "nin": "[max_depth]",
+                                            "error": "[max_depth]",
+                                            "status": "[max_depth]",
+                                            "user_id": "[max_depth]"
+                                        }
+                                    },
+                                    "price": "number",
+                                    "status": "string(len=7)",
+                                    "message": "string(len=21)",
+                                    "reportID": "string(len=19)"
+                                },
+                                "event_type": "string(len=14)",
+                                "recorded_at": "string(len=25)",
+                                "provider_status": "string(len=3)"
+                            }
+                        },
+                        "latest": {
+                            "nin": "string(len=11)",
+                            "reply": "empty_string",
+                            "status": "string(len=7)",
+                            "response": "empty_string"
+                        },
+                        "updated_at": "string(len=25)",
+                        "latest_event": "string(len=11)",
+                        "provider_status": "string(len=9)"
+                    },
+                    "result_details_schema": "null",
+                    "doc_or_url_keys": {
+                        "pr.events.0.payload.reportID": "string(len=19)"
+                    }
+                }
+            ],
+            "ipe_clearance|thegreendome|completed": [
+                {
+                    "has_res_doc": false,
+                    "has_sec_doc": false,
+                    "has_photo_doc": false,
+                    "result_source": null,
+                    "updated_at": "2026-12-28 10:37:20",
+                    "provider_response_schema": {
+                        "events": {
+                            "list_count": 5,
+                            "sample": {
+                                "payload": {
+                                    "data": {
+                                        "response": {
+                                            "status": "[max_depth]"
+                                        },
+                                        "tracking_id": "string(len=13)"
+                                    },
+                                    "price": "number",
+                                    "status": "string(len=7)",
+                                    "message": "string(len=32)",
+                                    "reportID": "string(len=19)"
+                                },
+                                "event_type": "string(len=14)",
+                                "recorded_at": "string(len=25)",
+                                "provider_status": "string(len=10)"
+                            }
+                        },
+                        "latest": {
+                            "dob": "string(len=10)",
+                            "nin": "string(len=11)",
+                            "name": "string(len=17)",
+                            "status": "string(len=7)",
+                            "response": "string(len=15)",
+                            "tracking_id": "string(len=13)",
+                            "new_tracking_id": "string(len=15)"
+                        },
+                        "updated_at": "string(len=25)",
+                        "latest_event": "string(len=11)",
+                        "provider_status": "string(len=9)"
+                    },
+                    "result_details_schema": "null",
+                    "doc_or_url_keys": {
+                        "pr.events.0.payload.reportID": "string(len=19)"
+                    }
+                },
+                {
+                    "has_res_doc": false,
+                    "has_sec_doc": false,
+                    "has_photo_doc": false,
+                    "result_source": null,
+                    "updated_at": "2026-12-27 02:40:44",
+                    "provider_response_schema": {
+                        "events": {
+                            "list_count": 12,
+                            "sample": {
+                                "payload": {
+                                    "data": {
+                                        "response": {
+                                            "status": "[max_depth]"
+                                        },
+                                        "tracking_id": "string(len=13)"
+                                    },
+                                    "price": "number",
+                                    "status": "string(len=7)",
+                                    "message": "string(len=32)",
+                                    "reportID": "string(len=19)"
+                                },
+                                "event_type": "string(len=14)",
+                                "recorded_at": "string(len=25)",
+                                "provider_status": "string(len=10)"
+                            }
+                        },
+                        "latest": {
+                            "dob": "string(len=10)",
+                            "nin": "string(len=11)",
+                            "name": "string(len=12)",
+                            "status": "string(len=7)",
+                            "response": "string(len=15)",
+                            "tracking_id": "string(len=13)",
+                            "new_tracking_id": "string(len=15)"
+                        },
+                        "updated_at": "string(len=25)",
+                        "latest_event": "string(len=11)",
+                        "provider_status": "string(len=9)"
+                    },
+                    "result_details_schema": "null",
+                    "doc_or_url_keys": {
+                        "pr.events.0.payload.reportID": "string(len=19)"
+                    }
+                }
+            ],
+            "nin_personalization|thegreendome|completed": [
+                {
+                    "has_res_doc": false,
+                    "has_sec_doc": false,
+                    "has_photo_doc": false,
+                    "result_source": null,
+                    "updated_at": "2026-12-28 10:00:02",
+                    "provider_response_schema": {
+                        "events": {
+                            "list_count": 3,
+                            "sample": {
+                                "payload": {
+                                    "id": "number",
+                                    "status": "string(len=11)",
+                                    "message": "string(len=69)",
+                                    "success": "bool:true",
+                                    "tracking_id": "string(len=13)",
+                                    "_failover_trace": {
+                                        "list_count": 1,
+                                        "sample": {
+                                            "reason": "[max_depth]",
+                                            "to_provider": "[max_depth]",
+                                            "from_provider": "[max_depth]"
+                                        }
+                                    }
+                                },
+                                "event_type": "string(len=14)",
+                                "recorded_at": "string(len=25)",
+                                "provider_status": "string(len=11)"
+                            }
+                        },
+                        "latest": {
+                            "id": "number",
+                            "data": {
+                                "photo": "string(len=47)",
+                                "gender": "empty_string",
+                                "idNumber": "string(len=11)",
+                                "lastName": "string(len=8)",
+                                "firstName": "string(len=4)",
+                                "middleName": "empty_string",
+                                "dateOfBirth": "string(len=10)",
+                                "tracking_id": "string(len=13)"
+                            },
+                            "status": "string(len=10)",
+                            "service": "string(len=15)",
+                            "success": "bool:true",
+                            "tracking_id": "string(len=13)"
+                        },
+                        "updated_at": "string(len=25)",
+                        "latest_event": "string(len=11)",
+                        "provider_status": "string(len=9)"
+                    },
+                    "result_details_schema": "null",
+                    "doc_or_url_keys": {
+                        "pr.events.2.payload.data.photo": "string(len=47)",
+                        "pr.latest.data.photo": "string(len=47)"
+                    }
+                }
+            ],
+            "ipe_clearance|2sureverify|completed": [
+                {
+                    "has_res_doc": false,
+                    "has_sec_doc": false,
+                    "has_photo_doc": false,
+                    "result_source": null,
+                    "updated_at": "2026-12-28 09:55:22",
+                    "provider_response_schema": {
+                        "events": {
+                            "list_count": 2,
+                            "sample": {
+                                "payload": {
+                                    "data": {
+                                        "status": "string(len=7)",
+                                        "check_status": "string(len=59)",
+                                        "balance_after": "string(len=7)",
+                                        "amount_charged": "string(len=7)",
+                                        "balance_before": "string(len=7)"
+                                    },
+                                    "message": "string(len=76)",
+                                    "pending": "bool:true",
+                                    "success": "bool:true",
+                                    "reference": "string(len=30)",
+                                    "transaction_id": "string(len=30)"
+                                },
+                                "event_type": "string(len=14)",
+                                "recorded_at": "string(len=25)",
+                                "provider_status": "string(len=7)"
+                            }
+                        },
+                        "latest": {
+                            "code": "number",
+                            "data": {
+                                "note": "string(len=32)",
+                                "new_nin": "string(len=11)",
+                                "old_tracking_id": "string(len=15)"
+                            },
+                            "price": "number",
+                            "status": "string(len=7)",
+                            "message": "string(len=84)",
+                            "request": {
+                                "sub_type": "string(len=12)",
+                                "ticket_id": "string(len=15)"
+                            },
+                            "service": "string(len=13)",
+                            "success": "bool:true",
+                            "is_final": "bool:true",
+                            "refunded": "bool:false",
+                            "sub_type": "string(len=12)",
+                            "reference": "string(len=30)",
+                            "admin_note": "string(len=32)",
+                            "created_at": "string(len=19)",
+                            "updated_at": "string(len=19)",
+                            "service_name": "string(len=13)",
+                            "transaction_id": "string(len=30)",
+                            "refunded_amount": "number",
+                            "provider_refunded": "bool:false",
+                            "provider_transaction_id": "string(len=30)",
+                            "provider_refunded_amount": "number"
+                        },
+                        "updated_at": "string(len=25)",
+                        "latest_event": "string(len=11)",
+                        "provider_status": "string(len=7)"
+                    },
+                    "result_details_schema": "null",
+                    "doc_or_url_keys": []
+                }
+            ],
+            "nin_validation|thegreendome|refunded": [
+                {
+                    "has_res_doc": false,
+                    "has_sec_doc": false,
+                    "has_photo_doc": false,
+                    "result_source": null,
+                    "updated_at": "2026-12-28 09:04:32",
+                    "provider_response_schema": "null",
+                    "result_details_schema": "null",
+                    "doc_or_url_keys": []
+                },
+                {
+                    "has_res_doc": false,
+                    "has_sec_doc": false,
+                    "has_photo_doc": false,
+                    "result_source": null,
+                    "updated_at": "2026-12-28 08:14:53",
+                    "provider_response_schema": {
+                        "events": {
+                            "list_count": 1,
+                            "sample": {
+                                "payload": {
+                                    "nin": "string(len=11)",
+                                    "status": "string(len=5)",
+                                    "response": "string(len=57)"
+                                },
+                                "event_type": "string(len=21)",
+                                "recorded_at": "string(len=25)",
+                                "provider_status": "string(len=9)"
+                            }
+                        },
+                        "latest": {
+                            "nin": "string(len=11)",
+                            "status": "string(len=5)",
+                            "response": "string(len=57)"
+                        },
+                        "updated_at": "string(len=25)",
+                        "latest_event": "string(len=21)",
+                        "provider_status": "string(len=9)"
+                    },
+                    "result_details_schema": "null",
+                    "doc_or_url_keys": []
+                }
+            ],
+            "nin_personalization_2|thegreendome|completed": [
+                {
+                    "has_res_doc": false,
+                    "has_sec_doc": false,
+                    "has_photo_doc": false,
+                    "result_source": null,
+                    "updated_at": "2026-12-26 11:12:10",
+                    "provider_response_schema": {
+                        "events": {
+                            "list_count": 8,
+                            "sample": {
+                                "payload": {
+                                    "id": "number",
+                                    "status": "string(len=11)",
+                                    "message": "string(len=69)",
+                                    "success": "bool:true",
+                                    "tracking_id": "string(len=13)"
+                                },
+                                "event_type": "string(len=14)",
+                                "recorded_at": "string(len=25)",
+                                "provider_status": "string(len=11)"
+                            }
+                        },
+                        "latest": {
+                            "id": "number",
+                            "data": {
+                                "photo": "string(len=47)",
+                                "gender": "empty_string",
+                                "idNumber": "string(len=11)",
+                                "lastName": "string(len=8)",
+                                "firstName": "string(len=4)",
+                                "middleName": "empty_string",
+                                "dateOfBirth": "string(len=10)",
+                                "tracking_id": "string(len=13)"
+                            },
+                            "status": "string(len=10)",
+                            "service": "string(len=15)",
+                            "success": "bool:true",
+                            "tracking_id": "string(len=13)"
+                        },
+                        "updated_at": "string(len=25)",
+                        "latest_event": "string(len=11)",
+                        "provider_status": "string(len=9)"
+                    },
+                    "result_details_schema": "null",
+                    "doc_or_url_keys": {
+                        "pr.events.7.payload.data.photo": "string(len=47)",
+                        "pr.latest.data.photo": "string(len=47)"
+                    }
+                }
+            ]
+        }
+    },
+    "enrolments": [],
+    "verifications": [],
+    "result_docs": {
+        "summary": [
+            {
+                "domain": "modification",
+                "prov": "",
+                "kind": "",
+                "mime_type": "image/jpeg",
+                "retrieval_status": "ready",
+                "cnt": 147
+            },
+            {
+                "domain": "verification",
+                "prov": "",
+                "kind": "",
+                "mime_type": "application/pdf",
+                "retrieval_status": "ready",
+                "cnt": 31
+            },
+            {
+                "domain": "modification",
+                "prov": "",
+                "kind": "",
+                "mime_type": "image/png",
+                "retrieval_status": "ready",
+                "cnt": 2
+            }
+        ]
+    },
+    "provider_logs": {
+        "provider_logs_thegreendome": {
+            "POST /personalization/personalization_check.php [200]": {
+                "count": 23,
+                "latest_at": "2026-12-28 14:51:50",
+                "schemas": [
+                    {
+                        "success": "bool:true",
+                        "id": "number",
+                        "tracking_id": "string(len=20)",
+                        "service": "string(len=23)",
+                        "status": "string(len=10)",
+                        "data": {
+                            "firstName": "string(len=8)",
+                            "middleName": "string(len=8)",
+                            "lastName": "string(len=8)",
+                            "dateOfBirth": "string(len=10)",
+                            "gender": "empty_string",
+                            "idNumber": "string(len=11)",
+                            "tracking_id": "string(len=20)",
+                            "photo": "string(len=25)",
+                            "nin": "string(len=20)",
+                            "status": "string(len=10)",
+                            "personalization_id": "number",
+                            "firstname": "string(len=8)",
+                            "surname": "string(len=8)",
+                            "middlename": "string(len=8)",
+                            "birthdate": "string(len=8)"
+                        }
+                    },
+                    {
+                        "success": "bool:true",
+                        "id": "number",
+                        "tracking_id": "string(len=20)",
+                        "service": "string(len=23)",
+                        "status": "string(len=11)"
+                    }
+                ],
+                "doc_hits": {
+                    "data.photo": "string(len=25)"
+                }
+            },
+            "POST /ipe/ipe-webhook.php [200]": {
+                "count": 23,
+                "latest_at": "2026-12-28 14:50:15",
+                "schemas": [
+                    {
+                        "tracking_id": "string(len=20)",
+                        "response": "string(len=58)",
+                        "status": "string(len=7)"
+                    }
+                ],
+                "doc_hits": []
+            },
+            "POST /validation/check.php [200]": {
+                "count": 238,
+                "latest_at": "2026-12-28 14:50:14",
+                "schemas": [
+                    {
+                        "nin": "string(len=20)",
+                        "response": "string(len=58)",
+                        "status": "string(len=7)"
+                    },
+                    {
+                        "nin": "string(len=20)",
+                        "response": "string(len=57)",
+                        "status": "string(len=5)"
+                    },
+                    {
+                        "nin": "string(len=20)",
+                        "response": "string(len=35)",
+                        "status": "string(len=7)",
+                        "name": "string(len=8)",
+                        "dob": "string(len=8)",
+                        "tracking_id": "string(len=20)",
+                        "photo": "string(len=25)",
+                        "reply": "string(len=35)"
+                    }
+                ],
+                "doc_hits": {
+                    "photo": "string(len=25)"
+                }
+            },
+            "GET /user/ [200]": {
+                "count": 12,
+                "latest_at": "2026-12-28 14:46:30",
+                "schemas": [
+                    {
+                        "status": "string(len=7)",
+                        "message": "string(len=30)",
+                        "data": {
+                            "name": "string(len=8)",
+                            "first_name": "string(len=8)",
+                            "last_name": "string(len=8)",
+                            "email": "string(len=15)",
+                            "balance": "number",
+                            "formatted_balance": "string(len=11)",
+                            "currency": "string(len=3)",
+                            "role": "string(len=3)",
+                            "can_verify": "bool:true",
+                            "verified_account": "bool:true",
+                            "features": {
+                                "list_count": 2,
+                                "sample": "string(len=10)"
+                            }
+                        }
+                    }
+                ],
+                "doc_hits": []
+            },
+            "POST /expresspersonalization/ [200]": {
+                "count": 1,
+                "latest_at": "2026-12-28 14:12:40",
+                "schemas": [
+                    {
+                        "success": "bool:true",
+                        "id": "number",
+                        "tracking_id": "string(len=20)",
+                        "service": "string(len=23)",
+                        "status": "string(len=11)",
+                        "message": "string(len=71)"
+                    }
+                ],
+                "doc_hits": []
+            },
+            "POST /validation/ [200]": {
+                "count": 2,
+                "latest_at": "2026-12-28 13:30:21",
+                "schemas": [
+                    {
+                        "status": "string(len=7)",
+                        "message": "string(len=21)",
+                        "reportID": "string(len=19)",
+                        "price": "number",
+                        "data": {
+                            "nin": "string(len=20)",
+                            "response": {
+                                "status": "string(len=10)"
+                            }
+                        }
+                    }
+                ],
+                "doc_hits": {
+                    "reportID": "string(len=19)"
+                }
+            },
+            "POST /personalization/personalization_check.php [503]": {
+                "count": 1,
+                "latest_at": "2026-12-28 13:10:07",
+                "schemas": [
+                    {
+                        "success": "bool:false",
+                        "status": "string(len=5)",
+                        "message": "string(len=85)"
+                    }
+                ],
+                "doc_hits": []
+            }
+        },
+        "provider_logs_endpoints": [
+            {
+                "prov": "thegreendome",
+                "ep": "/personalization/personalization_check.php",
+                "cnt": 205,
+                "last_at": "2026-12-28 14:51:50"
+            },
+            {
+                "prov": "thegreendome",
+                "ep": "/ipe/ipe-webhook.php",
+                "cnt": 175,
+                "last_at": "2026-12-28 14:50:15"
+            },
+            {
+                "prov": "thegreendome",
+                "ep": "/validation/check.php",
+                "cnt": 2050,
+                "last_at": "2026-12-28 14:50:14"
+            },
+            {
+                "prov": "thegreendome",
+                "ep": "/user/",
+                "cnt": 63,
+                "last_at": "2026-12-28 14:46:30"
+            },
+            {
+                "prov": "thegreendome",
+                "ep": "/expresspersonalization/",
+                "cnt": 4,
+                "last_at": "2026-12-28 14:12:40"
+            },
+            {
+                "prov": "thegreendome",
+                "ep": "/validation/",
+                "cnt": 236,
+                "last_at": "2026-12-28 13:30:21"
+            },
+            {
+                "prov": "paystack",
+                "ep": "/dedicated_account/assign",
+                "cnt": 9,
+                "last_at": "2026-12-28 12:10:35"
+            },
+            {
+                "prov": "paystack",
+                "ep": "/customer/CUS_ub2enkb9key1984",
+                "cnt": 1,
+                "last_at": "2026-12-28 12:10:34"
+            },
+            {
+                "prov": "paystack",
+                "ep": "/dedicated_account?customer=429574293&active=true",
+                "cnt": 1,
+                "last_at": "2026-12-28 12:10:34"
+            },
+            {
+                "prov": "paystack",
+                "ep": "/dedicated_account/available_providers",
+                "cnt": 108,
+                "last_at": "2026-12-28 12:10:34"
+            },
+            {
+                "prov": "paystack",
+                "ep": "/customer",
+                "cnt": 11,
+                "last_at": "2026-12-28 12:10:34"
+            },
+            {
+                "prov": "2sureverify",
+                "ep": "/api/v1/nin_v1.php",
+                "cnt": 54,
+                "last_at": "2026-12-28 12:10:32"
+            },
+            {
+                "prov": "ulamadata",
+                "ep": "/api/get-recharge-pins",
+                "cnt": 184,
+                "last_at": "2026-12-28 11:05:50"
+            },
+            {
+                "prov": "thegreendome",
+                "ep": "/ipe/",
+                "cnt": 5,
+                "last_at": "2026-12-28 10:04:46"
+            },
+            {
+                "prov": "2sureverify",
+                "ep": "/api/v1/ipe_status.php?reference=IPE_CL-A552C4596C58-1798209288",
+                "cnt": 3,
+                "last_at": "2026-12-28 09:55:22"
+            },
+            {
+                "prov": "2sureverify",
+                "ep": "/api/v1/services.php",
+                "cnt": 81,
+                "last_at": "2026-12-27 17:26:17"
+            },
+            {
+                "prov": "ulamadata",
+                "ep": "/api/data",
+                "cnt": 53,
+                "last_at": "2026-12-27 10:01:42"
+            },
+            {
+                "prov": "ulamadata",
+                "ep": "/api/airtime",
+                "cnt": 42,
+                "last_at": "2026-12-26 17:55:28"
+            },
+            {
+                "prov": "paystack",
+                "ep": "/dedicated_account?customer=429134313&active=true",
+                "cnt": 1,
+                "last_at": "2026-12-26 15:36:36"
+            },
+            {
+                "prov": "paystack",
+                "ep": "/customer/CUS_eur28opol7ew5pf",
+                "cnt": 1,
+                "last_at": "2026-12-26 15:36:35"
+            },
+            {
+                "prov": "2sureverify",
+                "ep": "/api/v1/bvn_v1.php",
+                "cnt": 20,
+                "last_at": "2026-12-26 15:35:54"
+            },
+            {
+                "prov": "veripine",
+                "ep": "/balance",
+                "cnt": 51,
+                "last_at": "2026-12-26 15:08:31"
+            },
+            {
+                "prov": "paystack",
+                "ep": "/transaction?perPage=50&page=1&status=success",
+                "cnt": 2,
+                "last_at": "2026-12-26 14:51:57"
+            },
+            {
+                "prov": "2sureverify",
+                "ep": "/api/v1/ipe_status.php?reference=IPE_CL-95CCD5F43CE8-1797633215",
+                "cnt": 4,
+                "last_at": "2026-12-26 11:55:24"
+            },
+            {
+                "prov": "paystack",
+                "ep": "/transaction/verify",
+                "cnt": 145,
+                "last_at": "2026-12-26 11:18:28"
+            },
+            {
+                "prov": "ulamadata",
+                "ep": "/api/cable/cable-validation?iuc=08128370641&cable=2",
+                "cnt": 1,
+                "last_at": "2026-12-26 11:15:36"
+            },
+            {
+                "prov": "2sureverify",
+                "ep": "/api/v1/phone_v1.php",
+                "cnt": 6,
+                "last_at": "2026-12-26 11:13:51"
+            },
+            {
+                "prov": "paystack",
+                "ep": "/transaction/initialize",
+                "cnt": 79,
+                "last_at": "2026-12-26 10:22:00"
+            },
+            {
+                "prov": "2sureverify",
+                "ep": "/api/v1/ipe_clearance.php",
+                "cnt": 2,
+                "last_at": "2026-12-25 14:34:48"
+            },
+            {
+                "prov": "ulamadata",
+                "ep": "/api/user",
+                "cnt": 19,
+                "last_at": "2026-12-25 13:26:56"
+            },
+            {
+                "prov": "vtpass",
+                "ep": "/balance",
+                "cnt": 15,
+                "last_at": "2026-12-25 13:26:56"
+            },
+            {
+                "prov": "vtpass",
+                "ep": "/service-variations?serviceID=dstv",
+                "cnt": 7,
+                "last_at": "2026-12-25 12:42:14"
+            },
+            {
+                "prov": "vtpass",
+                "ep": "/service-variations?serviceID=mtn-data",
+                "cnt": 7,
+                "last_at": "2026-12-25 12:42:13"
+            },
+            {
+                "prov": "ulamadata",
+                "ep": "/api/get-cable",
+                "cnt": 10,
+                "last_at": "2026-12-25 12:42:13"
+            },
+            {
+                "prov": "ulamadata",
+                "ep": "/api/get-exam",
+                "cnt": 12,
+                "last_at": "2026-12-25 12:42:13"
+            },
+            {
+                "prov": "ulamadata",
+                "ep": "/api/data_plans",
+                "cnt": 90,
+                "last_at": "2026-12-25 12:42:12"
+            },
+            {
+                "prov": "2sureverify",
+                "ep": "/api/v1/bvn_enrollment_banks.php",
+                "cnt": 6,
+                "last_at": "2026-12-25 12:42:07"
+            },
+            {
+                "prov": "2sureverify",
+                "ep": "/api/v1/bvn_modification_banks.php",
+                "cnt": 40,
+                "last_at": "2026-12-25 12:42:07"
+            },
+            {
+                "prov": "2sureverify",
+                "ep": "/api/v1/balance.php",
+                "cnt": 3,
+                "last_at": "2026-12-25 12:17:49"
+            },
+            {
+                "prov": "2sureverify",
+                "ep": "/api/v1/webhook.php",
+                "cnt": 1,
+                "last_at": "2026-12-25 12:09:16"
+            },
+            {
+                "prov": "2sureverify",
+                "ep": "/api/v1/nin_v2.php",
+                "cnt": 10,
+                "last_at": "2026-12-25 05:12:11"
+            },
+            {
+                "prov": "thegreendome",
+                "ep": "/nin/",
+                "cnt": 8,
+                "last_at": "2026-12-25 05:01:20"
+            },
+            {
+                "prov": "ulamadata",
+                "ep": "/api/transaction/HT_DAT_FF5F89639CBA",
+                "cnt": 1,
+                "last_at": "2026-12-24 17:43:08"
+            },
+            {
+                "prov": "ulamadata",
+                "ep": "/api/transaction/HT_DAT_F95A691B3B7E",
+                "cnt": 1,
+                "last_at": "2026-12-24 17:40:54"
+            },
+            {
+                "prov": "ulamadata",
+                "ep": "/api/transaction/HT_DAT_04FD93FFC4C3",
+                "cnt": 1,
+                "last_at": "2026-12-24 14:18:34"
+            },
+            {
+                "prov": "ulamadata",
+                "ep": "/api/transaction/HT_DAT_96727DF6D3B2",
+                "cnt": 1,
+                "last_at": "2026-12-24 14:02:23"
+            },
+            {
+                "prov": "ulamadata",
+                "ep": "/api/transaction/DATA_1aa0beb91cf94855a118d8ffa5cc6cf2",
+                "cnt": 1,
+                "last_at": "2026-12-24 13:46:15"
+            },
+            {
+                "prov": "ulamadata",
+                "ep": "/api/transaction/HT_DAT_C39384EB3405",
+                "cnt": 1,
+                "last_at": "2026-12-24 13:43:18"
+            },
+            {
+                "prov": "2sureverify",
+                "ep": "/api/v1/demo_v3.php",
+                "cnt": 22,
+                "last_at": "2026-12-24 11:34:51"
+            },
+            {
+                "prov": "2sureverify",
+                "ep": "/api/v1/demo_v2.php",
+                "cnt": 17,
+                "last_at": "2026-12-24 11:34:49"
+            }
+        ]
+    },
+    "service_catalogue": [
+        {
+            "service_key": "cac_business",
+            "cat": "additional_services",
+            "name": "CAC Business Name Registration",
+            "provider_id": "hambak_manual",
+            "fulfilment_mode": "internal_manual",
+            "endpoint": "/api/v1/cac_business.php",
+            "is_active": 1
+        },
+        {
+            "service_key": "cac_company",
+            "cat": "additional_services",
+            "name": "CAC Company Registration",
+            "provider_id": "hambak_manual",
+            "fulfilment_mode": "internal_manual",
+            "endpoint": "/api/v1/cac_company.php",
+            "is_active": 1
+        },
+        {
+            "service_key": "ipe_clearance",
+            "cat": "additional_services",
+            "name": "IPE Clearance (Tracking Clearance)",
+            "provider_id": "thegreendome",
+            "fulfilment_mode": "provider_async",
+            "endpoint": "/ipe/",
+            "is_active": 1
+        },
+        {
+            "service_key": "modification_clearance",
+            "cat": "additional_services",
+            "name": "Self-MOD IPE (Modification Clearance)",
+            "provider_id": "2sureverify",
+            "fulfilment_mode": "provider_async",
+            "endpoint": "/api/v1/modification_clearance.php",
+            "is_active": 1
+        },
+        {
+            "service_key": "newspaper",
+            "cat": "additional_services",
+            "name": "Online Newspaper Publication (Name Change)",
+            "provider_id": "2sureverify",
+            "fulfilment_mode": "provider_async",
+            "endpoint": "/api/v1/newspaper.php",
+            "is_active": 0
+        },
+        {
+            "service_key": "newspaper_physical",
+            "cat": "additional_services",
+            "name": "Physical Newspaper Publication (Name Change)",
+            "provider_id": "2sureverify",
+            "fulfilment_mode": "provider_async",
+            "endpoint": "/api/v1/newspaper_physical.php",
+            "is_active": 0
+        },
+        {
+            "service_key": "nin_delinking",
+            "cat": "additional_services",
+            "name": "NIN Delinking / Email Retrieval",
+            "provider_id": "2sureverify",
+            "fulfilment_mode": "provider_async",
+            "endpoint": "/api/v1/delinking.php",
+            "is_active": 1
+        },
+        {
+            "service_key": "nin_express_personalization",
+            "cat": "additional_services",
+            "name": "NIN Personalisation (Express)",
+            "provider_id": "thegreendome",
+            "fulfilment_mode": "provider_async",
+            "endpoint": "/expresspersonalization/",
+            "is_active": 1
+        },
+        {
+            "service_key": "nin_personalization",
+            "cat": "additional_services",
+            "name": "NIN Personalisation (Standard)",
+            "provider_id": "thegreendome",
+            "fulfilment_mode": "provider_async",
+            "endpoint": "/personalization/",
+            "is_active": 1
+        },
+        {
+            "service_key": "nin_personalization_2",
+            "cat": "additional_services",
+            "name": "NIN Personalisation V2",
+            "provider_id": "thegreendome",
+            "fulfilment_mode": "provider_async",
+            "endpoint": "/personalization/",
+            "is_active": 1
+        },
+        {
+            "service_key": "nin_validation",
+            "cat": "additional_services",
+            "name": "NIN Validation & Synchronisation",
+            "provider_id": "thegreendome",
+            "fulfilment_mode": "provider_async",
+            "endpoint": "/validation/",
+            "is_active": 1
+        },
+        {
+            "service_key": "npc_attestation",
+            "cat": "additional_services",
+            "name": "NPC Birth Attestation Certificate",
+            "provider_id": "hambak_manual",
+            "fulfilment_mode": "internal_manual",
+            "endpoint": "/api/v1/npc_attestation.php",
+            "is_active": 1
+        },
+        {
+            "service_key": "tin_registration",
+            "cat": "additional_services",
+            "name": "TIN Registration",
+            "provider_id": "2sureverify",
+            "fulfilment_mode": "provider_async",
+            "endpoint": "/api/v1/tin_registration.php",
+            "is_active": 0
+        },
+        {
+            "service_key": "bvn_enroll_adult",
+            "cat": "enrolment",
+            "name": "NIN Enrolment (Adult)",
+            "provider_id": "2sureverify",
+            "fulfilment_mode": "provider_async",
+            "endpoint": "/api/v1/bvn_enroll_adult.php",
+            "is_active": 1
+        },
+        {
+            "service_key": "bvn_enroll_child",
+            "cat": "enrolment",
+            "name": "NIN Enrolment (Child)",
+            "provider_id": "2sureverify",
+            "fulfilment_mode": "provider_async",
+            "endpoint": "/api/v1/bvn_enroll_child.php",
+            "is_active": 1
+        }
+    ],
+    "tgd_config": {
+        "base_url": "https://thegreendome.com.ng/api",
+        "has_key": true
+    },
+    "tgd_services_api": {
+        "http_code": 200,
+        "schema": {
+            "status": "string(len=7)",
+            "documentation": "url(https://thegreendome.com.ng/api/docs/)",
+            "services": {
+                "list_count": 9,
+                "sample": {
+                    "service": "string(len=3)",
+                    "name": "string(len=16)",
+                    "available": "bool:true",
+                    "price": "number",
+                    "currency": "string(len=3)",
+                    "method": "string(len=4)",
+                    "url": "url(https://thegreendome.com.ng/api/nin/)",
+                    "fields": {
+                        "list_count": 1,
+                        "sample": {
+                            "name": "string(len=6)",
+                            "label": "string(len=3)",
+                            "type": "string(len=4)",
+                            "required": "bool:true",
+                            "pattern": "string(len=11)",
+                            "example": "string(len=11)"
+                        }
+                    },
+                    "no_record_price": "number"
+                }
+            }
+        },
+        "data": {
+            "status": "success",
+            "documentation": "https://thegreendome.com.ng/api/docs/",
+            "services": [
+                {
+                    "service": "nin",
+                    "name": "NIN Verification",
+                    "available": true,
+                    "price": 90,
+                    "currency": "NGN",
+                    "method": "POST",
+                    "url": "https://thegreendome.com.ng/api/nin/",
+                    "fields": [
+                        {
+                            "name": "number",
+                            "label": "NIN",
+                            "type": "text",
+                            "required": true,
+                            "pattern": "^[0-9]{11}$",
+                            "example": "12345678901"
+                        }
+                    ],
+                    "no_record_price": 90
+                },
+                {
+                    "service": "phone",
+                    "name": "NIN by Phone Number",
+                    "available": true,
+                    "price": 90,
+                    "currency": "NGN",
+                    "method": "POST",
+                    "url": "https://thegreendome.com.ng/api/phone/",
+                    "fields": [
+                        {
+                            "name": "number",
+                            "label": "Phone number",
+                            "type": "text",
+                            "required": true,
+                            "pattern": "^0[7-9][01][0-9]{8}$",
+                            "example": "08012345678"
+                        }
+                    ],
+                    "no_record_price": 0
+                },
+                {
+                    "service": "demo",
+                    "name": "NIN by Demographic",
+                    "available": true,
+                    "price": 90,
+                    "currency": "NGN",
+                    "method": "POST",
+                    "url": "https://thegreendome.com.ng/api/demographic/",
+                    "fields": [
+                        {
+                            "name": "firstName",
+                            "label": "First name",
+                            "type": "text",
+                            "required": true,
+                            "pattern": "^.{2,}$",
+                            "example": "Ada"
+                        },
+                        {
+                            "name": "lastName",
+                            "label": "Last name",
+                            "type": "text",
+                            "required": true,
+                            "pattern": "^.{2,}$",
+                            "example": "Obi"
+                        },
+                        {
+                            "name": "gender",
+                            "label": "Gender",
+                            "type": "select",
+                            "required": true,
+                            "options": [
+                                "M",
+                                "F"
+                            ],
+                            "example": "F"
+                        },
+                        {
+                            "name": "dob",
+                            "label": "Date of birth (DD-MM-YYYY)",
+                            "type": "text",
+                            "required": true,
+                            "pattern": "^[0-9]{2}[-/][0-9]{2}[-/][0-9]{4}$",
+                            "example": "31-12-1995"
+                        }
+                    ],
+                    "no_record_price": 90
+                },
+                {
+                    "service": "bvn",
+                    "name": "BVN Verification",
+                    "available": true,
+                    "price": 55,
+                    "currency": "NGN",
+                    "method": "POST",
+                    "url": "https://thegreendome.com.ng/api/bvn/",
+                    "fields": [
+                        {
+                            "name": "number",
+                            "label": "BVN",
+                            "type": "text",
+                            "required": true,
+                            "pattern": "^[0-9]{11}$",
+                            "example": "22123456789"
+                        }
+                    ],
+                    "no_record_price": 0
+                },
+                {
+                    "service": "bvn_full",
+                    "name": "BVN Full Details",
+                    "available": true,
+                    "price": 65,
+                    "currency": "NGN",
+                    "method": "POST",
+                    "url": "https://thegreendome.com.ng/api/bvnfull/",
+                    "fields": [
+                        {
+                            "name": "number",
+                            "label": "BVN",
+                            "type": "text",
+                            "required": true,
+                            "pattern": "^[0-9]{11}$",
+                            "example": "22123456789"
+                        }
+                    ],
+                    "no_record_price": 65
+                },
+                {
+                    "service": "personalization",
+                    "name": "Personalization",
+                    "available": true,
+                    "price": 140,
+                    "currency": "NGN",
+                    "method": "POST",
+                    "url": "https://thegreendome.com.ng/api/personalization/",
+                    "fields": [
+                        {
+                            "name": "tracking_id",
+                            "label": "Tracking ID",
+                            "type": "text",
+                            "required": true,
+                            "pattern": "^[A-Za-z0-9_-]{5,60}$",
+                            "example": "S7Y0ABCDEF12345"
+                        }
+                    ],
+                    "check_url": "https://thegreendome.com.ng/api/personalization/personalization_check.php"
+                },
+                {
+                    "service": "express_personalization",
+                    "name": "Express Personalization",
+                    "available": true,
+                    "price": 295,
+                    "currency": "NGN",
+                    "method": "POST",
+                    "url": "https://thegreendome.com.ng/api/expresspersonalization/",
+                    "fields": [
+                        {
+                            "name": "tracking_id",
+                            "label": "Tracking ID",
+                            "type": "text",
+                            "required": true,
+                            "pattern": "^[A-Za-z0-9_-]{5,60}$",
+                            "example": "S7Y0ABCDEF12345"
+                        }
+                    ],
+                    "check_url": "https://thegreendome.com.ng/api/personalization/personalization_check.php"
+                },
+                {
+                    "service": "ipe",
+                    "name": "IPE Clearance",
+                    "available": true,
+                    "price": 295,
+                    "currency": "NGN",
+                    "method": "POST",
+                    "url": "https://thegreendome.com.ng/api/ipe/",
+                    "fields": [
+                        {
+                            "name": "tracking_id",
+                            "label": "Tracking ID",
+                            "type": "text",
+                            "required": true,
+                            "pattern": "^[A-Za-z0-9_-]{5,60}$",
+                            "example": "S7Y0ABCDEF12345"
+                        }
+                    ],
+                    "check_url": "https://thegreendome.com.ng/api/ipe/ipe-webhook.php"
+                },
+                {
+                    "service": "validation",
+                    "name": "NIN Validation",
+                    "available": true,
+                    "price": 350,
+                    "currency": "NGN",
+                    "method": "POST",
+                    "url": "https://thegreendome.com.ng/api/validation/",
+                    "fields": [
+                        {
+                            "name": "nin",
+                            "label": "NIN",
+                            "type": "text",
+                            "required": true,
+                            "pattern": "^[0-9]{11}$",
+                            "example": "12345678901"
+                        }
+                    ],
+                    "check_url": "https://thegreendome.com.ng/api/validation/check.php"
+                }
+            ]
+        }
+    }
+}

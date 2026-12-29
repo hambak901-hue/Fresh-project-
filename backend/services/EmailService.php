@@ -460,6 +460,44 @@ class EmailService
         array $meta = []
     ): array {
         $toEmail = trim($toEmail);
+        $isSystemEmail = !empty($meta['is_system']) || !empty($meta['is_otp']);
+        if (!$isSystemEmail && $toEmail !== '' && filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
+            try {
+                $conn = $this->db->getConnection();
+                $stmt = $conn->prepare(
+                    'SELECT up.notification_preferences
+                     FROM users u
+                     LEFT JOIN user_profiles up ON up.user_id = u.id
+                     WHERE LOWER(u.email) = :email
+                     LIMIT 1'
+                );
+                $stmt->execute(['email' => strtolower($toEmail)]);
+                $prefRow = $stmt->fetch(PDO::FETCH_ASSOC);
+                if ($prefRow && !empty($prefRow['notification_preferences'])) {
+                    $prefs = is_array($prefRow['notification_preferences'])
+                        ? $prefRow['notification_preferences']
+                        : json_decode((string)$prefRow['notification_preferences'], true);
+                    if (is_array($prefs)) {
+                        foreach (['email_notifications', 'email_alerts'] as $prefKey) {
+                            if (array_key_exists($prefKey, $prefs)) {
+                                $v = $prefs[$prefKey];
+                                if ($v === false || $v === 0 || $v === '0' || strtolower((string)$v) === 'false') {
+                                    return [
+                                        'success' => false,
+                                        'sent' => false,
+                                        'skipped' => true,
+                                        'skip_reason' => 'user_email_notifications_disabled',
+                                        'message' => 'Skipped: recipient disabled email notifications in account settings.',
+                                    ];
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (\Throwable) {
+                // Fail open if preference lookup fails transiently
+            }
+        }
         $deliveryId = 'cd-' . bin2hex(random_bytes(16));
         $cfg = $this->getConfig();
 

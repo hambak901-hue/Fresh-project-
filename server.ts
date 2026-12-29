@@ -20,6 +20,7 @@ import { cmsRouter } from './server/routes/cms.js';
 import { customerRouter } from './server/routes/customer.js';
 import { adminRouter } from './server/routes/admin.js';
 import { adminOpsRouter } from './server/routes/adminOps.js';
+import { privateAiStudioRouter } from './server/routes/privateAiStudio.js';
 import { kycRouter } from './server/routes/kyc.js';
 import { printingRouter, adminPrintingRouter } from './server/routes/printing.js';
 import { academyRouter, customerAcademyRouter, adminAcademyRouter } from './server/routes/academy.js';
@@ -184,6 +185,7 @@ async function startServer() {
   app.use('/api/customer', customerAcademyRouter);
   app.use('/api/customer', customerRouter);
   app.use('/api/admin', adminAcademyRouter);
+  app.use('/api/admin/ai', privateAiStudioRouter);
   app.use('/api/admin/ops', adminOpsRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/kyc', kycRouter);

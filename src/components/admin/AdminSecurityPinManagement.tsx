@@ -14,6 +14,8 @@ import {
   AlertCircle,
   Trash2,
   Copy,
+  Mail,
+  MailX,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
@@ -85,6 +87,41 @@ export function AdminSecurityPinManagement() {
   const [disablePwd, setDisablePwd] = useState('');
   const [showDisable, setShowDisable] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [emailNotifSaving, setEmailNotifSaving] = useState(false);
+  const [emailNotifStatus, setEmailNotifStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const myEmailNotifsEnabled =
+    user?.notification_preferences?.email_notifications ??
+    user?.notification_preferences?.email_alerts ??
+    true;
+
+  const handleToggleMyEmailNotifications = async () => {
+    const next = !myEmailNotifsEnabled;
+    setEmailNotifSaving(true);
+    setEmailNotifStatus(null);
+    try {
+      await api.updateCustomerPreferences({
+        notification_preferences: {
+          email_notifications: next,
+          email_alerts: next,
+        },
+      });
+      await refreshUser();
+      setEmailNotifStatus({
+        type: 'success',
+        message: next
+          ? 'Email notifications turned ON for your account.'
+          : 'Email notifications turned OFF for your account. On-website notifications and critical system/security emails remain active.',
+      });
+    } catch (err: any) {
+      setEmailNotifStatus({
+        type: 'error',
+        message: err?.message || 'Unable to update your email notification preference.',
+      });
+    } finally {
+      setEmailNotifSaving(false);
+    }
+  };
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -341,6 +378,77 @@ export function AdminSecurityPinManagement() {
           </button>
         </div>
       )}
+
+      {/* Personal Email Notification Preference (All Staff / Admins / Super Admin) */}
+      <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                myEmailNotifsEnabled
+                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                  : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+              }`}
+            >
+              {myEmailNotifsEnabled ? <Mail className="w-5 h-5" /> : <MailX className="w-5 h-5" />}
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                  My Email Notification Preferences
+                </h2>
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wide ${
+                    myEmailNotifsEnabled
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                      : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {myEmailNotifsEnabled ? 'ON' : 'OFF'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Applies only to <span className="font-medium text-slate-700 dark:text-slate-300">{user?.email || 'your account'}</span>. Switch OFF to stop work submissions, reports, and all non-system emails sent to your inbox. On-website notifications and critical system/security emails (OTP, MFA, password/PIN reset, login alerts) will still be delivered.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={myEmailNotifsEnabled}
+            aria-label="Toggle My Email Notifications"
+            disabled={emailNotifSaving}
+            onClick={() => void handleToggleMyEmailNotifications()}
+            className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-slate-900 disabled:opacity-60 self-start sm:self-center ${
+              myEmailNotifsEnabled ? 'bg-blue-700' : 'bg-slate-300 dark:bg-slate-700'
+            }`}
+          >
+            <span
+              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                myEmailNotifsEnabled ? 'translate-x-5' : 'translate-x-0.5'
+              }`}
+            />
+          </button>
+        </div>
+
+        {emailNotifStatus && (
+          <div
+            className={`px-3 py-2 rounded-xl text-xs font-medium flex items-center gap-2 ${
+              emailNotifStatus.type === 'success'
+                ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30'
+                : 'bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-500/30'
+            }`}
+          >
+            {emailNotifStatus.type === 'success' ? (
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            )}
+            <span>{emailNotifStatus.message}</span>
+          </div>
+        )}
+      </div>
 
       {/* Sub-Tabs */}
       <div className="flex gap-2 border-b border-slate-200 dark:border-slate-800 pb-2 text-xs">

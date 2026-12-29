@@ -80,13 +80,25 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
   const [kycMsg, setKycMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Notification Preferences
-  const [emailAlerts, setEmailAlerts] = useState(user.notification_preferences?.email_alerts ?? true);
+  const [emailAlerts, setEmailAlerts] = useState(
+    user.notification_preferences?.email_notifications ?? user.notification_preferences?.email_alerts ?? true
+  );
   const [smsAlerts, setSmsAlerts] = useState(user.notification_preferences?.sms_alerts ?? false);
   const [transactionReceipts, setTransactionReceipts] = useState(user.notification_preferences?.transaction_receipts ?? true);
   const [securityWarnings, setSecurityWarnings] = useState(user.notification_preferences?.security_warnings ?? true);
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(user.security_settings?.two_factor_enabled ?? false);
   const [prefsLoading, setPrefsLoading] = useState(false);
-  const [prefsMsg, setPrefsMsg] = useState<string | null>(null);
+  const [prefsMsg, setPrefsMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    const np = user.notification_preferences;
+    if (np) {
+      setEmailAlerts(np.email_notifications ?? np.email_alerts ?? true);
+      setSmsAlerts(np.sms_alerts ?? false);
+      setTransactionReceipts(np.transaction_receipts ?? true);
+      setSecurityWarnings(np.security_warnings ?? true);
+    }
+  }, [user.notification_preferences]);
 
   const loadSecurityData = useCallback(async () => {
     setSessionsLoading(true);
@@ -390,6 +402,7 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
     try {
       const res = await api.updateCustomerPreferences({
         notification_preferences: {
+          email_notifications: emailAlerts,
           email_alerts: emailAlerts,
           sms_alerts: smsAlerts,
           transaction_receipts: transactionReceipts,
@@ -402,11 +415,11 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
       });
       if (res?.user) {
         onUpdateUser(res.user);
-        setPrefsMsg('Preferences updated successfully');
-        setTimeout(() => setPrefsMsg(null), 3000);
       }
+      setPrefsMsg({ type: 'success', text: 'Preferences updated successfully' });
+      setTimeout(() => setPrefsMsg(null), 4000);
     } catch (e: any) {
-      console.error(e);
+      setPrefsMsg({ type: 'error', text: e?.message || 'Failed to save notification preferences.' });
     } finally {
       setPrefsLoading(false);
     }
@@ -1297,25 +1310,54 @@ export function SettingsPage({ user, onUpdateUser }: SettingsPageProps) {
               </p>
             </div>
             {prefsMsg && (
-              <span className="text-xs text-emerald-600 dark:text-emerald-400 flex items-center gap-1 font-medium">
-                <Check className="w-3.5 h-3.5" />
-                <span>{prefsMsg}</span>
+              <span
+                className={`text-xs flex items-center gap-1 font-medium ${
+                  prefsMsg.type === 'success'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-red-600 dark:text-red-400'
+                }`}
+              >
+                {prefsMsg.type === 'success' && <Check className="w-3.5 h-3.5" />}
+                <span>{prefsMsg.text}</span>
               </span>
             )}
           </div>
 
           <div className="space-y-4 pt-2 divide-y divide-slate-200 dark:divide-slate-800">
-            <div className="flex items-center justify-between pt-4">
+            <div className="flex items-start sm:items-center justify-between gap-4 pt-4">
               <div>
-                <p className="text-sm font-semibold text-slate-900 dark:text-white">Email Transaction Alerts</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400">Receive receipt emails for wallet funding and service debits.</p>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className="text-sm font-semibold text-slate-900 dark:text-white">Email Notifications</p>
+                  <span
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wide ${
+                      emailAlerts
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                        : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                    }`}
+                  >
+                    {emailAlerts ? 'ON' : 'OFF'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  Turn OFF to stop email alerts for work submissions, updates, and all non-system activity. On-website notifications and critical system/security emails (OTP, password reset, MFA, login alerts) will still be delivered.
+                </p>
               </div>
-              <input
-                type="checkbox"
-                checked={emailAlerts}
-                onChange={e => setEmailAlerts(e.target.checked)}
-                className="w-5 h-5 accent-blue-700 rounded cursor-pointer"
-              />
+              <button
+                type="button"
+                role="switch"
+                aria-checked={emailAlerts}
+                aria-label="Toggle Email Notifications"
+                onClick={() => setEmailAlerts(prev => !prev)}
+                className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-slate-900 ${
+                  emailAlerts ? 'bg-blue-700' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                    emailAlerts ? 'translate-x-5' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
             </div>
 
             <div className="flex items-center justify-between pt-4">

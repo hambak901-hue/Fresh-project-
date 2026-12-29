@@ -46,6 +46,8 @@ class SmtpTransport
      * @param string $htmlBody
      * @param string $textBody
      * @param string|null $replyTo
+     * @param string|null $envelopeFrom
+     * @param array<int, array{filename: string, content: string, mime?: string}> $attachments
      * @return array{success: bool, messageId: string, transcript: array, error?: string}
      */
     public function send(
@@ -56,7 +58,8 @@ class SmtpTransport
         string $htmlBody,
         string $textBody = '',
         ?string $replyTo = null,
-        ?string $envelopeFrom = null
+        ?string $envelopeFrom = null,
+        array $attachments = []
     ): array {
         $this->transcript = [];
         $socket = null;
@@ -230,7 +233,8 @@ class SmtpTransport
                 $htmlBody,
                 $textBody,
                 $messageId,
-                $replyTo
+                $replyTo,
+                $attachments
             );
 
             // Send payload with dot termination
@@ -322,9 +326,12 @@ class SmtpTransport
         string $htmlBody,
         string $textBody,
         string $messageId,
-        ?string $replyTo = null
+        ?string $replyTo = null,
+        array $attachments = []
     ): string {
-        $boundary = '=_hambak_' . md5(uniqid((string)microtime(true), true));
+        $seed = uniqid((string)microtime(true), true);
+        $altBoundary = '=_hambak_alt_' . md5($seed);
+        $mixedBoundary = '=_hambak_mix_' . md5($seed . '_mix');
         $date = date('r');
         $cleanSubject = str_replace(["\r", "\n"], '', $subject);
         if (preg_match('/^[\x20-\x7E]+$/', $cleanSubject)) {
@@ -348,6 +355,24 @@ class SmtpTransport
             $textBody = strip_tags(preg_replace('/<br\s*\/?>/i', "\n", $htmlBody));
         }
 
+        $validAttachments = [];
+        foreach ($attachments as $att) {
+            if (!is_array($att) || !isset($att['content']) || !is_string($att['content'])) {
+                continue;
+            }
+            $rawName = basename((string)($att['filename'] ?? 'attachment.bin'));
+            $safeName = preg_replace('/[^A-Za-z0-9._-]/', '_', $rawName) ?: 'attachment.bin';
+            $rawMime = trim(str_replace(["\r", "\n", ';', '"'], '', (string)($att['mime'] ?? 'application/octet-stream')));
+            if ($rawMime === '' || !preg_match('/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i', $rawMime)) {
+                $rawMime = 'application/octet-stream';
+            }
+            $validAttachments[] = [
+                'filename' => $safeName,
+                'mime' => $rawMime,
+                'content' => $att['content'],
+            ];
+        }
+
         $headers = [];
         $headers[] = "Date: {$date}";
         $headers[] = "From: {$fromHeader}";
@@ -359,27 +384,49 @@ class SmtpTransport
         $headers[] = "Message-ID: {$messageId}";
         $headers[] = "X-Mailer: HambakTech-MailEngine/1.0";
         $headers[] = "MIME-Version: 1.0";
-        $headers[] = "Content-Type: multipart/alternative; boundary=\"{$boundary}\"";
 
         $textEncoded = rtrim(quoted_printable_encode($textBody), "\r\n");
         $htmlEncoded = rtrim(quoted_printable_encode($htmlBody), "\r\n");
 
         $body = [];
-        $body[] = "--{$boundary}";
+        if (count($validAttachments) > 0) {
+            $headers[] = "Content-Type: multipart/mixed; boundary=\"{$mixedBoundary}\"";
+            $body[] = "--{$mixedBoundary}";
+            $body[] = "Content-Type: multipart/alternative; boundary=\"{$altBoundary}\"";
+            $body[] = '';
+        } else {
+            $headers[] = "Content-Type: multipart/alternative; boundary=\"{$altBoundary}\"";
+        }
+
+        $body[] = "--{$altBoundary}";
         $body[] = 'Content-Type: text/plain; charset=UTF-8';
         $body[] = 'Content-Transfer-Encoding: quoted-printable';
         $body[] = '';
         $body[] = $textEncoded;
         $body[] = '';
 
-        $body[] = "--{$boundary}";
+        $body[] = "--{$altBoundary}";
         $body[] = 'Content-Type: text/html; charset=UTF-8';
         $body[] = 'Content-Transfer-Encoding: quoted-printable';
         $body[] = '';
         $body[] = $htmlEncoded;
         $body[] = '';
 
-        $body[] = "--{$boundary}--";
+        $body[] = "--{$altBoundary}--";
+
+        if (count($validAttachments) > 0) {
+            foreach ($validAttachments as $att) {
+                $body[] = '';
+                $body[] = "--{$mixedBoundary}";
+                $body[] = "Content-Type: {$att['mime']}; name=\"{$att['filename']}\"";
+                $body[] = 'Content-Transfer-Encoding: base64';
+                $body[] = "Content-Disposition: attachment; filename=\"{$att['filename']}\"";
+                $body[] = '';
+                $body[] = rtrim(chunk_split(base64_encode($att['content']), 76, "\r\n"), "\r\n");
+            }
+            $body[] = '';
+            $body[] = "--{$mixedBoundary}--";
+        }
 
         // Dot stuffing: ensure lines starting with a dot are prefixed with another dot per RFC 5321
         $fullPayload = implode("\r\n", $headers) . "\r\n\r\n" . implode("\r\n", $body);

@@ -1099,7 +1099,7 @@ class AuthController
                     "{$title} — HAMBAKTECH Security Alert",
                     $html,
                     null,
-                    MailService::NOTIFICATION_OPTIONS + ['audit_action' => $auditAction]
+                    MailService::NOTIFICATION_OPTIONS + ['audit_action' => $auditAction, 'is_system' => true]
                 );
             }
         } catch (Throwable) {

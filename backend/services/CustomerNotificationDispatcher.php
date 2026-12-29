@@ -142,9 +142,22 @@ class CustomerNotificationDispatcher
         $prefs = $recipient['prefs'];
 
         $inAppAllowed = ($prefs['in_app'] ?? null) !== false && ($prefs['in_app_alerts'] ?? null) !== false;
-        $emailAllowed = ($prefs['email_alerts'] ?? null) !== false
-            && ($prefs['email_notifications'] ?? null) !== false
-            && ($prefs['email'] ?? null) !== false;
+        $isSystemEmail = ($notifType === 'security') || !empty($payload['is_system']);
+        $isPrefDisabled = static function ($val): bool {
+            if ($val === false || $val === 0) {
+                return true;
+            }
+            if (is_string($val)) {
+                $norm = strtolower(trim($val));
+                return $norm === '0' || $norm === 'false';
+            }
+            return false;
+        };
+        $emailAllowed = $isSystemEmail || (
+            !$isPrefDisabled($prefs['email_alerts'] ?? null)
+            && !$isPrefDisabled($prefs['email_notifications'] ?? null)
+            && !$isPrefDisabled($prefs['email'] ?? null)
+        );
 
         // 1. In-app Notification Bell (`notifications`)
         if ($sendInApp) {
@@ -677,10 +690,14 @@ class CustomerNotificationDispatcher
             $options = MailService::NOTIFICATION_OPTIONS + [
                 'text_body' => implode("\n", $textLines),
                 'audit_action' => trim((string)($payload['audit_action'] ?? 'CUSTOMER_LIFECYCLE_EMAIL')),
+                'is_system' => (($payload['notif_type'] ?? '') === 'security') || !empty($payload['is_system']),
             ];
 
             $mailer = new MailService();
             $sendRes = $mailer->send($toEmail, $toName !== '' ? $toName : 'Customer', $subject, $html, null, $options);
+            if (!empty($sendRes['skipped'])) {
+                return ['status' => 'skipped_preference', 'error' => null];
+            }
             $emailSent = !empty($sendRes['sent']) || !empty($sendRes['smtp_delivered']) || !empty($sendRes['success']);
             if ($emailSent) {
                 return ['status' => 'sent', 'error' => null];

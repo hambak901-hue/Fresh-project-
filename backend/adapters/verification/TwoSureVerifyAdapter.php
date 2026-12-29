@@ -41,8 +41,8 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         $cleanResolved = preg_replace('#/api/v1$#i', '', $cleanResolved) ?? $cleanResolved;
         $this->baseUrl = $cleanResolved !== '' ? $cleanResolved : 'https://2sureverify.com';
         $this->apiKey = $apiKey ?: ($dbKey ?: ($envKey ?: (string)($cfg['api_key'] ?? '')));
-        $configuredTimeout = $timeout ?? (int)($dbRow['timeout_seconds'] ?? ($cfg['timeout'] ?? 35));
-        $this->timeout = max(15, min(40, $configuredTimeout > 0 ? $configuredTimeout : 35));
+        $configuredTimeout = $timeout ?? (int)($dbRow['timeout_seconds'] ?? ($cfg['timeout'] ?? 70));
+        $this->timeout = max(15, min(80, $configuredTimeout > 0 ? $configuredTimeout : 70));
     }
 
     public function getName(): string
@@ -309,18 +309,25 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             ],
             CURLOPT_CONNECTTIMEOUT => 12,
             CURLOPT_TIMEOUT => $this->timeout,
+            CURLOPT_ENCODING => '',
             CURLOPT_SSL_VERIFYPEER => true,
         ]);
 
         $responseBody = curl_exec($ch);
         $statusCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $contentType = strtolower(trim((string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE)));
+        $bytesReceived = (int)curl_getinfo($ch, CURLINFO_SIZE_DOWNLOAD_T);
+        $contentLength = (int)curl_getinfo($ch, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T);
         $curlErrno = curl_errno($ch);
         $curlError = curl_error($ch);
         curl_close($ch);
 
         $latencyMs = (int)round((microtime(true) - $startTime) * 1000);
-        $this->logTransaction($epNorm, $requestPayload, $responseBody === false ? $curlError : (string)$responseBody, $statusCode, $latencyMs, $reference);
+        $logResponseBody = $responseBody === false ? $curlError : (string)$responseBody;
+        if ($curlErrno !== 0 && $bytesReceived > 0 && !str_contains($logResponseBody, 'bytes received')) {
+            $logResponseBody .= " [http={$statusCode}, bytes_received={$bytesReceived}, content_length={$contentLength}]";
+        }
+        $this->logTransaction($epNorm, $requestPayload, $logResponseBody, $statusCode, $latencyMs, $reference);
 
         if ($responseBody && $statusCode >= 200 && $statusCode < 300) {
             $decoded = json_decode($responseBody, true);
@@ -463,10 +470,12 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             || $statusCode >= 500
         );
 
+        $isMidStreamTimeout = ($curlErrno === CURLE_OPERATION_TIMEDOUT && $statusCode === 200 && $bytesReceived > 0);
         $diagnosticMsg = '2SureVerify request failed';
         $errorMsg = 'Verification request could not be completed. Please try again.';
         if ($curlErrno === CURLE_OPERATION_TIMEDOUT) {
-            $diagnosticMsg = '2SureVerify timeout on ' . $epNorm . ': ' . $curlError;
+            $diagnosticMsg = '2SureVerify timeout on ' . $epNorm . ': ' . $curlError
+                . ($bytesReceived > 0 ? " (http={$statusCode}, bytes_received={$bytesReceived}, content_length={$contentLength})" : '');
             $errorMsg = Security::ERR_COMM_UNKNOWN;
         } elseif ($isPreConnectFail) {
             $diagnosticMsg = '2SureVerify pre-connect failure on ' . $epNorm . ': ' . $curlError;
@@ -486,7 +495,14 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         }
 
         if ($isUncertain) {
-            Security::logPrivateError('TwoSureVerifyGatewayUncertain', $diagnosticMsg, ['reference' => $reference, 'http_code' => $statusCode, 'curl_errno' => $curlErrno]);
+            Security::logPrivateError('TwoSureVerifyGatewayUncertain', $diagnosticMsg, [
+                'reference' => $reference,
+                'http_code' => $statusCode,
+                'curl_errno' => $curlErrno,
+                'bytes_received' => $bytesReceived,
+                'content_length' => $contentLength,
+                'mid_stream_timeout' => $isMidStreamTimeout,
+            ]);
         }
 
         return [
@@ -494,6 +510,8 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             'success' => false,
             'upstream_unavailable' => ($curlErrno !== 0 || $statusCode >= 500 || $statusCode === 0),
             'uncertain_outcome' => $isUncertain,
+            'mid_stream_timeout' => $isMidStreamTimeout,
+            'bytes_received' => $bytesReceived,
             'pre_acceptance_failure' => !$isUncertain,
             'code' => $curlErrno === CURLE_OPERATION_TIMEDOUT ? 504 : ($statusCode ?: 502),
             'message' => $errorMsg,
@@ -774,6 +792,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             ],
             CURLOPT_CONNECTTIMEOUT => 12,
             CURLOPT_TIMEOUT => $this->timeout,
+            CURLOPT_ENCODING => '',
             CURLOPT_SSL_VERIFYPEER => true,
         ]);
 
@@ -1055,6 +1074,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         $nested = is_array($res['data'] ?? null) ? $res['data'] : [];
         if ($isNotFound($res)) {
             $res['lookup_not_found'] = true;
+            $res['confirmed_failure'] = false;
             $res['upstream_status'] = 'not_found';
             $res['status'] = 'not_found';
         }
@@ -1067,6 +1087,9 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         $rawRefunded = $res['refunded'] ?? $nested['refunded'] ?? null;
         if ($rawRefunded !== null) {
             $res['provider_refunded'] = filter_var($rawRefunded, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($res['provider_refunded'] === true) {
+                $res['confirmed_failure'] = true;
+            }
         }
         // Official 2SureVerify docs use `refunded_amount`; accept legacy `refund_amount` as fallback
         $refundAmt = $res['refunded_amount'] ?? $nested['refunded_amount'] ?? $res['refund_amount'] ?? $nested['refund_amount'] ?? null;

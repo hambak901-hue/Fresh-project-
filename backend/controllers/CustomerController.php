@@ -296,6 +296,17 @@ class CustomerController
         $curSec = !empty($existing['security_settings']) ? (json_decode((string)$existing['security_settings'], true) ?: []) : [];
 
         $mergedNotif = is_array($notifPrefs) ? array_merge($curNotif, $notifPrefs) : $curNotif;
+        if (is_array($notifPrefs)) {
+            $hasNew = array_key_exists('email_notifications', $notifPrefs);
+            $hasLegacy = array_key_exists('email_alerts', $notifPrefs);
+            if ($hasNew || $hasLegacy) {
+                $rawVal = $hasNew ? $notifPrefs['email_notifications'] : $notifPrefs['email_alerts'];
+                $enabled = filter_var($rawVal, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+                $boolVal = $enabled !== null ? $enabled : (bool)$rawVal;
+                $mergedNotif['email_notifications'] = $boolVal;
+                $mergedNotif['email_alerts'] = $boolVal;
+            }
+        }
         $mergedSec = is_array($secSettings) ? array_merge($curSec, $secSettings) : $curSec;
 
         $this->db->execute(

@@ -72,7 +72,14 @@ export function NotificationsPage() {
   const [showPrefs, setShowPrefs] = useState<boolean>(false);
   const [savingPrefs, setSavingPrefs] = useState<boolean>(false);
   const [prefs, setPrefs] = useState({
-    email_alerts: user?.notification_preferences?.email_alerts ?? true,
+    email_notifications:
+      user?.notification_preferences?.email_notifications ??
+      user?.notification_preferences?.email_alerts ??
+      true,
+    email_alerts:
+      user?.notification_preferences?.email_notifications ??
+      user?.notification_preferences?.email_alerts ??
+      true,
     transaction_receipts: user?.notification_preferences?.transaction_receipts ?? true,
     security_warnings: true,
     push_enabled: user?.notification_preferences?.push_enabled ?? true,
@@ -84,9 +91,15 @@ export function NotificationsPage() {
 
   useEffect(() => {
     if (user?.notification_preferences) {
+      const emailEnabled =
+        user.notification_preferences.email_notifications ??
+        user.notification_preferences.email_alerts ??
+        true;
       setPrefs(prev => ({
         ...prev,
         ...user.notification_preferences,
+        email_notifications: emailEnabled,
+        email_alerts: emailEnabled,
         security_warnings: true,
       }));
     }
@@ -291,6 +304,8 @@ export function NotificationsPage() {
       await api.updateCustomerPreferences({
         notification_preferences: {
           ...prefs,
+          email_notifications: prefs.email_notifications,
+          email_alerts: prefs.email_notifications,
           security_warnings: true,
         },
       });
@@ -529,7 +544,7 @@ export function NotificationsPage() {
             <div>
               <h2 className="text-sm font-bold text-slate-900 dark:text-white">Notification Channel Preferences</h2>
               <p className="text-xs text-slate-600 dark:text-slate-400">
-                Essential security, wallet deposit, transaction receipt, and refund alerts remain enabled for account protection.
+                Turn Email Notifications OFF to stop work submission and non-system emails only. On-website notifications and critical system/security emails (OTP, password reset, MFA, login alerts) always stay active.
               </p>
             </div>
             <button
@@ -541,9 +556,49 @@ export function NotificationsPage() {
               {savingPrefs ? 'Saving...' : 'Save Preferences'}
             </button>
           </div>
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex items-start sm:items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-sm font-bold text-slate-900 dark:text-white">Email Notifications</span>
+                <span
+                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wide ${
+                    prefs.email_notifications
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                      : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {prefs.email_notifications ? 'ON' : 'OFF'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                Controls emails sent to your inbox for work submissions and all non-system notifications. Does not turn off on-website notifications.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={prefs.email_notifications}
+              aria-label="Toggle Email Notifications"
+              onClick={() =>
+                setPrefs(prev => ({
+                  ...prev,
+                  email_notifications: !prev.email_notifications,
+                  email_alerts: !prev.email_notifications,
+                }))
+              }
+              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 dark:focus:ring-offset-slate-900 ${
+                prefs.email_notifications ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-700'
+              }`}
+            >
+              <span
+                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                  prefs.email_notifications ? 'translate-x-5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             {[
-              { key: 'email_alerts', label: 'Email Alerts', locked: false },
               { key: 'transaction_receipts', label: 'Transaction Receipts', locked: true },
               { key: 'security_warnings', label: 'Security Warnings', locked: true },
               { key: 'push_enabled', label: 'Device Push Notifications', locked: false },

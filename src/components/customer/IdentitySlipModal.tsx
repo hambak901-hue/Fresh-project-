@@ -397,7 +397,9 @@ export const IdentitySlipModal: React.FC<IdentitySlipModalProps> = ({
                     ? report.hasOriginalPdf
                       ? 'This view shows the verified BVN identity fields returned for your query. Use Official PDF to view or download your official BVN slip document.'
                       : 'This summary displays the verified BVN biodata returned for your request. Click Download BVN Summary PDF to save a formatted HAMBAKTECH verification report.'
-                    : 'This document shows the verified identity fields returned for your query. Use Official PDF to view or download your official NIMC slip document with embedded QR codes and standard layout.'}
+                    : report.hasOriginalPdf
+                    ? 'This document shows the verified identity fields returned for your query. Use Official PDF to view or download your official NIMC slip document with embedded QR codes and standard layout.'
+                    : 'This view displays the verified identity fields returned by the provider. The provider did not issue a downloadable PDF slip for this request.'}
                 </p>
               </div>
             </div>

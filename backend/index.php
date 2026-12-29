@@ -65,6 +65,8 @@ use HambakTech\Controllers\HacosScaleMultiTenantController;
 use HambakTech\Controllers\HacosApiOpsController;
 use HambakTech\Controllers\HacosGovernanceOpsController;
 use HambakTech\Controllers\HacosProviderDocIntakeController;
+use HambakTech\Controllers\PrivateAiStudioController;
+use HambakTech\Controllers\GlobalServiceActivityController;
 
 $request = new Request();
 RateLimitMiddleware::handle($request);
@@ -1459,6 +1461,66 @@ $router->post('/api/v1/hacos/platform/mobile-devices/:id/revoke', [HacosScaleMul
 $router->get('/api/v1/mobile/v1/bootstrap', [HacosScaleMultiTenantController::class, 'mobileBootstrap']);
 $router->post('/api/v1/mobile/v1/devices/register', [HacosScaleMultiTenantController::class, 'registerMobileDevice']);
 $router->post('/api/v1/mobile/v1/devices/:id/revoke', [HacosScaleMultiTenantController::class, 'revokeMobileDevice']);
+
+// HAMBAK Private AI & LLM Development Studio (Strictly Super Admin Only)
+$router->get('/api/admin/ai/overview', [PrivateAiStudioController::class, 'overview']);
+$router->post('/api/admin/ai/uploads/init', [PrivateAiStudioController::class, 'initUpload']);
+$router->put('/api/admin/ai/uploads/:upload_id/chunks/:chunk_no', [PrivateAiStudioController::class, 'uploadChunk']);
+$router->post('/api/admin/ai/uploads/:upload_id/complete', [PrivateAiStudioController::class, 'completeUpload']);
+$router->get('/api/admin/ai/models/hub/search', [PrivateAiStudioController::class, 'searchHubModels']);
+$router->get('/api/admin/ai/models/hub/files', [PrivateAiStudioController::class, 'listHubFiles']);
+$router->get('/api/admin/ai/models/downloads', [PrivateAiStudioController::class, 'listDownloadJobs']);
+$router->post('/api/admin/ai/models/download', [PrivateAiStudioController::class, 'startModelDownload']);
+$router->post('/api/admin/ai/models/downloads/:job_id/cancel', [PrivateAiStudioController::class, 'cancelModelDownload']);
+$router->get('/api/admin/ai/models', [PrivateAiStudioController::class, 'listModels']);
+$router->get('/api/admin/ai/uploads', [PrivateAiStudioController::class, 'listUploads']);
+$router->delete('/api/admin/ai/uploads/:upload_id', [PrivateAiStudioController::class, 'cancelUpload']);
+$router->get('/api/admin/ai/models/:id', [PrivateAiStudioController::class, 'getModel']);
+$router->post('/api/admin/ai/models/:id/validate', [PrivateAiStudioController::class, 'validateModel']);
+$router->delete('/api/admin/ai/models/:id', [PrivateAiStudioController::class, 'deleteModel']);
+$router->post('/api/admin/ai/import/github', [PrivateAiStudioController::class, 'importGithub']);
+$router->get('/api/admin/ai/runtime/nodes', [PrivateAiStudioController::class, 'listNodes']);
+$router->post('/api/admin/ai/runtime/nodes/register', [PrivateAiStudioController::class, 'registerNode']);
+$router->get('/api/admin/ai/runtime/health', [PrivateAiStudioController::class, 'runtimeHealth']);
+$router->get('/api/admin/ai/runtime/hardware-check', [PrivateAiStudioController::class, 'hardwareCheck']);
+$router->post('/api/admin/ai/runtime/nodes/:id/revoke', [PrivateAiStudioController::class, 'revokeNode']);
+$router->post('/api/admin/ai/chat', [PrivateAiStudioController::class, 'chat']);
+$router->get('/api/admin/ai/conversations', [PrivateAiStudioController::class, 'listConversations']);
+$router->get('/api/admin/ai/conversations/:id', [PrivateAiStudioController::class, 'getConversation']);
+$router->delete('/api/admin/ai/conversations/:id', [PrivateAiStudioController::class, 'deleteConversation']);
+$router->get('/api/admin/ai/tools/files', [PrivateAiStudioController::class, 'listFiles']);
+$router->post('/api/admin/ai/tools/:tool/propose', [PrivateAiStudioController::class, 'proposeTool']);
+$router->get('/api/admin/ai/tool-runs', [PrivateAiStudioController::class, 'listToolRuns']);
+$router->post('/api/admin/ai/tool-runs/:id/approve', [PrivateAiStudioController::class, 'approveToolRun']);
+$router->get('/api/admin/ai/knowledge/sources', [PrivateAiStudioController::class, 'listKnowledgeSources']);
+$router->post('/api/admin/ai/knowledge/sources/:id/decision', [PrivateAiStudioController::class, 'decideKnowledgeSource']);
+$router->post('/api/admin/ai/knowledge/reindex', [PrivateAiStudioController::class, 'reindexKnowledge']);
+$router->get('/api/admin/ai/audit-logs', [PrivateAiStudioController::class, 'listAuditLogs']);
+$router->put('/api/admin/ai/settings', [PrivateAiStudioController::class, 'updateSettings']);
+$router->get('/api/admin/ai/env-inventory', [PrivateAiStudioController::class, 'envInventory']);
+$router->get('/api/admin/ai/deploy/status', [PrivateAiStudioController::class, 'deployStatus']);
+$router->post('/api/admin/ai/deploy/request', [PrivateAiStudioController::class, 'requestDeploy']);
+$router->get('/api/admin/ai/workspace/files', [PrivateAiStudioController::class, 'listWorkspaceFiles']);
+$router->post('/api/admin/ai/workspace/stage', [PrivateAiStudioController::class, 'stageWorkspace']);
+$router->get('/api/admin/ai/hacos-bridge', [PrivateAiStudioController::class, 'hacosBridgeStatus']);
+$router->post('/api/admin/ai/models/:id/prepare-browser', [PrivateAiStudioController::class, 'prepareModelForBrowser']);
+$router->get('/api/admin/ai/browser-runtime/catalog', [PrivateAiStudioController::class, 'browserRuntimeCatalog']);
+$router->post('/api/admin/ai/browser-runtime/messages', [PrivateAiStudioController::class, 'persistBrowserChatTurn']);
+$router->get('/api/admin/ai/hacos-bridge/local-tasks', [PrivateAiStudioController::class, 'listHacosLocalTasks']);
+$router->post('/api/admin/ai/hacos-bridge/local-tasks/:id/complete', [PrivateAiStudioController::class, 'completeHacosLocalTask']);
+$router->post('/api/admin/ai/hacos-bridge/requests', [PrivateAiStudioController::class, 'submitHacosBridgeRequest']);
+
+// -----------------------------------------------------------------------------
+// SUPER ADMIN GLOBAL SERVICE ACTIVITY & MONTHLY REPORTING (SUPERADMIN ONLY)
+// -----------------------------------------------------------------------------
+$router->get('/api/superadmin/global-service-activity/dashboard', [GlobalServiceActivityController::class, 'dashboard']);
+$router->post('/api/superadmin/global-service-activity/sync', [GlobalServiceActivityController::class, 'sync']);
+$router->get('/api/superadmin/global-service-activity/logs', [GlobalServiceActivityController::class, 'logs']);
+$router->get('/api/superadmin/global-service-activity/logs/:id', [GlobalServiceActivityController::class, 'logDetail']);
+$router->get('/api/superadmin/global-service-activity/archives', [GlobalServiceActivityController::class, 'archives']);
+$router->post('/api/superadmin/global-service-activity/archives/generate', [GlobalServiceActivityController::class, 'generateArchive']);
+$router->get('/api/superadmin/global-service-activity/archives/:id/download/:format', [GlobalServiceActivityController::class, 'downloadArchive']);
+$router->put('/api/superadmin/global-service-activity/settings', [GlobalServiceActivityController::class, 'updateSettings']);
 
 // Dispatch Request
 $router->dispatch($request);

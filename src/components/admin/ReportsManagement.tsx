@@ -17,9 +17,17 @@ import {
   Calendar,
   Layers,
   ArrowUpRight,
-  Filter
+  Filter,
+  ChevronDown,
+  ChevronRight,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Menu,
+  X
 } from 'lucide-react';
 import { api } from '../../lib/api';
+import { useAuth } from '../../context/AuthContext';
+import { GlobalServiceActivityTab } from './GlobalServiceActivityTab';
 
 type ReportKey =
   | 'customer'
@@ -33,10 +41,21 @@ type ReportKey =
   | 'profit'
   | 'kyc'
   | 'staff'
-  | 'referral_growth';
+  | 'referral_growth'
+  | 'global_activity';
 
 export const ReportsManagement: React.FC = () => {
+  const { user } = useAuth();
+  const isSuperAdmin = user?.role === 'superadmin';
   const [activeReport, setActiveReport] = useState<ReportKey>('customer');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
+    executive: true,
+    customers: true,
+    financial: true,
+    services: true,
+  });
   const [reportsData, setReportsData] = useState<any>(null);
   const [referralReport, setReferralReport] = useState<import('../../types').ReferralGrowthReport | null>(null);
   const [refDateFrom, setRefDateFrom] = useState('');
@@ -175,54 +194,109 @@ export const ReportsManagement: React.FC = () => {
     setFeedback({ type: 'success', message: 'Report CSV exported securely.' });
   };
 
-  const reportTabs = [
-    { key: 'customer' as ReportKey, label: '1. Customer Report', icon: Users },
-    { key: 'transaction' as ReportKey, label: '2. Transaction Report', icon: BarChart3 },
-    { key: 'wallet' as ReportKey, label: '3. Wallet Report', icon: Wallet },
-    { key: 'payment' as ReportKey, label: '4. Payment Report', icon: CreditCard },
-    { key: 'nin' as ReportKey, label: '5. NIN Service Report', icon: Shield },
-    { key: 'telecom' as ReportKey, label: '6. Telecom Report', icon: Tv },
-    { key: 'provider' as ReportKey, label: '7. Provider Expenditure', icon: Cpu },
-    { key: 'printing' as ReportKey, label: '8. Printing Hub Report', icon: FileText },
-    { key: 'profit' as ReportKey, label: '9. Profit Report', icon: TrendingUp },
-    { key: 'kyc' as ReportKey, label: '10. KYC Report', icon: UserCheck },
-    { key: 'staff' as ReportKey, label: '11. Staff Activity Report', icon: FileText },
-    { key: 'referral_growth' as ReportKey, label: '12. Referral & Growth ROI', icon: ArrowUpRight },
+  const reportGroups = [
+    {
+      id: 'executive',
+      label: 'Executive & Activity',
+      icon: TrendingUp,
+      items: [
+        ...(isSuperAdmin
+          ? [{ key: 'global_activity' as ReportKey, label: 'Global Service Activity', icon: Layers }]
+          : []),
+        { key: 'profit' as ReportKey, label: '9. Profit Report', icon: TrendingUp },
+      ],
+    },
+    {
+      id: 'customers',
+      label: 'Customers & Growth',
+      icon: Users,
+      items: [
+        { key: 'customer' as ReportKey, label: '1. Customer Report', icon: Users },
+        { key: 'kyc' as ReportKey, label: '10. KYC Report', icon: UserCheck },
+        { key: 'staff' as ReportKey, label: '11. Staff Activity Report', icon: FileText },
+        { key: 'referral_growth' as ReportKey, label: '12. Referral & Growth ROI', icon: ArrowUpRight },
+      ],
+    },
+    {
+      id: 'financial',
+      label: 'Financial & Ledger',
+      icon: Wallet,
+      items: [
+        { key: 'transaction' as ReportKey, label: '2. Transaction Report', icon: BarChart3 },
+        { key: 'wallet' as ReportKey, label: '3. Wallet Report', icon: Wallet },
+        { key: 'payment' as ReportKey, label: '4. Payment Report', icon: CreditCard },
+      ],
+    },
+    {
+      id: 'services',
+      label: 'Services & Providers',
+      icon: Shield,
+      items: [
+        { key: 'nin' as ReportKey, label: '5. NIN Service Report', icon: Shield },
+        { key: 'telecom' as ReportKey, label: '6. Telecom Report', icon: Tv },
+        { key: 'provider' as ReportKey, label: '7. Provider Expenditure', icon: Cpu },
+        { key: 'printing' as ReportKey, label: '8. Printing Hub Report', icon: FileText },
+      ],
+    },
   ];
 
+  const activeItemMeta = reportGroups
+    .flatMap(g => g.items.map(item => ({ ...item, groupLabel: g.label })))
+    .find(i => i.key === activeReport);
+
+  const toggleGroup = (id: string) => {
+    setOpenGroups(prev => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleSelectReport = (key: ReportKey) => {
+    setActiveReport(key);
+    setMobileMenuOpen(false);
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-200 dark:border-slate-800">
-        <div>
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-50 dark:bg-cyan-500/10 border border-cyan-200 dark:border-cyan-500/20 text-cyan-700 dark:text-cyan-400 text-xs font-semibold uppercase tracking-wider mb-2">
-            <BarChart3 className="w-3.5 h-3.5" />
-            Executive Telemetry &bull; 12 Standard Reports
+    <div className="space-y-4">
+      {/* Compact Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(v => !v)}
+            className="lg:hidden p-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+            aria-label="Toggle reports menu"
+          >
+            {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+          </button>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
+              Reports &amp; Analytics &bull; {activeItemMeta?.groupLabel || 'Overview'}
+            </p>
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white tracking-tight">
+              {activeItemMeta?.label || 'Enterprise Reports'}
+            </h2>
           </div>
-          <h2 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">Enterprise Financial &amp; Service Reports</h2>
-          <p className="text-slate-600 dark:text-slate-400 text-xs sm:text-sm mt-1">
-            Reconcile all 12 core operational &amp; referral domains using live database records. Export full sets to JSON or CSV.
-          </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
           <button
+            type="button"
             onClick={handleExportJSON}
-            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 transition shadow-sm"
+            className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Export JSON (All 12)</span>
+            <span>JSON (12)</span>
           </button>
           <button
+            type="button"
             onClick={handleExportCSV}
-            className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold rounded-xl flex items-center gap-1.5 transition border border-slate-300 dark:border-slate-700"
+            className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition border border-slate-300 dark:border-slate-700"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
+            <span>CSV</span>
           </button>
           <button
+            type="button"
             onClick={loadReports}
-            className="p-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl transition"
+            className="p-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-lg border border-slate-300 dark:border-slate-700 transition"
             title="Refresh Reports"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -231,7 +305,7 @@ export const ReportsManagement: React.FC = () => {
       </div>
 
       {feedback && (
-        <div className={`p-4 rounded-xl flex items-center justify-between text-xs font-medium ${
+        <div className={`p-3 rounded-xl flex items-center justify-between text-xs font-medium ${
           feedback.type === 'success'
             ? 'bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-400'
             : 'bg-red-500/10 border border-red-500/30 text-red-400'
@@ -240,45 +314,133 @@ export const ReportsManagement: React.FC = () => {
             {feedback.type === 'success' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
             <span>{feedback.message}</span>
           </div>
-          <button onClick={() => setFeedback(null)} className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white">✕</button>
+          <button type="button" onClick={() => setFeedback(null)} className="text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white">✕</button>
         </div>
       )}
 
-      {/* 12 Reports Nav Horizontal Pills */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-2 scrollbar-none border-b border-slate-200 dark:border-slate-800">
-        {reportTabs.map(tab => {
-          const Icon = tab.icon;
-          const isActive = activeReport === tab.key;
-          return (
+      {/* Collapsible Sidebar + Report Workspace */}
+      <div className="flex flex-col lg:flex-row gap-4 items-start">
+        <aside
+          className={`${
+            mobileMenuOpen ? 'block' : 'hidden'
+          } lg:block shrink-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl transition-all lg:sticky lg:top-4 overflow-hidden ${
+            sidebarCollapsed ? 'lg:w-[68px]' : 'w-full lg:w-[250px]'
+          }`}
+        >
+          <div className="flex items-center justify-between px-3 py-2.5 border-b border-slate-200 dark:border-slate-800">
+            {!sidebarCollapsed && (
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Report Menu
+              </span>
+            )}
             <button
-              key={tab.key}
               type="button"
-              onClick={() => setActiveReport(tab.key)}
-              className={`px-3 py-2 rounded-xl text-xs font-semibold whitespace-nowrap flex items-center gap-2 transition ${
-                isActive
-                  ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-900'
-              }`}
+              onClick={() => setSidebarCollapsed(v => !v)}
+              className="hidden lg:flex p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white ml-auto"
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{tab.label}</span>
+              {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
             </button>
-          );
-        })}
-      </div>
+          </div>
 
-      {loading ? (
-        <div className="py-24 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl text-slate-600 dark:text-slate-400 space-y-2">
-          <RefreshCw className="w-6 h-6 animate-spin mx-auto text-indigo-700 dark:text-indigo-400" />
-          <p className="text-xs">Aggregating live MySQL data for report...</p>
-        </div>
-      ) : !reportsData ? (
-        <div className="p-12 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl text-slate-600 dark:text-slate-400">
-          <AlertCircle className="w-8 h-8 mx-auto text-slate-600 mb-2" />
-          <p className="text-sm font-semibold text-slate-900 dark:text-white">No Report Data Available</p>
-        </div>
-      ) : (
-        <div className="space-y-6">
+          <nav className="p-2 space-y-1 max-h-[calc(100vh-140px)] overflow-y-auto">
+            {reportGroups.map(group => {
+              const GIcon = group.icon;
+              const isOpen = openGroups[group.id] !== false;
+              const groupHasActive = group.items.some(i => i.key === activeReport);
+
+              if (sidebarCollapsed) {
+                return (
+                  <div key={group.id} className="space-y-0.5 pb-1.5 mb-1.5 border-b border-slate-100 dark:border-slate-800 last:border-0">
+                    {group.items.map(item => {
+                      const Icon = item.icon;
+                      const active = activeReport === item.key;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => handleSelectReport(item.key)}
+                          title={item.label}
+                          className={`w-full flex items-center justify-center p-2 rounded-lg transition ${
+                            active
+                              ? 'bg-indigo-600 text-white'
+                              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              }
+
+              return (
+                <div key={group.id} className="rounded-xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(group.id)}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 text-xs font-bold rounded-lg transition ${
+                      groupHasActive
+                        ? 'text-indigo-700 dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-500/10'
+                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <GIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{group.label}</span>
+                    </span>
+                    {isOpen ? (
+                      <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                    )}
+                  </button>
+                  {isOpen && (
+                    <div className="mt-0.5 pl-2 space-y-0.5 pb-1">
+                      {group.items.map(item => {
+                        const Icon = item.icon;
+                        const active = activeReport === item.key;
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => handleSelectReport(item.key)}
+                            className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-left transition ${
+                              active
+                                ? 'bg-indigo-600 text-white shadow-sm'
+                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </nav>
+        </aside>
+
+        {/* Main Active Report Content */}
+        <div className="flex-1 min-w-0 w-full">
+          {activeReport === 'global_activity' && isSuperAdmin ? (
+            <GlobalServiceActivityTab />
+          ) : loading ? (
+            <div className="py-20 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl text-slate-600 dark:text-slate-400 space-y-2">
+              <RefreshCw className="w-6 h-6 animate-spin mx-auto text-indigo-700 dark:text-indigo-400" />
+              <p className="text-xs">Aggregating live MySQL data for report...</p>
+            </div>
+          ) : !reportsData ? (
+            <div className="p-12 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl text-slate-600 dark:text-slate-400">
+              <AlertCircle className="w-8 h-8 mx-auto text-slate-600 mb-2" />
+              <p className="text-sm font-semibold text-slate-900 dark:text-white">No Report Data Available</p>
+            </div>
+          ) : (
+            <div className="space-y-6">
           {/* Report 1: Customer Report */}
           {activeReport === 'customer' && (
             <div className="space-y-4">
@@ -1107,6 +1269,8 @@ export const ReportsManagement: React.FC = () => {
           )}
         </div>
       )}
+        </div>
+      </div>
     </div>
   );
 };

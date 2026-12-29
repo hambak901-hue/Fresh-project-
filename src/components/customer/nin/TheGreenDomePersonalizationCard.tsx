@@ -317,32 +317,43 @@ export interface TheGreenDomePersonalizationCardProps {
   isAdmin?: boolean;
   polling?: boolean;
   downloading?: boolean;
+  downloadingPhoto?: boolean;
   onPollRow?: (req: AdditionalServiceRequest) => void;
   onOpenDetail?: (req: AdditionalServiceRequest) => void;
   onDownloadSlip?: (req: AdditionalServiceRequest) => void;
+  onDownloadPhoto?: (req: AdditionalServiceRequest) => void;
   onOpenSlipModal?: (req: AdditionalServiceRequest) => void;
 }
 
 /**
- * Exact visual clone of TheGreenDome Console "Recent Personalizations" report card.
- * Used strictly for TheGreenDome personalization and express-personalization records.
+ * Displays TheGreenDome personalization and express-personalization reports strictly
+ * from genuine returned provider fields. Never substitutes a local preview modal
+ * when the provider did not supply a downloadable slip.
  */
 export const TheGreenDomePersonalizationCard: React.FC<TheGreenDomePersonalizationCardProps> = ({
   req,
   isAdmin = false,
   polling = false,
   downloading = false,
+  downloadingPhoto = false,
   onPollRow,
   onOpenDetail,
   onDownloadSlip,
-  onOpenSlipModal,
+  onDownloadPhoto,
 }) => {
   const data = extractTheGreenDomePersonalization(req);
   const canPoll = data.statusKey === 'in_progress' && Boolean(onPollRow);
-  const showSlipButton =
+  const showSlipDownload =
     data.statusKey === 'successful' &&
-    data.hasSlipData &&
-    Boolean(req.has_result_document ? onDownloadSlip : onOpenSlipModal);
+    Boolean(req.has_result_document) &&
+    Boolean(onDownloadSlip);
+  const showPhotoDownload =
+    data.statusKey === 'successful' &&
+    !req.has_result_document &&
+    Boolean(req.result_photo_document) &&
+    Boolean(onDownloadPhoto);
+  const showNoSlipNotice =
+    data.statusKey === 'successful' && !req.has_result_document;
 
   const hasDetailFields = Boolean(data.nin || data.name || data.dob);
 
@@ -465,17 +476,11 @@ export const TheGreenDomePersonalizationCard: React.FC<TheGreenDomePersonalizati
         </div>
       )}
 
-      {/* Full-width Slip download button when Successful (matches TheGreenDome exact button) */}
-      {showSlipButton && (
+      {/* Original provider slip download button — shown ONLY when provider actually supplied a slip file */}
+      {showSlipDownload && (
         <button
           type="button"
-          onClick={() => {
-            if (req.has_result_document && onDownloadSlip) {
-              onDownloadSlip(req);
-            } else if (onOpenSlipModal) {
-              onOpenSlipModal(req);
-            }
-          }}
+          onClick={() => onDownloadSlip && onDownloadSlip(req)}
           disabled={downloading}
           className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition shadow-sm"
         >
@@ -484,8 +489,35 @@ export const TheGreenDomePersonalizationCard: React.FC<TheGreenDomePersonalizati
           ) : (
             <Download className="w-4 h-4" />
           )}
-          <span>Slip</span>
+          <span>Download Provider Slip</span>
         </button>
+      )}
+
+      {/* Honest limitation notice & direct portrait download when provider returned biodata/photo only (no PDF slip) */}
+      {showNoSlipNotice && (
+        <div className="space-y-2 pt-0.5">
+          <div className="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 rounded-xl px-3 py-2 leading-relaxed">
+            {req.document_status_message ||
+              (data.photoUrl
+                ? 'TheGreenDome returned verified biodata and passport photograph only — no downloadable PDF slip is issued for this service.'
+                : 'TheGreenDome returned verified biodata only — no downloadable PDF slip is issued for this service.')}
+          </div>
+          {showPhotoDownload && (
+            <button
+              type="button"
+              onClick={() => onDownloadPhoto && onDownloadPhoto(req)}
+              disabled={downloadingPhoto}
+              className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition"
+            >
+              {downloadingPhoto ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              <span>Download Provider Photo</span>
+            </button>
+          )}
+        </div>
       )}
 
       {/* Full-width Check Result button while In-Progress */}

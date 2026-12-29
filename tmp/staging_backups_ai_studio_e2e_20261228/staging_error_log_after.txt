@@ -1,0 +1,381 @@
+[01-Dec-2026 04:34:12 UTC] [HambakTech Router Error]: SQLSTATE[42S02]: Base table or view not found: 1146 Table 'qfqzpeqx_staging.website_branding' doesn't exist in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:42
+[01-Dec-2026 04:34:12 UTC] [Slip Schema/Seed Notice]: SQLSTATE[42S02]: Base table or view not found: 1146 Table 'qfqzpeqx_staging.verification_records' doesn't exist
+[01-Dec-2026 04:34:16 UTC] [HambakTech Router Error]: SQLSTATE[42S02]: Base table or view not found: 1146 Table 'qfqzpeqx_staging.service_catalogue' doesn't exist in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:42
+[01-Dec-2026 05:49:57 UTC] [HambakTech AdminAuditServiceRecord]: Call to undefined method HambakTech\Core\Request::getUserAgent() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/AdminAuditService.php:175 | context={"action":"TRANSACTION_PIN_UPDATED","entity_type":"user_security","entity_id":"stg-0000-0000-0000-000000000003"}
+[01-Dec-2026 05:49:59 UTC] [HambakTech AdminAuditServiceRecord]: Call to undefined method HambakTech\Core\Request::getUserAgent() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/AdminAuditService.php:175 | context={"action":"TRANSACTION_PIN_UPDATED","entity_type":"user_security","entity_id":"stg-0000-0000-0000-000000000004"}
+[01-Dec-2026 05:50:11 UTC] [HambakTech AdminAuditServiceRecord]: Call to undefined method HambakTech\Core\Request::getUserAgent() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/AdminAuditService.php:175 | context={"action":"ADMIN_KYC_SUBMISSION_REVIEWED","entity_type":"admin","entity_id":null}
+[01-Dec-2026 05:51:26 UTC] [HambakTech AdminAuditServiceRecord]: Call to undefined method HambakTech\Core\Request::getUserAgent() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/AdminAuditService.php:175 | context={"action":"TRANSACTION_PIN_UPDATED","entity_type":"user_security","entity_id":"stg-0000-0000-0000-000000000003"}
+[01-Dec-2026 05:51:31 UTC] [HambakTech AdminAuditServiceRecord]: Call to undefined method HambakTech\Core\Request::getUserAgent() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/AdminAuditService.php:175 | context={"action":"TRANSACTION_PIN_UPDATED","entity_type":"user_security","entity_id":"stg-0000-0000-0000-000000000004"}
+[01-Dec-2026 05:51:35 UTC] [HambakTech AdminAuditServiceRecord]: Call to undefined method HambakTech\Core\Request::getUserAgent() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/AdminAuditService.php:175 | context={"action":"ADMIN_KYC_SUBMISSION_REVIEWED","entity_type":"admin","entity_id":null}
+[01-Dec-2026 05:51:40 UTC] [HambakTech ModificationDocUpload]: Staging storage isolation error: STAGING_PRIVATE_STORAGE_ROOT must differ from PRIVATE_STORAGE_ROOT. in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/ResultDocumentService.php:77 | context={"user_id":"stg-0000-0000-0000-000000000003","doc_key":"supporting_id"}
+[01-Dec-2026 05:51:46 UTC] [HambakTech Router Error]: Staging storage isolation error: STAGING_PRIVATE_STORAGE_ROOT must differ from PRIVATE_STORAGE_ROOT. in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/ResultDocumentService.php:77
+[04-Dec-2026 01:57:55 UTC] PHP Parse error:  syntax error, unexpected token "=", expecting end of file in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_verify_staging_temp.php on line 4
+[04-Dec-2026 01:58:25 UTC] PHP Fatal error:  Uncaught Error: Call to undefined method HambakTech\Adapters\Verification\TwoSureVerifyAdapter::buildModificationPayload() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_verify_staging_temp.php:85
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_verify_staging_temp.php on line 85
+[04-Dec-2026 01:58:50 UTC] PHP Fatal error:  Uncaught Error: Call to undefined method HambakTech\Services\FulfilmentRouterService::canDispatchToExternalProvider() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_verify_staging_temp.php:101
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_verify_staging_temp.php on line 101
+[04-Dec-2026 01:59:54 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'account_status' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(62): PDOStatement->execute(Array)
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_verify_staging_temp.php(140): HambakTech\Core\Database->execute('INSERT INTO use...', Array)
+#2 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php on line 62
+[04-Dec-2026 02:00:18 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry 'TST_CCE537E8' for key 'users.referral_code' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(62): PDOStatement->execute(Array)
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_verify_staging_temp.php(140): HambakTech\Core\Database->execute('INSERT INTO use...', Array)
+#2 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php on line 62
+[04-Dec-2026 02:00:41 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[HY000]: General error: 1364 Field 'masked_identifier' doesn't have a default value in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(62): PDOStatement->execute(Array)
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_verify_staging_temp.php(147): HambakTech\Core\Database->execute('INSERT INTO mod...', Array)
+#2 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php on line 62
+[04-Dec-2026 02:00:56 UTC] [HambakTech VerificationPdfDecodeBase64]: File does not begin with a valid PDF header signature. | context={"record_id":"tst_ver_5d7c706c29","reference":"TST-VER-5D7C706C29","key":"report_image_base64"}
+[04-Dec-2026 09:28:35 UTC] PHP Fatal error:  Uncaught Error: Class "HambakTech\Config\DatabaseConfig" not found in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:23
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(29): HambakTech\Core\Database->__construct()
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_stg_qa.php(8): HambakTech\Core\Database::getInstance()
+#2 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php on line 23
+[04-Dec-2026 09:29:25 UTC] PHP Fatal error:  Uncaught Error: Class "HambakTech\Config\Env" not found in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_stg_qa.php:5
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_stg_qa.php on line 5
+[04-Dec-2026 09:31:47 UTC] PHP Fatal error:  Uncaught TypeError: HambakTech\Core\Auth::generateToken(): Argument #1 ($user) must be of type array, null given, called in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_stg_qa.php on line 27 and defined in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Auth.php:165
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_stg_qa.php(27): HambakTech\Core\Auth::generateToken(NULL, Object(HambakTech\Core\Request), 600)
+#1 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Auth.php on line 165
+[05-Dec-2026 08:53:33 UTC] PHP Fatal error:  Uncaught Error: Class "Env" not found in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_p3_maint_355988b03411.php:5
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_p3_maint_355988b03411.php on line 5
+[05-Dec-2026 12:20:00 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'storage_path' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:42
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(42): PDOStatement->execute(Array)
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(48): HambakTech\Core\Database->query('SELECT storage_...', Array)
+#2 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_p3_qa.php(15): HambakTech\Core\Database->fetchOne('SELECT storage_...', Array)
+#3 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php on line 42
+[05-Dec-2026 12:38:31 UTC] PHP Warning:  require_once(/home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Config.php): Failed to open stream: No such file or directory in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_p4_qa.php on line 41
+[05-Dec-2026 12:38:31 UTC] PHP Fatal error:  Uncaught Error: Failed opening required '/home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Config.php' (include_path='.:/opt/cpanel/ea-php83/root/usr/share/pear') in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_p4_qa.php:41
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_p4_qa.php on line 41
+[05-Dec-2026 12:38:32 UTC] PHP Warning:  require_once(/home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Config.php): Failed to open stream: No such file or directory in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_p4_qa.php on line 41
+[05-Dec-2026 12:38:32 UTC] PHP Fatal error:  Uncaught Error: Failed opening required '/home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Config.php' (include_path='.:/opt/cpanel/ea-php83/root/usr/share/pear') in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_p4_qa.php:41
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_p4_qa.php on line 41
+[05-Dec-2026 12:41:20 UTC] [HambakTech NecoQuoteIndividual]: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'storage_path' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:42
+[05-Dec-2026 12:41:22 UTC] [HambakTech NecoPayIndividual]: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'storage_path' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:42
+[05-Dec-2026 12:41:23 UTC] [HambakTech NecoPayIndividual]: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'storage_path' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:42
+[05-Dec-2026 12:41:24 UTC] [HambakTech NecoPayIndividual]: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'storage_path' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:42
+[05-Dec-2026 12:41:25 UTC] [HambakTech NecoPayIndividual]: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'storage_path' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:42
+[05-Dec-2026 12:41:25 UTC] [HambakTech NecoPayIndividual]: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'storage_path' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:42
+[05-Dec-2026 12:41:33 UTC] [HambakTech NecoPayBatch]: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'storage_path' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:42
+[05-Dec-2026 12:41:34 UTC] [HambakTech NecoQuoteBatch]: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'storage_path' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:42
+[05-Dec-2026 12:41:35 UTC] [HambakTech NecoPayBatch]: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'storage_path' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:42
+[05-Dec-2026 12:41:36 UTC] [HambakTech NecoPayBatch]: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'storage_path' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:42
+[05-Dec-2026 12:41:37 UTC] [HambakTech NecoPayIndividual]: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'storage_path' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:42
+[05-Dec-2026 12:42:40 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[05-Dec-2026 12:42:45 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[05-Dec-2026 12:42:51 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[05-Dec-2026 12:42:56 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[05-Dec-2026 13:25:48 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[05-Dec-2026 13:26:52 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[05-Dec-2026 13:57:56 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[05-Dec-2026 13:57:57 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[05-Dec-2026 13:57:57 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[05-Dec-2026 13:57:58 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[06-Dec-2026 21:21:08 UTC] [HambakTech PaystackWebhookRejected]: Invalid or missing X-Paystack-Signature header | context={"ip":"34.34.246.210","has_signature":true}
+[06-Dec-2026 21:21:08 UTC] [HambakTech FlutterwaveWebhookIgnored]: Retired Flutterwave webhook endpoint called | context={"ip":"34.34.246.210"}
+[06-Dec-2026 21:22:04 UTC] [HambakTech Router Error]: SQLSTATE[HY000]: General error: 1364 Field 'id' doesn't have a default value in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+[06-Dec-2026 21:22:04 UTC] [HambakTech Router Error]: SQLSTATE[HY000]: General error: 1364 Field 'id' doesn't have a default value in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+[06-Dec-2026 21:22:04 UTC] [HambakTech Router Error]: SQLSTATE[HY000]: General error: 1364 Field 'id' doesn't have a default value in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+[06-Dec-2026 21:22:05 UTC] [PricingSafeguard BLOCKED] domain=airtime key=airtime:MTN code=LOSS_MAKING_SERVICE_BLOCKED user=314f4d44-4f03-4ec1-9411-3f3b542ab721 reason=Blocked confirmed negative margin on airtime:airtime:MTN (selling ₦495.00 < total cost ₦500.00 [base ₦500.00 + fee ₦0.00 + comm ₦0.00], loss ₦5.00).
+[06-Dec-2026 21:22:05 UTC] [HambakTech Router Error]: SQLSTATE[HY000]: General error: 1364 Field 'id' doesn't have a default value in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+[06-Dec-2026 21:22:10 UTC] [HambakTech PaystackWebhookRejected]: Invalid or missing X-Paystack-Signature header | context={"ip":"34.34.246.210","has_signature":true}
+[06-Dec-2026 21:22:10 UTC] [HambakTech FlutterwaveWebhookIgnored]: Retired Flutterwave webhook endpoint called | context={"ip":"34.34.246.210"}
+[06-Dec-2026 21:23:22 UTC] [PricingSafeguard BLOCKED] domain=airtime key=airtime:MTN code=LOSS_MAKING_SERVICE_BLOCKED user=314f4d44-4f03-4ec1-9411-3f3b542ab721 reason=Blocked confirmed negative margin on airtime:airtime:MTN (selling ₦495.00 < total cost ₦500.00 [base ₦500.00 + fee ₦0.00 + comm ₦0.00], loss ₦5.00).
+[06-Dec-2026 23:26:36 UTC] PHP Fatal error:  Uncaught Error: Class "HambakTech\Config\DatabaseConfig" not found in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:23
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(29): HambakTech\Core\Database->__construct()
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_bvn_ro_92b57f3bf6f3.php(20): HambakTech\Core\Database::getInstance()
+#2 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php on line 23
+[06-Dec-2026 23:27:06 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'health_status' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:42
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(42): PDOStatement->execute(Array)
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(55): HambakTech\Core\Database->query('SELECT id, name...', Array)
+#2 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_bvn_ro_8f29eaf218e7.php(24): HambakTech\Core\Database->fetchAll('SELECT id, name...')
+#3 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php on line 42
+[06-Dec-2026 23:37:38 UTC] PHP Fatal error:  Uncaught TypeError: HambakTech\Adapters\Verification\TwoSureVerifyAdapter::buildRequestPayload(): Argument #2 ($payload) must be of type array, string given in /home/qfqzpeqx/staging.hambaktech.com.ng/api/adapters/verification/TwoSureVerifyAdapter.php:58
+Stack trace:
+#0 [internal function]: HambakTech\Adapters\Verification\TwoSureVerifyAdapter->buildRequestPayload('bvn_v2.php', '22200000001', Array)
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_bvn_stage_verify_tmp.php(131): ReflectionMethod->invoke(Object(HambakTech\Adapters\Verification\TwoSureVerifyAdapter), 'bvn_v2.php', '22200000001', Array)
+#2 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/adapters/verification/TwoSureVerifyAdapter.php on line 58
+[06-Dec-2026 23:37:55 UTC] PHP Fatal error:  Uncaught TypeError: HambakTech\Adapters\Verification\TwoSureVerifyAdapter::buildRequestPayload(): Argument #2 ($payload) must be of type array, string given in /home/qfqzpeqx/staging.hambaktech.com.ng/api/adapters/verification/TwoSureVerifyAdapter.php:58
+Stack trace:
+#0 [internal function]: HambakTech\Adapters\Verification\TwoSureVerifyAdapter->buildRequestPayload('bvn_v2.php', '22200000001', Array)
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/bvn_stage_verify_probe.php(124): ReflectionMethod->invoke(Object(HambakTech\Adapters\Verification\TwoSureVerifyAdapter), 'bvn_v2.php', '22200000001', Array)
+#2 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/adapters/verification/TwoSureVerifyAdapter.php on line 58
+[07-Dec-2026 17:52:42 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[07-Dec-2026 17:52:49 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[07-Dec-2026 17:52:55 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[07-Dec-2026 17:53:01 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[07-Dec-2026 17:53:09 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[07-Dec-2026 18:32:08 UTC] [HambakTech Router Error]: SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry 'STG_NC_01' for key 'neco_unity_colleges.college_code' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+[07-Dec-2026 18:43:10 UTC] [HambakTech PaystackWebhookRejected]: Invalid or missing X-Paystack-Signature header | context={"ip":"34.34.246.110","has_signature":true}
+[07-Dec-2026 18:43:10 UTC] [HambakTech FlutterwaveWebhookIgnored]: Retired Flutterwave webhook endpoint called | context={"ip":"34.34.246.110"}
+[07-Dec-2026 18:43:47 UTC] [HambakTech PaystackWebhookRejected]: Invalid or missing X-Paystack-Signature header | context={"ip":"34.34.246.110","has_signature":true}
+[07-Dec-2026 18:43:47 UTC] [HambakTech FlutterwaveWebhookIgnored]: Retired Flutterwave webhook endpoint called | context={"ip":"34.34.246.110"}
+[08-Dec-2026 22:47:28 UTC] [HambakTech Router Error]: Explicit ENV_FILE path is missing or unreadable; refusing to fall back to default environment. in /home/qfqzpeqx/staging.hambaktech.com.ng/api/config/env.php:81
+[08-Dec-2026 22:47:28 UTC] [HambakTech Router Error]: Explicit ENV_FILE path is missing or unreadable; refusing to fall back to default environment. in /home/qfqzpeqx/staging.hambaktech.com.ng/api/config/env.php:81
+[08-Dec-2026 23:14:44 UTC] [HambakTech Router Error]: SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry 'qa_ins_01' for key 'academy_instructors.uk_ai_user' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+[08-Dec-2026 23:16:28 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[08-Dec-2026 23:17:28 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[08-Dec-2026 23:17:32 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[08-Dec-2026 23:17:33 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[08-Dec-2026 23:17:36 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[08-Dec-2026 23:17:38 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[08-Dec-2026 23:17:39 UTC] [FootprintService::record] SQLSTATE[01000]: Warning: 1265 Data truncated for column 'category' at row 1
+[09-Dec-2026 20:03:40 UTC] PHP Fatal error:  Cannot redeclare HambakTech\Controllers\AdminController::previewDashboard() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/controllers/AdminController.php on line 8425
+[09-Dec-2026 20:07:39 UTC] [HambakTech PaystackWebhookRejected]: Invalid or missing X-Paystack-Signature header | context={"ip":"34.96.39.59","has_signature":true}
+[09-Dec-2026 20:07:39 UTC] [HambakTech FlutterwaveWebhookIgnored]: Retired Flutterwave webhook endpoint called | context={"ip":"34.96.39.59"}
+[10-Dec-2026 12:18:10 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'login_blocked' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_stg_probe_2f5b9fc59872.php:26
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_stg_probe_2f5b9fc59872.php(26): PDO->query('SELECT id, emai...')
+#1 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_stg_probe_2f5b9fc59872.php on line 26
+[10-Dec-2026 12:21:51 UTC] PHP Fatal error:  Uncaught Error: Call to undefined method HambakTech\Core\Router::patch() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/index.php:973
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/index.php on line 973
+[10-Dec-2026 13:16:52 UTC] PHP Fatal error:  Uncaught Error: Class "HambakTech\Config\DatabaseConfig" not found in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:23
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(29): HambakTech\Core\Database->__construct()
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_diag_48863453eba6.php(6): HambakTech\Core\Database::getInstance()
+#2 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php on line 23
+[10-Dec-2026 13:28:39 UTC] [HambakTech PasswordResetProviderUnconfigured]: Password reset OTP requested while both SMTP and SMS OTP providers are unconfigured. | context={"email_diag":{"configured":false,"host":"mail.hambaktech.com.ng","port":465,"encryption":"ssl","has_db_override":false,"has_username":true,"has_password":false,"from_email":"support@hambaktech.com.ng"},"sms_diag":{"provider":"termii","configured":false,"has_api_key":false,"gateway_enabled":false,"otp_sms_enabled":false,"sender_id":"HAMBAKTECH","route":"generic"}}
+[10-Dec-2026 13:28:39 UTC] [HambakTech PasswordResetProviderUnconfigured]: Password reset OTP requested while both SMTP and SMS OTP providers are unconfigured. | context={"email_diag":{"configured":false,"host":"mail.hambaktech.com.ng","port":465,"encryption":"ssl","has_db_override":false,"has_username":true,"has_password":false,"from_email":"support@hambaktech.com.ng"},"sms_diag":{"provider":"termii","configured":false,"has_api_key":false,"gateway_enabled":false,"otp_sms_enabled":false,"sender_id":"HAMBAKTECH","route":"generic"}}
+[10-Dec-2026 13:28:40 UTC] [HambakTech PasswordResetProviderUnconfigured]: Password reset OTP requested while both SMTP and SMS OTP providers are unconfigured. | context={"email_diag":{"configured":false,"host":"mail.hambaktech.com.ng","port":465,"encryption":"ssl","has_db_override":false,"has_username":true,"has_password":false,"from_email":"support@hambaktech.com.ng"},"sms_diag":{"provider":"termii","configured":false,"has_api_key":false,"gateway_enabled":false,"otp_sms_enabled":false,"sender_id":"HAMBAKTECH","route":"generic"}}
+[10-Dec-2026 13:43:55 UTC] PHP Fatal error:  Uncaught Error: Class "HambakTech\Config\Env" not found in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_qa_p23_probe_9e31a7d4.php:13
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_qa_p23_probe_9e31a7d4.php on line 13
+[10-Dec-2026 13:43:55 UTC] PHP Fatal error:  Uncaught Error: Class "HambakTech\Config\Env" not found in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_qa_p23_probe_9e31a7d4.php:13
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_qa_p23_probe_9e31a7d4.php on line 13
+[10-Dec-2026 13:43:55 UTC] PHP Fatal error:  Uncaught Error: Class "HambakTech\Config\Env" not found in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_qa_p23_probe_9e31a7d4.php:13
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_qa_p23_probe_9e31a7d4.php on line 13
+[10-Dec-2026 13:44:47 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'phone' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(62): PDOStatement->execute(Array)
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_qa_p23_probe_9e31a7d4.php(81): HambakTech\Core\Database->execute('INSERT INTO use...', Array)
+#2 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php on line 62
+[10-Dec-2026 13:45:36 UTC] [HambakTech PasswordResetProviderUnconfigured]: Password reset OTP requested while both SMTP and SMS OTP providers are unconfigured. | context={"email_diag":{"configured":false,"host":"mail.hambaktech.com.ng","port":465,"encryption":"ssl","has_db_override":false,"has_username":true,"has_password":false,"from_email":"support@hambaktech.com.ng"},"sms_diag":{"provider":"termii","configured":false,"has_api_key":false,"gateway_enabled":false,"otp_sms_enabled":false,"sender_id":"HAMBAKTECH","route":"generic"}}
+[10-Dec-2026 13:46:33 UTC] [HambakTech PasswordResetProviderUnconfigured]: Password reset OTP requested while both SMTP and SMS OTP providers are unconfigured. | context={"email_diag":{"configured":false,"host":"mail.hambaktech.com.ng","port":465,"encryption":"ssl","has_db_override":false,"has_username":true,"has_password":false,"from_email":"support@hambaktech.com.ng"},"sms_diag":{"provider":"termii","configured":false,"has_api_key":false,"gateway_enabled":false,"otp_sms_enabled":false,"sender_id":"HAMBAKTECH","route":"generic"}}
+[10-Dec-2026 13:53:28 UTC] [HambakTech PasswordResetProviderUnconfigured]: Password reset OTP requested while both SMTP and SMS OTP providers are unconfigured. | context={"email_diag":{"configured":false,"host":"mail.hambaktech.com.ng","port":465,"encryption":"ssl","has_db_override":false,"has_username":true,"has_password":false,"from_email":"support@hambaktech.com.ng"},"sms_diag":{"provider":"termii","configured":false,"has_api_key":false,"gateway_enabled":false,"otp_sms_enabled":false,"sender_id":"HAMBAKTECH","route":"generic"}}
+[10-Dec-2026 13:53:43 UTC] [HambakTech PasswordResetProviderUnconfigured]: Password reset OTP requested while both SMTP and SMS OTP providers are unconfigured. | context={"email_diag":{"configured":false,"host":"mail.hambaktech.com.ng","port":465,"encryption":"ssl","has_db_override":false,"has_username":true,"has_password":false,"from_email":"support@hambaktech.com.ng"},"sms_diag":{"provider":"termii","configured":false,"has_api_key":false,"gateway_enabled":false,"otp_sms_enabled":false,"sender_id":"HAMBAKTECH","route":"generic"}}
+[10-Dec-2026 14:18:36 UTC] PHP Parse error:  syntax error, unexpected token "=", expecting end of file in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_qa_probe.php on line 15
+[10-Dec-2026 15:34:45 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'phone' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(62): PDOStatement->execute(Array)
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_reg_712348c2c345d5f7.php(19): HambakTech\Core\Database->execute('INSERT INTO use...', Array)
+#2 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php on line 62
+[10-Dec-2026 16:29:32 UTC] PHP Fatal error:  Uncaught Error: Class "Database" not found in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_inv_c09040f4e462.php:23
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_inv_c09040f4e462.php on line 23
+[10-Dec-2026 16:29:57 UTC] PHP Warning:  require_once(/home/qfqzpeqx/staging.hambaktech.com.ng/api/config/bootstrap.php): Failed to open stream: No such file or directory in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_inv_4638484abaf8.php on line 6
+[10-Dec-2026 16:30:12 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'error_message' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_inv_279e22b28d95.php:39
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_inv_279e22b28d95.php(39): PDO->query('SELECT id, reci...')
+#1 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_inv_279e22b28d95.php on line 39
+[10-Dec-2026 16:31:01 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'actor_email' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_chk_0a738665269d.php:49
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_chk_0a738665269d.php(49): PDO->query('SELECT id, acto...')
+#1 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_chk_0a738665269d.php on line 49
+[10-Dec-2026 16:31:46 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[42S02]: Base table or view not found: 1146 Table 'qfqzpeqx_staging.rate_limits' doesn't exist in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_fp2_d7bc845d8a9d.php:12
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_fp2_d7bc845d8a9d.php(12): PDO->query('SELECT * FROM r...')
+#1 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_fp2_d7bc845d8a9d.php on line 12
+[10-Dec-2026 16:34:16 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'appointed_at' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:42
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(42): PDOStatement->execute(Array)
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(48): HambakTech\Core\Database->query('SELECT id, user...', Array)
+#2 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_adm_0d213db90b29.php(35): HambakTech\Core\Database->fetchOne('SELECT id, user...')
+#3 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php on line 42
+[11-Dec-2026 13:05:17 UTC] PHP Fatal error:  Uncaught Error: Class "HambakTech\Config\Database" not found in /home/qfqzpeqx/staging.hambaktech.com.ng/api/__hacos_stage_runner_verify.php:24
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/__hacos_stage_runner_verify.php on line 24
+[11-Dec-2026 13:08:39 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[HY000]: General error: 2014 Cannot execute queries while other unbuffered queries are active.  Consider using PDOStatement::fetchAll().  Alternatively, if your code is only ever going to run against mysql, you may enable query buffering by setting the PDO::MYSQL_ATTR_USE_BUFFERED_QUERY attribute. in /home/qfqzpeqx/staging.hambaktech.com.ng/api/__hacos_stage_runner_verify.php:144
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/__hacos_stage_runner_verify.php(144): PDO->exec('DEALLOCATE PREP...')
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/__hacos_stage_runner_verify.php(159): {closure}(Object(PDO), '-- ============...')
+#2 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/__hacos_stage_runner_verify.php on line 144
+[11-Dec-2026 13:12:33 UTC] [HambakTech Router Error]: Call to private method HambakTech\Services\Hacos\HacosFoundationService::fetchDepartments() from scope HambakTech\Services\Hacos\HacosCommandCentreService in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/Hacos/HacosCommandCentreService.php:55
+[11-Dec-2026 13:12:35 UTC] [HambakTech Router Error]: Call to private method HambakTech\Services\Hacos\HacosFoundationService::fetchDepartments() from scope HambakTech\Services\Hacos\HacosCommandCentreService in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/Hacos/HacosCommandCentreService.php:453
+[11-Dec-2026 13:12:36 UTC] [HambakTech Router Error]: Call to private method HambakTech\Services\Hacos\HacosFoundationService::fetchDepartments() from scope HambakTech\Services\Hacos\HacosCommandCentreService in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/Hacos/HacosCommandCentreService.php:453
+[11-Dec-2026 13:12:38 UTC] [HambakTech Router Error]: Call to private method HambakTech\Services\Hacos\HacosFoundationService::fetchDepartments() from scope HambakTech\Services\Hacos\HacosCommandCentreService in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/Hacos/HacosCommandCentreService.php:638
+[11-Dec-2026 18:46:27 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'failed_login_attempts' in 'field list' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(62): PDOStatement->execute(Array)
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_diag_8c4f19a2.php(18): HambakTech\Core\Database->execute('INSERT INTO use...', Array)
+#2 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php on line 62
+[11-Dec-2026 19:01:50 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[42S22]: Column not found: 1054 Unknown column 'brief_type' in 'where clause' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(62): PDOStatement->execute(Array)
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_diag_8c4f19a2.php(19): HambakTech\Core\Database->execute('DELETE FROM hac...')
+#2 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php on line 62
+[12-Dec-2026 10:13:09 UTC] [HambakTech Router Error]: SQLSTATE[HY000]: General error: 1364 Field 'allowed_service_codes_json' doesn't have a default value in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+[12-Dec-2026 10:13:09 UTC] [HambakTech Router Error]: SQLSTATE[HY000]: General error: 1364 Field 'allowed_service_codes_json' doesn't have a default value in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+[13-Dec-2026 14:07:46 UTC] PHP Warning:  Undefined array key "status" in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/Hacos/HacosReportingAutomationService.php on line 319
+[13-Dec-2026 14:07:46 UTC] [HambakTech Router Error]: SQLSTATE[01000]: Warning: 1265 Data truncated for column 'status' at row 1 in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+[13-Dec-2026 14:07:47 UTC] PHP Warning:  Undefined array key "status" in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/Hacos/HacosReportingAutomationService.php on line 588
+[13-Dec-2026 14:07:47 UTC] [HambakTech Router Error]: SQLSTATE[01000]: Warning: 1265 Data truncated for column 'status' at row 1 in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+[13-Dec-2026 14:07:47 UTC] PHP Warning:  Undefined array key "status" in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/Hacos/HacosReportingAutomationService.php on line 814
+[13-Dec-2026 14:07:47 UTC] [HambakTech Router Error]: SQLSTATE[01000]: Warning: 1265 Data truncated for column 'status' at row 1 in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+[13-Dec-2026 14:16:11 UTC] [HambakTech Router Error]: SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry 'RPT_STAGING_TEMP_OPS_REPORT_DEF' for key 'hacos_report_definitions.uq_hrd_code' in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+[13-Dec-2026 14:58:36 UTC] PHP Warning:  require_once(/home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Config.php): Failed to open stream: No such file or directory in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_tx_remed_verify.php on line 13
+[13-Dec-2026 14:58:36 UTC] PHP Fatal error:  Uncaught Error: Failed opening required '/home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Config.php' (include_path='.:/opt/cpanel/ea-php83/root/usr/share/pear') in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_tx_remed_verify.php:13
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_tx_remed_verify.php on line 13
+[13-Dec-2026 14:59:38 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[HY000]: General error: 1364 Field 'phone_number' doesn't have a default value in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(62): PDOStatement->execute(Array)
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_tx_remed_verify.php(123): HambakTech\Core\Database->execute('INSERT INTO use...', Array)
+#2 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_tx_remed_verify.php(150): {closure}('qa_tx_ceo_17971...', 'qa_tx_ceo_17971...', 'superadmin', 0)
+#3 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php on line 62
+[13-Dec-2026 15:00:28 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[HY000]: General error: 1364 Field 'referral_code' doesn't have a default value in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php(62): PDOStatement->execute(Array)
+#1 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_tx_remed_verify.php(122): HambakTech\Core\Database->execute('INSERT INTO use...', Array)
+#2 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_tx_remed_verify.php(149): {closure}('qa_tx_ceo_17971...', 'qa_tx_ceo_17971...', 'superadmin', 0)
+#3 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php on line 62
+[13-Dec-2026 15:03:06 UTC] PHP Fatal error:  Uncaught Error: Call to undefined method HambakTech\Services\Hacos\HacosCommercialService::getAuthorizationPolicy() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_locks_chk.php:12
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_locks_chk.php on line 12
+[14-Dec-2026 22:32:00 UTC] PHP Warning:  require(/home/qfqzpeqx/staging.hambaktech.com.ng/api/autoload.php): Failed to open stream: No such file or directory in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_diag_pin_notif_55e14c39.php on line 7
+[14-Dec-2026 22:32:00 UTC] PHP Warning:  require(/home/qfqzpeqx/staging.hambaktech.com.ng/api/autoload.php): Failed to open stream: No such file or directory in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_diag_pin_notif_55e14c39.php on line 7
+[14-Dec-2026 22:32:00 UTC] PHP Fatal error:  Uncaught Error: Failed opening required '/home/qfqzpeqx/staging.hambaktech.com.ng/api/autoload.php' (include_path='.:/opt/cpanel/ea-php83/root/usr/share/pear') in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_diag_pin_notif_55e14c39.php:7
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_diag_pin_notif_55e14c39.php on line 7
+[14-Dec-2026 23:02:47 UTC] [HambakTech TheGreenDomeWebhookUnconfigured]: API bearer token missing for pull-back verification
+[16-Dec-2026 16:59:57 UTC] PHP Fatal error:  Uncaught Error: Call to undefined method HambakTech\Services\Hacos\HacosCommercialService::getPolicy() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_stg_qa_probe.php:87
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_stg_qa_probe.php on line 87
+[16-Dec-2026 16:59:57 UTC] PHP Fatal error:  Cannot declare class HambakTech\Config\DatabaseConfig, because the name is already in use in /home/qfqzpeqx/staging.hambaktech.com.ng/api/config/database.php on line 16
+[16-Dec-2026 17:00:58 UTC] PHP Fatal error:  Uncaught Error: Call to undefined method HambakTech\Services\WebPushService::isConfigured() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_stg_qa_probe.php:203
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_stg_qa_probe.php on line 203
+[16-Dec-2026 20:47:17 UTC] [HambakTech DB Connection Failed]: SQLSTATE[HY000] [1040] Too many connections
+[16-Dec-2026 20:47:17 UTC] [HambakTech Router Error]: Service temporarily unavailable. Please contact support if the issue persists. in /home/qfqzpeqx/staging.hambaktech.com.ng/api/config/database.php:55
+[16-Dec-2026 20:47:21 UTC] [HambakTech DB Connection Failed]: SQLSTATE[HY000] [1040] Too many connections
+[16-Dec-2026 20:47:21 UTC] [HambakTech Router Error]: Service temporarily unavailable. Please contact support if the issue persists. in /home/qfqzpeqx/staging.hambaktech.com.ng/api/config/database.php:55
+[16-Dec-2026 20:47:23 UTC] [HambakTech DB Connection Failed]: SQLSTATE[HY000] [1040] Too many connections
+[16-Dec-2026 20:47:23 UTC] [HambakTech Router Error]: Service temporarily unavailable. Please contact support if the issue persists. in /home/qfqzpeqx/staging.hambaktech.com.ng/api/config/database.php:55
+[16-Dec-2026 20:47:31 UTC] [HambakTech DB Connection Failed]: SQLSTATE[HY000] [1040] Too many connections
+[16-Dec-2026 20:47:31 UTC] [HambakTech Router Error]: Service temporarily unavailable. Please contact support if the issue persists. in /home/qfqzpeqx/staging.hambaktech.com.ng/api/config/database.php:55
+[16-Dec-2026 20:47:38 UTC] [HambakTech DB Connection Failed]: SQLSTATE[HY000] [1040] Too many connections
+[16-Dec-2026 20:47:38 UTC] [HambakTech Router Error]: Service temporarily unavailable. Please contact support if the issue persists. in /home/qfqzpeqx/staging.hambaktech.com.ng/api/config/database.php:55
+[16-Dec-2026 20:47:39 UTC] [HambakTech DB Connection Failed]: SQLSTATE[HY000] [1040] Too many connections
+[16-Dec-2026 20:47:39 UTC] [HambakTech Router Error]: Service temporarily unavailable. Please contact support if the issue persists. in /home/qfqzpeqx/staging.hambaktech.com.ng/api/config/database.php:55
+[16-Dec-2026 20:47:40 UTC] [HambakTech DB Connection Failed]: SQLSTATE[HY000] [1040] Too many connections
+[16-Dec-2026 20:47:40 UTC] [HambakTech Router Error]: Service temporarily unavailable. Please contact support if the issue persists. in /home/qfqzpeqx/staging.hambaktech.com.ng/api/config/database.php:55
+[16-Dec-2026 20:47:41 UTC] [HambakTech DB Connection Failed]: SQLSTATE[HY000] [1040] Too many connections
+[16-Dec-2026 20:47:41 UTC] [HambakTech Router Error]: Service temporarily unavailable. Please contact support if the issue persists. in /home/qfqzpeqx/staging.hambaktech.com.ng/api/config/database.php:55
+[16-Dec-2026 20:47:43 UTC] [HambakTech DB Connection Failed]: SQLSTATE[HY000] [1040] Too many connections
+[16-Dec-2026 20:47:43 UTC] [HambakTech Router Error]: Service temporarily unavailable. Please contact support if the issue persists. in /home/qfqzpeqx/staging.hambaktech.com.ng/api/config/database.php:55
+[16-Dec-2026 20:47:43 UTC] [HambakTech DB Connection Failed]: SQLSTATE[HY000] [1040] Too many connections
+[16-Dec-2026 20:47:43 UTC] [HambakTech Router Error]: Service temporarily unavailable. Please contact support if the issue persists. in /home/qfqzpeqx/staging.hambaktech.com.ng/api/config/database.php:55
+[16-Dec-2026 20:47:43 UTC] [HambakTech DB Connection Failed]: SQLSTATE[HY000] [1040] Too many connections
+[16-Dec-2026 20:47:43 UTC] [HambakTech Router Error]: Service temporarily unavailable. Please contact support if the issue persists. in /home/qfqzpeqx/staging.hambaktech.com.ng/api/config/database.php:55
+[16-Dec-2026 20:52:11 UTC] [HambakTech Router Error]: SQLSTATE[01000]: Warning: 1265 Data truncated for column 'status' at row 1 in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Database.php:62
+[16-Dec-2026 21:14:32 UTC] PHP Warning:  require_once(/home/qfqzpeqx/staging.hambaktech.com.ng/api/services/Hacos/HacosAuditService.php): Failed to open stream: No such file or directory in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_stg_diag_cfad9682c06c.php on line 99
+[16-Dec-2026 21:14:32 UTC] PHP Fatal error:  Uncaught Error: Failed opening required '/home/qfqzpeqx/staging.hambaktech.com.ng/api/services/Hacos/HacosAuditService.php' (include_path='.:/opt/cpanel/ea-php83/root/usr/share/pear') in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_stg_diag_cfad9682c06c.php:99
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_stg_diag_cfad9682c06c.php on line 99
+[16-Dec-2026 21:15:29 UTC] PHP Fatal error:  Uncaught PDOException: SQLSTATE[42S02]: Base table or view not found: 1146 Table 'qfqzpeqx_staging.settings' doesn't exist in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_stg_diag_50167a4c01b7.php:100
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_stg_diag_50167a4c01b7.php(100): PDO->query('SELECT setting_...')
+#1 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_stg_diag_50167a4c01b7.php on line 100
+[16-Dec-2026 21:16:30 UTC] PHP Fatal error:  Uncaught mysqli_sql_exception: Access denied for user 'qfqzpeqx_stguser'@'localhost' (using password: NO) in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_stg_diag_9780d241808e.php:166
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_stg_diag_9780d241808e.php(166): mysqli->__construct('127.0.0.1', 'qfqzpeqx_stguse...', Object(SensitiveParameterValue), 'qfqzpeqx_stg_rb')
+#1 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_hacos_stg_diag_9780d241808e.php on line 166
+[17-Dec-2026 11:51:15 UTC] [HambakTech Router Error]: Call to undefined method HambakTech\Services\Hacos\HacosCommercialService::getCommercialGate() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/Hacos/HacosCommandCentreService.php:1614
+[17-Dec-2026 11:53:21 UTC] [HambakTech Router Error]: Call to undefined method HambakTech\Services\Hacos\HacosCommercialService::getCommercialGate() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/Hacos/HacosCommandCentreService.php:1614
+[17-Dec-2026 12:42:50 UTC] [HambakTech EmailVerificationDispatchFailed]: SMTP authentication failed: 535 Incorrect authentication data | context={"user_id":"192a696a-5540-4791-bac2-3fc1575e78f4","email":"qa.ceo.mxrjur1g@staging.hambak-qa.local"}
+[17-Dec-2026 12:42:58 UTC] [HambakTech EmailVerificationDispatchFailed]: SMTP authentication failed: 535 Incorrect authentication data | context={"user_id":"63815e9d-caff-42ac-9d3a-9ec60d17e901","email":"qa.ops.mxrjur1g@staging.hambak-qa.local"}
+[17-Dec-2026 12:43:04 UTC] [HambakTech EmailVerificationDispatchFailed]: SMTP authentication failed: 535 Incorrect authentication data | context={"user_id":"e4ed8a5a-7f30-4409-84c2-b93ff5018c4f","email":"qa.fin.mxrjur1g@staging.hambak-qa.local"}
+[17-Dec-2026 12:44:17 UTC] [HambakTech EmailVerificationDispatchFailed]: SMTP authentication failed: 535 Incorrect authentication data | context={"user_id":"4bbeb06f-1076-48ac-803b-8c09c5d29a70","email":"qa.ceo.mxrjwksd@staging.hambak-qa.local"}
+[17-Dec-2026 12:44:24 UTC] [HambakTech EmailVerificationDispatchFailed]: SMTP authentication failed: 535 Incorrect authentication data | context={"user_id":"df4b2840-ec01-4a88-b7a6-8315cfab38ba","email":"qa.ops.mxrjwksd@staging.hambak-qa.local"}
+[17-Dec-2026 12:44:31 UTC] [HambakTech EmailVerificationDispatchFailed]: SMTP authentication failed: 535 Incorrect authentication data | context={"user_id":"b0877070-ebf2-45f2-9783-850fc70c7583","email":"qa.fin.mxrjwksd@staging.hambak-qa.local"}
+[17-Dec-2026 12:48:37 UTC] [HambakTech EmailVerificationDispatchFailed]: SMTP authentication failed: 535 Incorrect authentication data | context={"user_id":"d68afde4-77c4-407f-9569-02a6fcba9547","email":"qa.pwceo.pwmxrk277b@staging.hambak-qa.local"}
+[17-Dec-2026 12:54:58 UTC] [HambakTech EmailVerificationDispatchFailed]: SMTP authentication failed: 535 Incorrect authentication data | context={"user_id":"66b4d00d-7512-4a5d-abae-77395c1e3c49","email":"qa.pwmob.mobmxrkaao2@staging.hambak-qa.local"}
+[17-Dec-2026 17:54:20 UTC] PHP Fatal error:  Uncaught Error: Call to undefined method HambakTech\Services\Hacos\HacosFeatureFlagService::evaluateSecurityControlPrerequisites() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_ac1_step6b.php:19
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_ac1_step6b.php on line 19
+[17-Dec-2026 17:56:37 UTC] PHP Fatal error:  Uncaught Error: Call to undefined method HambakTech\Services\Hacos\HacosFeatureFlagService::evaluateSecurityControlPrerequisites() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_ac1_step6b.php:33
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_tmp_ac1_step6b.php on line 33
+[19-Dec-2026 03:14:24 UTC] [HambakTech Router Error]: Class "HambakTech\Services\Hacos\HacosCredentialAccessService" not found in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/Hacos/HacosApiOpsService.php:178
+[19-Dec-2026 03:14:41 UTC] [HambakTech Router Error]: Class "HambakTech\Services\Hacos\HacosCredentialAccessService" not found in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/Hacos/HacosApiOpsService.php:178
+[19-Dec-2026 04:09:21 UTC] [HambakTech Router Error]: Call to undefined method HambakTech\Controllers\SupportController::assistantMessage() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Router.php:88
+[19-Dec-2026 05:04:13 UTC] [HambakTech Router Error]: Call to undefined method HambakTech\Controllers\SupportController::assistantMessage() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Router.php:88
+[19-Dec-2026 05:04:13 UTC] [HambakTech Router Error]: Call to undefined method HambakTech\Controllers\SupportController::assistantMessage() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Router.php:88
+[19-Dec-2026 05:04:13 UTC] [HambakTech Router Error]: Call to undefined method HambakTech\Controllers\SupportController::assistantMessage() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Router.php:88
+[19-Dec-2026 05:04:13 UTC] [HambakTech Router Error]: Call to undefined method HambakTech\Controllers\SupportController::assistantMessage() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Router.php:88
+[19-Dec-2026 05:04:13 UTC] [HambakTech Router Error]: Call to undefined method HambakTech\Controllers\SupportController::assistantMessage() in /home/qfqzpeqx/staging.hambaktech.com.ng/api/core/Router.php:88
+[23-Dec-2026 20:27:05 UTC] PHP Warning:  require_once(/home/qfqzpeqx/staging.hambaktech.com.ng/api/bootstrap.php): Failed to open stream: No such file or directory in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_p6_t16_tndwb3wm2f.php on line 9
+[23-Dec-2026 20:27:25 UTC] PHP Warning:  require_once(/home/qfqzpeqx/staging.hambaktech.com.ng/api/bootstrap.php): Failed to open stream: No such file or directory in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_p6_t16_g5qj74uwj5.php on line 9
+[23-Dec-2026 20:55:11 UTC] PHP Warning:  Undefined array key "hacos_role" in /home/qfqzpeqx/staging.hambaktech.com.ng/api/services/Hacos/HacosPermissionService.php on line 746
+[23-Dec-2026 20:55:11 UTC] [Response::error sanitized status=403 code=HACOS_PERMISSION_DENIED]: Access denied. Missing required HACOS governance permission 'hacos.knowledge.read'.
+[23-Dec-2026 21:43:04 UTC] PHP Fatal error:  Uncaught Error: Class "Database" not found in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_diag_cl_27a30a3f.php:23
+Stack trace:
+#0 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_diag_cl_27a30a3f.php on line 23
+[23-Dec-2026 22:00:10 UTC] PHP Fatal error:  Uncaught TypeError: stripos(): Argument #2 ($needle) must be of type string, int given in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_sec_ro_d27ecd7b.php:54
+Stack trace:
+#0 /home/qfqzpeqx/staging.hambaktech.com.ng/api/_sec_ro_d27ecd7b.php(54): stripos('#1 /home/qfqzpe...', 1203)
+#1 {main}
+  thrown in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_sec_ro_d27ecd7b.php on line 54
+[23-Dec-2026 22:05:47 UTC] PHP Parse error:  syntax error, unexpected token "{" in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_acc30_d2668eb6.php on line 12
+[28-Dec-2026 13:06:30 UTC] PHP Warning:  require_once(/home/qfqzpeqx/staging.hambaktech.com.ng/api/vendor/autoload.php): Failed to open stream: No such file or directory in /home/qfqzpeqx/staging.hambaktech.com.ng/api/_e2e_ai_935bc2537eca.php on line 27

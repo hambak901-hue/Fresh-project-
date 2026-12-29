@@ -28,6 +28,73 @@ class MailService
         'reply_to' => 'support@hambaktech.com.ng',
     ];
 
+    /**
+     * Critical system & security email audit actions that bypass user opt-out
+     * so account recovery, OTP, MFA, verification, and security alerts always deliver.
+     */
+    public const SYSTEM_AUDIT_ACTIONS = [
+        'OTP_DISPATCHED',
+        'EMAIL_VERIFICATION_DISPATCHED',
+        'MFA_OTP_DISPATCHED',
+        'LOGIN_ALERT_SENT',
+        'SUPERADMIN_PASSWORD_RESET_EMAIL',
+        'PIN_RESET_OTP_DISPATCHED',
+        'PIN_RESET_OTP',
+        'PIN_LOCKOUT_ALERT',
+        'ACCOUNT_SECURITY_ALERT',
+        'PASSWORD_CHANGED_ALERT',
+        'PIN_CHANGED_ALERT',
+        'ADMIN_SMTP_TEST',
+        'SYSTEM_SECURITY_NOTICE',
+        'SUPERADMIN_GLOBAL_ACTIVITY_ARCHIVE',
+    ];
+
+    /**
+     * Check whether a recipient (customer, staff, admin, or superadmin) allows non-system email notifications.
+     * Defaults to true (ON) when no preference has been set.
+     */
+    public static function isEmailNotificationAllowed(Database $db, string $recipientEmail, bool $isSystem = false): bool
+    {
+        if ($isSystem) {
+            return true;
+        }
+        $cleanEmail = strtolower(trim($recipientEmail));
+        if ($cleanEmail === '' || !filter_var($cleanEmail, FILTER_VALIDATE_EMAIL)) {
+            return true;
+        }
+        try {
+            $row = $db->fetchOne(
+                'SELECT up.notification_preferences
+                 FROM users u
+                 LEFT JOIN user_profiles up ON up.user_id = u.id
+                 WHERE LOWER(u.email) = :email
+                 LIMIT 1',
+                ['email' => $cleanEmail]
+            );
+            if (!$row || empty($row['notification_preferences'])) {
+                return true;
+            }
+            $prefs = is_array($row['notification_preferences'])
+                ? $row['notification_preferences']
+                : json_decode((string)$row['notification_preferences'], true);
+            if (!is_array($prefs)) {
+                return true;
+            }
+            foreach (['email_notifications', 'email_alerts'] as $key) {
+                if (array_key_exists($key, $prefs)) {
+                    $v = $prefs[$key];
+                    if ($v === false || $v === 0 || $v === '0' || strtolower((string)$v) === 'false') {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        } catch (Throwable) {
+            // Fail open for email delivery check if profile lookup encounters transient schema mismatch
+            return true;
+        }
+    }
+
     private Database $db;
     private array $config;
     private bool $hasDbOverride = false;
@@ -254,9 +321,64 @@ class MailService
         $fromName = trim((string)($options['from_name'] ?? ($this->config['from_name'] ?? 'HambakTech Support')));
         $replyTo = trim((string)($options['reply_to'] ?? ($this->config['reply_to'] ?? $fromEmail)));
         $textBody = (string)($options['text_body'] ?? '');
+        $attachments = is_array($options['attachments'] ?? null) ? $options['attachments'] : [];
         $envelopeFrom = isset($options['envelope_from']) ? trim((string)$options['envelope_from']) : null;
         $isOtpDispatch = !empty($options['is_otp']) || !empty($otp);
         $auditAction = trim((string)($options['audit_action'] ?? ($isOtpDispatch ? 'OTP_DISPATCHED' : 'EMAIL_DISPATCHED')));
+        $isSystemEmail = $isOtpDispatch
+            || !empty($options['is_system'])
+            || in_array(strtoupper($auditAction), self::SYSTEM_AUDIT_ACTIONS, true);
+
+        // Enforce per-user email notification preference (applies to BOTH admins/staff AND customers).
+        // Critical system/security emails (OTP, MFA, password reset, verification, login alerts) always deliver.
+        if (!self::isEmailNotificationAllowed($this->db, $cleanEmail, $isSystemEmail)) {
+            $skipMsg = 'Skipped: recipient disabled email notifications in account settings (on-website notifications remain active).';
+            try {
+                $this->db->execute(
+                    'INSERT INTO email_logs (id, recipient, subject, status, error, host, created_at)
+                     VALUES (:id, :rec, :sub, "skipped", :err, :host, NOW())',
+                    [
+                        'id' => Security::generateUuid(),
+                        'rec' => $cleanEmail,
+                        'sub' => $subject,
+                        'err' => $skipMsg,
+                        'host' => $host,
+                    ]
+                );
+            } catch (Throwable) {
+            }
+            try {
+                $this->db->execute(
+                    'INSERT INTO audit_logs (id, user_id, user_email, action, details, ip_address, created_at)
+                     VALUES (:id, NULL, :email, "EMAIL_SKIPPED_PREFERENCE", :details, "127.0.0.1", NOW())',
+                    [
+                        'id' => Security::generateUuid(),
+                        'email' => $cleanEmail,
+                        'details' => json_encode([
+                            'subject' => $subject,
+                            'original_action' => $auditAction,
+                            'reason' => 'user_email_notifications_disabled',
+                        ]),
+                    ]
+                );
+            } catch (Throwable) {
+            }
+            return [
+                'sent' => false,
+                'smtp_delivered' => false,
+                'skipped' => true,
+                'skip_reason' => 'user_email_notifications_disabled',
+                'message_id' => '',
+                'smtp_response' => '',
+                'from_email' => $fromEmail,
+                'from_name' => $fromName,
+                'reply_to' => $replyTo,
+                'message' => $skipMsg,
+                'error' => null,
+                'channel' => 'email',
+                'recipient' => $cleanEmail,
+            ];
+        }
 
         $deliverySuccess = false;
         $deliveryMessage = '';
@@ -274,8 +396,9 @@ class MailService
                 if (!class_exists(\Hambak\Services\SmtpTransport::class)) {
                     require_once __DIR__ . '/SmtpTransport.php';
                 }
-                $transport = new \Hambak\Services\SmtpTransport($host, $port, $encryption, $username, $password, 15);
-                $res = $transport->send($fromEmail, $fromName, $cleanEmail, $subject, $htmlBody, $textBody, $replyTo, $envelopeFrom);
+                $smtpTimeout = count($attachments) > 0 ? 35 : 15;
+                $transport = new \Hambak\Services\SmtpTransport($host, $port, $encryption, $username, $password, $smtpTimeout);
+                $res = $transport->send($fromEmail, $fromName, $cleanEmail, $subject, $htmlBody, $textBody, $replyTo, $envelopeFrom, $attachments);
 
             if (empty($res['success'])) {
                 $errLower = strtolower((string)($res['error'] ?? ''));
@@ -287,8 +410,8 @@ class MailService
                 $fallbackPort = (int)($this->config['fallback_port'] ?? 587);
                 if ($isConnectErr && $fallbackHost !== '' && ($fallbackHost !== $host || $fallbackPort !== $port)) {
                     $fbEnc = $fallbackPort === 465 ? 'ssl' : 'tls';
-                    $fbTransport = new \Hambak\Services\SmtpTransport($fallbackHost, $fallbackPort, $fbEnc, $username, $password, 15);
-                    $fbRes = $fbTransport->send($fromEmail, $fromName, $cleanEmail, $subject, $htmlBody, $textBody, $replyTo, $envelopeFrom);
+                    $fbTransport = new \Hambak\Services\SmtpTransport($fallbackHost, $fallbackPort, $fbEnc, $username, $password, $smtpTimeout);
+                    $fbRes = $fbTransport->send($fromEmail, $fromName, $cleanEmail, $subject, $htmlBody, $textBody, $replyTo, $envelopeFrom, $attachments);
                     if (!empty($fbRes['success'])) {
                         $res = $fbRes;
                         $activeHost = $fallbackHost;

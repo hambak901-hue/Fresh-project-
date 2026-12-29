@@ -48,12 +48,21 @@ class ResultDocumentService
     public static function providerSupportsOfficialDocument(string $provider, string $serviceKey = '', string $domain = 'verification'): bool
     {
         $dom = strtolower(trim($domain));
-        if ($dom !== 'verification') {
-            return true;
-        }
-
         $prov = strtolower(trim($provider));
         $svc = strtolower(trim($serviceKey));
+
+        if ($dom !== 'verification') {
+            if ($prov === 'thegreendome' && in_array($svc, [
+                'nin_personalization', 'personalization',
+                'nin_personalization_2', 'personalization_2',
+                'nin_express_personalization', 'express_personalization', 'expresspersonalization',
+                'ipe_clearance', 'ipe',
+                'nin_validation', 'validation',
+            ], true)) {
+                return false;
+            }
+            return true;
+        }
 
         if (in_array($prov, ['thegreendome', 'veripine'], true)) {
             return false;
@@ -3553,7 +3562,11 @@ class ResultDocumentService
         }
 
         $refLabel = (string)($record[$numCol] ?? $record['id']);
-        $safeFilename = self::sanitizeResultFilename($refLabel . '_Official_Result.' . $serveExt, $serveExt);
+        $isPhotoAsset = strtolower(trim((string)($doc['provider_document_ref'] ?? ''))) === 'provider_photo';
+        $safeFilename = self::sanitizeResultFilename(
+            $refLabel . ($isPhotoAsset ? '_Photo.' : '_Official_Result.') . $serveExt,
+            $serveExt
+        );
         $disposition = $forceDownload ? 'attachment' : 'inline';
 
         header('Content-Type: ' . $serveMime);
@@ -3690,6 +3703,16 @@ class ResultDocumentService
         $retrievalStatus = $hasDoc
             ? 'ready'
             : ($hideUnreleasedManual ? 'unavailable' : strtolower(trim((string)($row['result_retrieval_status'] ?? 'unavailable'))));
+        $rowProvider = strtolower(trim((string)($row['provider'] ?? $row['provider_id'] ?? '')));
+        $rowServiceKey = strtolower(trim((string)($row['service_key'] ?? '')));
+        $providerSupportsSlip = self::providerSupportsOfficialDocument($rowProvider, $rowServiceKey, $domain);
+        $hasPhotoRecord = !$hideUnreleasedManual && (
+            !empty($details['photo_document_id'])
+            || (bool)$db->fetchOne(
+                "SELECT 1 FROM identity_result_documents WHERE domain = :dom AND record_id = :rid AND provider_document_ref = 'provider_photo' AND retrieval_status = 'ready' LIMIT 1",
+                ['dom' => $domain, 'rid' => $row['id']]
+            )
+        );
         $rowStatus = strtolower(trim((string)($row['status'] ?? '')));
 
         if ($hasDoc) {
@@ -3712,13 +3735,22 @@ class ResultDocumentService
                 $availabilityMessage = 'Your request is being processed. Your result will appear here once approved and released.';
             }
         } elseif ($rowStatus === 'completed') {
-            $requiresDoc = self::doesOrderRequireResultDocument($db, $domain, $row);
-            if ($requiresDoc || in_array($retrievalStatus, ['unavailable', 'failed'], true)) {
-                $availabilityState = 'document_unavailable';
-                $availabilityMessage = 'Order is marked completed, but the official result document is not yet attached or temporarily unavailable. Please contact support with your reference.';
-            } else {
+            if (!$providerSupportsSlip) {
                 $availabilityState = 'result_available';
-                $availabilityMessage = 'Your verification result has been completed and released.';
+                $availabilityMessage = $rowProvider === 'thegreendome'
+                    ? ($hasPhotoRecord
+                        ? 'TheGreenDome returned verified biodata and a passport photograph only; it does not issue a downloadable PDF slip for this service.'
+                        : 'TheGreenDome returned verified biodata only; it does not issue a downloadable PDF slip for this service.')
+                    : 'This provider returns verified biodata without a downloadable PDF slip.';
+            } else {
+                $requiresDoc = self::doesOrderRequireResultDocument($db, $domain, $row);
+                if ($requiresDoc || in_array($retrievalStatus, ['unavailable', 'failed'], true)) {
+                    $availabilityState = 'document_unavailable';
+                    $availabilityMessage = 'Order is marked completed, but the official result document is not yet attached or temporarily unavailable. Please contact support with your reference.';
+                } else {
+                    $availabilityState = 'result_available';
+                    $availabilityMessage = 'Your verification result has been completed and released.';
+                }
             }
         } else {
             $availabilityState = 'none';
@@ -3754,14 +3786,15 @@ class ResultDocumentService
             }
         }
 
-        $rowProvider = strtolower(trim((string)($row['provider'] ?? '')));
-        $rowServiceKey = strtolower(trim((string)($row['service_key'] ?? '')));
-        $providerSupportsSlip = self::providerSupportsOfficialDocument($rowProvider, $rowServiceKey, $domain);
         $documentType = $hasDoc ? $docFormat : 'none';
 
         if ($hasDoc) {
             $documentStatus = self::DOC_STATUS_AVAILABLE;
             $documentStatusLabel = $docFormat === 'image' ? 'Image Available' : 'PDF Available';
+            $documentStatusMessage = $availabilityMessage;
+        } elseif (!$providerSupportsSlip && in_array($rowStatus, ['completed', 'complete', 'successful', 'success', 'cleared', 'done', 'delivered'], true)) {
+            $documentStatus = self::DOC_STATUS_NOT_SUPPORTED;
+            $documentStatusLabel = $hasPhotoRecord ? 'Biodata & Photo Only' : 'Biodata Report Only';
             $documentStatusMessage = $availabilityMessage;
         } elseif (!$providerSupportsSlip && $domain === 'verification') {
             $documentStatus = self::DOC_STATUS_NOT_SUPPORTED;

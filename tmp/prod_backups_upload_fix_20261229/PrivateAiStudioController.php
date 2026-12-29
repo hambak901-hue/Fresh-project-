@@ -1,0 +1,1317 @@
+<?php
+/**
+ * @file PrivateAiStudioController.php
+ * Strictly superadmin-only REST controller for HAMBAK Private AI & LLM Development Studio.
+ * Route prefix: /api/admin/ai/* (matches PDF Specification Section 12).
+ */
+
+declare(strict_types=1);
+
+namespace HambakTech\Controllers;
+
+use HambakTech\Core\Auth;
+use HambakTech\Core\Database;
+use HambakTech\Core\Request;
+use HambakTech\Core\Response;
+use HambakTech\Core\SchemaSync;
+use HambakTech\Services\PrivateAiStudio\OpenAiCompatibleRuntimeAdapter;
+use HambakTech\Services\PrivateAiStudio\PrivateAiStudioService;
+use Throwable;
+
+class PrivateAiStudioController
+{
+    private Database $db;
+
+    public function __construct()
+    {
+        $this->db = Database::getInstance();
+    }
+
+    /**
+     * Strictly superadmin-only gate; blocks customers, agents, support, and non-superadmin staff.
+     * @return array<string, mixed>
+     */
+    private function requireSuperAdmin(Request $request): array
+    {
+        $user = Auth::requireAuth($request);
+        $role = strtolower(trim((string)($user['role'] ?? '')));
+        if (!in_array($role, ['superadmin', 'super_admin'], true)) {
+            Response::error('Access denied. Private AI Development Studio is restricted to Super Admin accounts.', 403, null, 'SUPERADMIN_REQUIRED');
+        }
+        SchemaSync::syncPrivateAiStudioSchema($this->db);
+        return $user;
+    }
+
+    public function overview(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $nodes = $this->db->fetchAll(
+            'SELECT id, name, mode, endpoint_url, credential_hint, runtime_type, runtime_version, hardware_json, queue_depth, is_external_api, status, last_heartbeat_at, revoked_at, created_at
+             FROM ai_runtime_nodes ORDER BY created_at DESC'
+        );
+        $models = $this->db->fetchAll('SELECT * FROM ai_models ORDER BY created_at DESC');
+        Response::success([
+            'hosting' => PrivateAiStudioService::getHostingCapabilities(),
+            'hardware' => PrivateAiStudioService::probeServerHardware(),
+            'scaling_matrix' => PrivateAiStudioService::getScalingMatrix(),
+            'settings' => PrivateAiStudioService::getSettings($this->db),
+            'models_count' => count($models),
+            'nodes_count' => count($nodes),
+            'online_nodes' => count(array_filter($nodes, static fn(array $n): bool => ($n['status'] ?? '') === 'online')),
+            'models' => $models,
+            'nodes' => $nodes,
+        ]);
+    }
+
+    public function initUpload(Request $request): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        try {
+            $session = PrivateAiStudioService::initUpload($this->db, (string)$user['id'], $request->getBody() ?: [], $request);
+            Response::success(['upload' => $session], 'Upload session created', 201);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 422);
+        }
+    }
+
+    public function uploadChunk(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $uploadId = (string)($params['upload_id'] ?? '');
+        $chunkNo = (int)($params['chunk_no'] ?? -1);
+        $rawBody = (string)file_get_contents('php://input');
+        try {
+            $res = PrivateAiStudioService::putUploadChunk($this->db, (string)$user['id'], $uploadId, $chunkNo, $rawBody);
+            Response::success($res, 'Chunk stored');
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 422);
+        }
+    }
+
+    public function completeUpload(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        try {
+            $model = PrivateAiStudioService::completeUpload($this->db, (string)$user['id'], (string)($params['upload_id'] ?? ''), $request);
+            Response::success(['model' => $model], 'Model verified and registered (not running until loaded on a node)', 201);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 422);
+        }
+    }
+
+    public function listModels(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $models = $this->db->fetchAll('SELECT * FROM ai_models ORDER BY created_at DESC');
+        Response::success(['models' => $models]);
+    }
+
+    public function getModel(Request $request, array $params = []): void
+    {
+        $this->requireSuperAdmin($request);
+        $id = (string)($params['id'] ?? '');
+        $model = $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$model) {
+            Response::notFound('Model not found.');
+        }
+        $files = $this->db->fetchAll('SELECT * FROM ai_model_files WHERE model_id = :id', ['id' => $id]);
+        $profiles = $this->db->fetchAll('SELECT * FROM ai_runtime_profiles WHERE model_id = :id', ['id' => $id]);
+        Response::success(['model' => $model, 'files' => $files, 'profiles' => $profiles]);
+    }
+
+    public function validateModel(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $id = (string)($params['id'] ?? '');
+        $model = $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$model) {
+            Response::notFound('Model not found.');
+        }
+        $node = $this->db->fetchOne('SELECT * FROM ai_runtime_nodes WHERE status = "online" ORDER BY last_heartbeat_at DESC LIMIT 1');
+        $settings = PrivateAiStudioService::getSettings($this->db);
+        $adapter = PrivateAiStudioService::resolveAdapterForNode($node, null, !empty($settings['private_local_models_only']));
+        $report = $adapter->inspectModel($model);
+        $hardwareReport = PrivateAiStudioService::evaluateHardwareCompatibility($model, $node);
+        $nextStatus = $report['compatible'] ? 'ready_to_configure' : 'compatibility_checked';
+        $this->db->execute(
+            'UPDATE ai_models SET status = :st, validation_notes = :notes WHERE id = :id',
+            ['st' => $nextStatus, 'notes' => (string)($hardwareReport['explanation'] ?? $report['reason'] ?? ''), 'id' => $id]
+        );
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'model_validated', 'model', $id, ['status' => $model['status']], $report, $request);
+        $updatedModel = $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => $id]);
+        Response::success(['model' => $updatedModel, 'report' => $report, 'hardware_report' => $hardwareReport, 'model_status' => $nextStatus]);
+    }
+
+    public function deleteModel(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $id = (string)($params['id'] ?? '');
+        $model = $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$model) {
+            Response::notFound('Model not found.');
+        }
+        if (!empty($model['storage_key'])) {
+            $storage = PrivateAiStudioService::resolvePrivateStorageRoot();
+            $path = $storage['path'] . '/' . basename((string)$model['storage_key']);
+            if (is_file($path)) {
+                @unlink($path);
+            }
+        }
+        $this->db->execute('DELETE FROM ai_models WHERE id = :id', ['id' => $id]);
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'model_deleted', 'model', $id, ['name' => $model['name']], null, $request);
+        Response::success(['deleted' => true, 'id' => $id]);
+    }
+
+    public function listNodes(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $nodes = $this->db->fetchAll(
+            'SELECT id, name, mode, endpoint_url, credential_hint, runtime_type, runtime_version, hardware_json, queue_depth, is_external_api, status, last_heartbeat_at, revoked_at, created_at
+             FROM ai_runtime_nodes ORDER BY created_at DESC'
+        );
+        Response::success(['nodes' => $nodes]);
+    }
+
+    public function registerNode(Request $request): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $body = $request->getBody() ?: [];
+        $name = mb_substr(trim((string)($body['name'] ?? '')), 0, 150);
+        $runtimeType = strtolower(trim((string)($body['runtime_type'] ?? 'llama_cpp')));
+        $mode = strtolower(trim((string)($body['mode'] ?? 'local_runtime')));
+        $endpoint = trim((string)($body['endpoint_url'] ?? ''));
+        $isExternal = !empty($body['is_external_api']) ? 1 : 0;
+        $settings = PrivateAiStudioService::getSettings($this->db);
+
+        if ($name === '') {
+            Response::error('Node name is required.', 422);
+        }
+        if (!in_array($runtimeType, ['llama_cpp', 'ollama', 'vllm', 'browser_webllm', 'mock_test'], true)) {
+            Response::error('Unsupported runtime_type.', 422);
+        }
+        if ($isExternal && !empty($settings['private_local_models_only'])) {
+            Response::error('Blocked by Private Local Models Only policy: external API nodes cannot be registered.', 403, null, 'PRIVATE_LOCAL_ONLY');
+        }
+        if (!in_array($runtimeType, ['mock_test', 'browser_webllm'], true)) {
+            $check = OpenAiCompatibleRuntimeAdapter::validateEndpointUrl($endpoint);
+            if (!$check['ok']) {
+                Response::error((string)($check['error'] ?? 'Invalid endpoint URL.'), 422);
+            }
+        }
+        $rawToken = 'hbk_node_' . bin2hex(random_bytes(18));
+        $nodeId = 'nod_' . bin2hex(random_bytes(8));
+        $this->db->execute(
+            'INSERT INTO ai_runtime_nodes
+             (id, name, mode, endpoint_url, credential_hash, credential_hint, runtime_type, is_external_api, status, created_by_user_id)
+             VALUES (:id, :name, :mode, :ep, :ch, :hint, :rt, :ext, :st, :uid)',
+            [
+                'id' => $nodeId, 'name' => $name,
+                'mode' => in_array($mode, ['shared_hosting_management', 'local_runtime', 'vps_cpu', 'gpu'], true) ? $mode : 'local_runtime',
+                'ep' => in_array($runtimeType, ['mock_test', 'browser_webllm'], true) ? null : $endpoint,
+                'ch' => hash('sha256', $rawToken),
+                'hint' => substr($rawToken, 0, 12) . '…',
+                'rt' => $runtimeType,
+                'ext' => $runtimeType === 'browser_webllm' ? 0 : $isExternal,
+                'st' => in_array($runtimeType, ['mock_test', 'browser_webllm'], true) ? 'online' : 'offline',
+                'uid' => (string)$user['id'],
+            ]
+        );
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'runtime_node_registered', 'runtime_node', $nodeId, null, ['name' => $name, 'runtime_type' => $runtimeType], $request);
+        $node = $this->db->fetchOne('SELECT id, name, mode, endpoint_url, credential_hint, runtime_type, is_external_api, status, created_at FROM ai_runtime_nodes WHERE id = :id', ['id' => $nodeId]);
+        Response::success(['node' => $node, 'one_time_credential' => $rawToken], 'Runtime node registered. Store this credential now; it will not be shown again.', 201);
+    }
+
+    public function runtimeHealth(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $nodeId = trim((string)$request->query('node_id', ''));
+        $node = $nodeId !== ''
+            ? $this->db->fetchOne('SELECT * FROM ai_runtime_nodes WHERE id = :id LIMIT 1', ['id' => $nodeId])
+            : $this->db->fetchOne('SELECT * FROM ai_runtime_nodes WHERE status <> "revoked" ORDER BY last_heartbeat_at DESC, created_at DESC LIMIT 1');
+        $settings = PrivateAiStudioService::getSettings($this->db);
+        $adapter = PrivateAiStudioService::resolveAdapterForNode($node, null, !empty($settings['private_local_models_only']));
+        $health = $adapter->health();
+        if ($node && ($node['status'] ?? '') !== 'revoked') {
+            $newSt = ($health['status'] ?? 'offline') === 'online' ? 'online' : 'offline';
+            $this->db->execute('UPDATE ai_runtime_nodes SET status = :st, last_heartbeat_at = NOW() WHERE id = :id', ['st' => $newSt, 'id' => $node['id']]);
+        }
+        Response::success(['health' => $health, 'node_id' => $node['id'] ?? null]);
+    }
+
+    public function hardwareCheck(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $modelId = trim((string)$request->query('model_id', ''));
+        $ctxOverride = (int)$request->query('context_length', '0');
+        $paramsOverride = trim((string)$request->query('params_b', ''));
+        $quantOverride = trim((string)$request->query('quantization', ''));
+        $sizeOverride = (int)$request->query('size_bytes', '0');
+
+        $node = $this->db->fetchOne('SELECT * FROM ai_runtime_nodes WHERE status = "online" AND runtime_type <> "mock_test" ORDER BY last_heartbeat_at DESC LIMIT 1');
+        if ($modelId !== '') {
+            $model = $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => $modelId]);
+            if (!$model) {
+                Response::notFound('Model not found.');
+            }
+            if ($ctxOverride >= 512) {
+                $model['context_length'] = $ctxOverride;
+            }
+            if ($quantOverride !== '') {
+                $model['quantization'] = $quantOverride;
+            }
+        } else {
+            $pLabel = $paramsOverride !== '' ? (rtrim($paramsOverride, 'bB') . 'B') : '8B';
+            $model = [
+                'name' => "Simulated {$pLabel} Model",
+                'parameter_count' => $pLabel,
+                'quantization' => $quantOverride !== '' ? $quantOverride : 'Q4_K_M',
+                'context_length' => $ctxOverride >= 512 ? $ctxOverride : 4096,
+                'size_bytes' => $sizeOverride > 0 ? $sizeOverride : 0,
+                'status' => 'simulated',
+            ];
+        }
+        $eval = PrivateAiStudioService::evaluateHardwareCompatibility($model, $node ?: null);
+        Response::success(['compatibility' => $eval]);
+    }
+
+    public function revokeNode(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $id = (string)($params['id'] ?? '');
+        $this->db->execute('UPDATE ai_runtime_nodes SET status = "revoked", revoked_at = NOW(), credential_hash = NULL WHERE id = :id', ['id' => $id]);
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'runtime_node_revoked', 'runtime_node', $id, null, ['status' => 'revoked'], $request);
+        Response::success(['revoked' => true, 'id' => $id]);
+    }
+
+    public function listConversations(Request $request): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $rows = $this->db->fetchAll(
+            'SELECT * FROM ai_conversations WHERE owner_user_id = :uid AND is_archived = 0 ORDER BY updated_at DESC LIMIT 100',
+            ['uid' => (string)$user['id']]
+        );
+        Response::success(['conversations' => $rows]);
+    }
+
+    public function getConversation(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $id = (string)($params['id'] ?? '');
+        $conv = $this->db->fetchOne('SELECT * FROM ai_conversations WHERE id = :id AND owner_user_id = :uid LIMIT 1', ['id' => $id, 'uid' => (string)$user['id']]);
+        if (!$conv) {
+            Response::notFound('Conversation not found.');
+        }
+        $messages = $this->db->fetchAll('SELECT * FROM ai_messages WHERE conversation_id = :id ORDER BY created_at ASC', ['id' => $id]);
+        Response::success(['conversation' => $conv, 'messages' => $messages]);
+    }
+
+    public function deleteConversation(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $id = (string)($params['id'] ?? '');
+        $this->db->execute('DELETE FROM ai_conversations WHERE id = :id AND owner_user_id = :uid', ['id' => $id, 'uid' => (string)$user['id']]);
+        Response::success(['deleted' => true, 'id' => $id]);
+    }
+
+    public function chat(Request $request): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $body = $request->getBody() ?: [];
+        $prompt = trim((string)($body['message'] ?? ''));
+        if ($prompt === '') {
+            Response::error('Message is required.', 422);
+        }
+        $convId = trim((string)($body['conversation_id'] ?? ''));
+        if ($convId === '') {
+            $convId = 'cnv_' . bin2hex(random_bytes(8));
+            $title = mb_substr(preg_replace('/\s+/', ' ', $prompt) ?: 'New conversation', 0, 72);
+            $modeRaw = strtolower(trim((string)($body['mode'] ?? 'chat')));
+            $safeMode = in_array($modeRaw, ['chat', 'coding', 'file_analysis', 'database', 'api_dev', 'debugging'], true) ? $modeRaw : 'chat';
+            $this->db->execute(
+                'INSERT INTO ai_conversations (id, owner_user_id, title, mode, model_id, system_prompt)
+                 VALUES (:id, :uid, :t, :mode, :mid, :sp)',
+                [
+                    'id' => $convId, 'uid' => (string)$user['id'], 't' => $title,
+                    'mode' => $safeMode,
+                    'mid' => ($body['model_id'] ?? null) ?: null,
+                    'sp' => ($body['system_prompt'] ?? null) ?: null,
+                ]
+            );
+        }
+
+        $userMsgId = 'msg_' . bin2hex(random_bytes(8));
+        $this->db->execute(
+            'INSERT INTO ai_messages (id, conversation_id, role, content, status) VALUES (:id, :cid, "user", :c, "completed")',
+            ['id' => $userMsgId, 'cid' => $convId, 'c' => $prompt]
+        );
+
+        $settings = PrivateAiStudioService::getSettings($this->db);
+        $nodeId = trim((string)($body['node_id'] ?? ''));
+        $node = $nodeId !== ''
+            ? $this->db->fetchOne('SELECT * FROM ai_runtime_nodes WHERE id = :id AND status <> "revoked" LIMIT 1', ['id' => $nodeId])
+            : $this->db->fetchOne('SELECT * FROM ai_runtime_nodes WHERE status = "online" ORDER BY last_heartbeat_at DESC LIMIT 1');
+
+        if ($node && !empty($node['is_external_api']) && !empty($settings['private_local_models_only'])) {
+            Response::error('Blocked by Private Local Models Only policy.', 403, null, 'PRIVATE_LOCAL_ONLY');
+        }
+        $adapter = PrivateAiStudioService::resolveAdapterForNode($node, null, !empty($settings['private_local_models_only']));
+        $history = $this->db->fetchAll('SELECT role, content FROM ai_messages WHERE conversation_id = :cid ORDER BY created_at ASC LIMIT 24', ['cid' => $convId]);
+        $modelRow = !empty($body['model_id']) ? $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => (string)$body['model_id']]) : null;
+
+        $gen = $adapter->generate([
+            'prompt' => $prompt,
+            'messages' => $history,
+            'model_name' => $modelRow['name'] ?? 'Unselected',
+            'runtime_model_id' => $modelRow['alias'] ?? $modelRow['name'] ?? 'default',
+            'options' => is_array($body['options'] ?? null) ? $body['options'] : [],
+        ]);
+
+        $astMsgId = 'msg_' . bin2hex(random_bytes(8));
+        $this->db->execute(
+            'INSERT INTO ai_messages (id, conversation_id, role, content, model_name, runtime_mode, is_mock, token_count, latency_ms, status)
+             VALUES (:id, :cid, "assistant", :c, :mn, :rm, :mk, :tc, :lm, :st)',
+            [
+                'id' => $astMsgId, 'cid' => $convId, 'c' => (string)($gen['content'] ?? ''),
+                'mn' => (string)($gen['model_name'] ?? ($modelRow['name'] ?? null)),
+                'rm' => (string)($gen['runtime_mode'] ?? 'shared_hosting_management'),
+                'mk' => !empty($gen['is_mock']) ? 1 : 0,
+                'tc' => (int)($gen['token_count'] ?? 0),
+                'lm' => (int)($gen['latency_ms'] ?? 0),
+                'st' => (string)($gen['status'] ?? 'unavailable'),
+            ]
+        );
+        $this->db->execute('UPDATE ai_conversations SET updated_at = NOW() WHERE id = :id', ['id' => $convId]);
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'chat_request', 'conversation', $convId, null, ['status' => $gen['status'] ?? 'unavailable', 'is_mock' => !empty($gen['is_mock'])], $request);
+        Response::success([
+            'conversation_id' => $convId,
+            'user_message' => $this->db->fetchOne('SELECT * FROM ai_messages WHERE id = :id', ['id' => $userMsgId]),
+            'assistant_message' => $this->db->fetchOne('SELECT * FROM ai_messages WHERE id = :id', ['id' => $astMsgId]),
+            'runtime' => $gen,
+        ]);
+    }
+
+    public function listFiles(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $dir = (string)$request->query('dir', '');
+        try {
+            $res = PrivateAiStudioService::listProjectFiles($dir);
+            Response::success($res);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 422);
+        }
+    }
+
+    public function proposeTool(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $tool = trim((string)($params['tool'] ?? ''));
+        $body = $request->getBody() ?: [];
+        try {
+            if ($tool === 'read_file') {
+                $res = PrivateAiStudioService::readProjectFile((string)($body['path'] ?? ''));
+                $runId = 'trn_' . bin2hex(random_bytes(8));
+                $this->db->execute(
+                    'INSERT INTO ai_tool_runs (id, conversation_id, tool_name, arguments_redacted_json, result_summary, approval_status, actor_user_id)
+                     VALUES (:id, :cid, "read_file", :args, :sum, "not_required", :uid)',
+                    ['id' => $runId, 'cid' => ($body['conversation_id'] ?? null) ?: null, 'args' => json_encode(['path' => $res['path']]), 'sum' => "Read {$res['size_bytes']} bytes (read-only).", 'uid' => (string)$user['id']]
+                );
+                Response::success(['file' => $res, 'tool_run_id' => $runId]);
+            }
+            if ($tool === 'propose_patch') {
+                $file = PrivateAiStudioService::readProjectFile((string)($body['path'] ?? ''));
+                $diff = PrivateAiStudioService::buildUnifiedDiff($file['path'], $file['content'], (string)($body['proposed_content'] ?? ''));
+                $runId = 'trn_' . bin2hex(random_bytes(8));
+                $this->db->execute(
+                    'INSERT INTO ai_tool_runs (id, conversation_id, tool_name, arguments_redacted_json, result_summary, diff_payload, approval_status, actor_user_id)
+                     VALUES (:id, :cid, "propose_patch", :args, :sum, :diff, "pending_approval", :uid)',
+                    ['id' => $runId, 'cid' => ($body['conversation_id'] ?? null) ?: null, 'args' => json_encode(['path' => $file['path']]), 'sum' => 'Patch proposal generated (requires superadmin approval; live file untouched).', 'diff' => $diff, 'uid' => (string)$user['id']]
+                );
+                $toolRun = $this->db->fetchOne('SELECT * FROM ai_tool_runs WHERE id = :id LIMIT 1', ['id' => $runId]);
+                PrivateAiStudioService::audit($this->db, (string)$user['id'], 'patch_proposed', 'tool_run', $runId, null, ['path' => $file['path']], $request);
+                Response::success(['tool_run' => $toolRun, 'tool_run_id' => $runId, 'diff' => $diff, 'approval_status' => 'pending_approval'], 'Patch proposal created', 201);
+            }
+            if ($tool === 'inspect_db_schema') {
+                $rows = $this->db->fetchAll('SHOW TABLES');
+                $tables = [];
+                foreach (array_slice($rows, 0, 120) as $r) {
+                    $tableName = (string)array_values($r)[0];
+                    if (!preg_match('/^[a-zA-Z0-9_]+$/', $tableName)) {
+                        continue;
+                    }
+                    $cols = $this->db->fetchAll("SHOW COLUMNS FROM `{$tableName}`");
+                    $tables[] = [
+                        'table' => $tableName,
+                        'columns' => array_map(static fn(array $c): string => (string)($c['Field'] ?? ''), $cols),
+                    ];
+                }
+                Response::success(['read_only' => true, 'tables' => $tables]);
+            }
+            Response::error("Unsupported tool '{$tool}'.", 422);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 422);
+        }
+    }
+
+    public function listToolRuns(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $rows = $this->db->fetchAll('SELECT * FROM ai_tool_runs ORDER BY created_at DESC LIMIT 100');
+        Response::success(['tool_runs' => $rows]);
+    }
+
+    public function approveToolRun(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $id = (string)($params['id'] ?? '');
+        $decision = strtolower(trim((string)(($request->getBody() ?: [])['decision'] ?? 'approved')));
+        $next = $decision === 'rejected' ? 'rejected' : 'approved';
+        $this->db->execute(
+            'UPDATE ai_tool_runs SET approval_status = :st, approved_by_user_id = :uid, approved_at = NOW() WHERE id = :id',
+            ['st' => $next, 'uid' => (string)$user['id'], 'id' => $id]
+        );
+        $toolRun = $this->db->fetchOne('SELECT * FROM ai_tool_runs WHERE id = :id LIMIT 1', ['id' => $id]);
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'tool_run_' . $next, 'tool_run', $id, null, ['approval_status' => $next], $request);
+        Response::success(['id' => $id, 'approval_status' => $next, 'tool_run' => $toolRun]);
+    }
+
+    public function listKnowledgeSources(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $rows = $this->db->fetchAll('SELECT * FROM ai_knowledge_sources ORDER BY updated_at DESC');
+        Response::success(['sources' => $rows]);
+    }
+
+    public function decideKnowledgeSource(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $id = (string)($params['id'] ?? '');
+        $status = strtolower(trim((string)(($request->getBody() ?: [])['status'] ?? 'approved')));
+        if (!in_array($status, ['approved', 'rejected', 'pending'], true)) {
+            Response::error('Invalid status.', 422);
+        }
+        $this->db->execute(
+            'UPDATE ai_knowledge_sources SET approval_status = :st, approved_by_user_id = :uid, updated_at = NOW() WHERE id = :id',
+            ['st' => $status, 'uid' => (string)$user['id'], 'id' => $id]
+        );
+        $source = $this->db->fetchOne('SELECT * FROM ai_knowledge_sources WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$source) {
+            Response::notFound('Knowledge source not found.');
+        }
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'knowledge_source_' . $status, 'knowledge_source', $id, null, ['approval_status' => $status], $request);
+        Response::success(['source' => $source]);
+    }
+
+    public function reindexKnowledge(Request $request): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $approved = $this->db->fetchAll("SELECT id FROM ai_knowledge_sources WHERE approval_status = 'approved'");
+        foreach ($approved as $row) {
+            $this->db->execute('UPDATE ai_knowledge_sources SET indexed_at = NOW(), updated_at = NOW() WHERE id = :id', ['id' => $row['id']]);
+        }
+        $sources = $this->db->fetchAll('SELECT * FROM ai_knowledge_sources ORDER BY updated_at DESC');
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'knowledge_reindexed', 'knowledge_source', 'all', null, ['reindexed' => count($approved)], $request);
+        Response::success(['reindexed' => count($approved), 'sources' => $sources]);
+    }
+
+    public function listAuditLogs(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $rows = $this->db->fetchAll('SELECT * FROM ai_audit_logs ORDER BY created_at DESC LIMIT 150');
+        Response::success(['logs' => $rows]);
+    }
+
+    public function updateSettings(Request $request): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $updated = PrivateAiStudioService::updateSettings($this->db, (string)$user['id'], $request->getBody() ?: [], $request);
+        Response::success(['settings' => $updated], 'Settings updated');
+    }
+
+    public function envInventory(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        Response::success(PrivateAiStudioService::getEnvKeyInventory());
+    }
+
+    public function deployStatus(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $inv = PrivateAiStudioService::getEnvKeyInventory();
+        $settings = PrivateAiStudioService::getSettings($this->db);
+        $requests = $this->db->fetchAll(
+            "SELECT * FROM ai_tool_runs WHERE tool_name = 'deploy_request' ORDER BY created_at DESC LIMIT 30"
+        );
+        Response::success([
+            'deploy_readiness' => $inv['deploy_readiness'],
+            'default_deploy_target' => (string)($settings['default_deploy_target'] ?? 'staging'),
+            'requests' => $requests,
+        ]);
+    }
+
+    public function requestDeploy(Request $request): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $body = $request->getBody() ?: [];
+        $target = mb_substr(trim((string)($body['target'] ?? 'staging')), 0, 120);
+        $method = strtolower(trim((string)($body['method'] ?? 'cpanel_api')));
+        $remotePath = mb_substr(trim((string)($body['remote_path'] ?? '')), 0, 180);
+        if (!in_array($method, ['cpanel_api', 'ftp', 'sftp'], true)) {
+            Response::error('Invalid deployment method.', 422);
+        }
+        $inv = PrivateAiStudioService::getEnvKeyInventory();
+        $runId = 'dep_' . bin2hex(random_bytes(8));
+        $args = [
+            'target' => $target,
+            'method' => $method,
+            'remote_path' => $remotePath,
+            'credentials_ready' => !empty($inv['deploy_readiness']['any_method_ready']),
+        ];
+        $this->db->execute(
+            'INSERT INTO ai_tool_runs (id, conversation_id, tool_name, arguments_redacted_json, result_summary, approval_status, actor_user_id)
+             VALUES (:id, NULL, "deploy_request", :args, :sum, "pending_approval", :uid)',
+            [
+                'id' => $runId,
+                'args' => json_encode($args, JSON_UNESCAPED_SLASHES),
+                'sum' => "Deployment requested to '{$target}' via {$method}. Awaiting explicit superadmin approval.",
+                'uid' => (string)$user['id'],
+            ]
+        );
+        $row = $this->db->fetchOne('SELECT * FROM ai_tool_runs WHERE id = :id LIMIT 1', ['id' => $runId]);
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'deploy_requested', 'deploy_request', $runId, null, $args, $request);
+        Response::success([
+            'id' => $runId,
+            'request' => $row,
+            'approval_status' => 'pending_approval',
+            'deploy_readiness' => $inv['deploy_readiness'],
+        ], 'Deployment request queued for explicit approval.', 201);
+    }
+
+    public function listWorkspaceFiles(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        Response::success(['files' => PrivateAiStudioService::listStagedWorkspaceFiles()]);
+    }
+
+    public function stageWorkspace(Request $request): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $body = $request->getBody() ?: [];
+        try {
+            $staged = PrivateAiStudioService::stageWorkspaceFile(
+                (string)($body['path'] ?? ''),
+                (string)($body['content'] ?? '')
+            );
+            PrivateAiStudioService::audit($this->db, (string)$user['id'], 'workspace_staged', 'workspace_file', $staged['path'], null, $staged, $request);
+            Response::success(['staged' => $staged], 'File staged inside isolated workspace (live files untouched).', 201);
+        } catch (Throwable $e) {
+            Response::error($e->getMessage(), 422);
+        }
+    }
+
+    public function hacosBridgeStatus(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $settings = PrivateAiStudioService::getSettings($this->db);
+        $requests = $this->db->fetchAll(
+            "SELECT * FROM ai_tool_runs WHERE tool_name = 'hacos_bridge_request' ORDER BY created_at DESC LIMIT 50"
+        );
+        $onlineNodes = $this->db->fetchAll(
+            'SELECT id, name, mode, runtime_type, status FROM ai_runtime_nodes WHERE status = "online"'
+        );
+        Response::success([
+            'enabled' => !empty($settings['hacos_bridge_enabled']),
+            'require_approval' => !empty($settings['hacos_bridge_require_approval']),
+            'browser_bridge_enabled' => !empty($settings['hacos_browser_bridge_enabled']),
+            'online_nodes' => $onlineNodes,
+            'requests' => $requests,
+        ]);
+    }
+
+    public function submitHacosBridgeRequest(Request $request): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $body = $request->getBody() ?: [];
+        $prompt = trim((string)($body['prompt'] ?? ''));
+        $department = mb_substr(trim((string)($body['department'] ?? 'EXEC')), 0, 32);
+        if ($prompt === '') {
+            Response::error('Prompt is required.', 422);
+        }
+        $settings = PrivateAiStudioService::getSettings($this->db);
+        if (empty($settings['hacos_bridge_enabled'])) {
+            Response::error('HACOS Private Runtime Bridge is disabled in System Settings.', 403, null, 'BRIDGE_DISABLED');
+        }
+        $safePrompt = PrivateAiStudioService::sanitizePromptForBrowserSession($prompt);
+        $runId = 'hbr_' . bin2hex(random_bytes(8));
+        $status = !empty($settings['hacos_bridge_require_approval']) ? 'pending_approval' : 'approved';
+        $this->db->execute(
+            'INSERT INTO ai_tool_runs (id, conversation_id, tool_name, arguments_redacted_json, result_summary, approval_status, actor_user_id)
+             VALUES (:id, NULL, "hacos_bridge_request", :args, :sum, :st, :uid)',
+            [
+                'id' => $runId,
+                'args' => json_encode([
+                    'department' => $department,
+                    'prompt_preview' => mb_substr($safePrompt, 0, 240),
+                    'prompt_safe' => $safePrompt,
+                ], JSON_UNESCAPED_SLASHES),
+                'sum' => $status === 'pending_approval' ? 'Queued for superadmin approval before calling private runtime node.' : 'Pre-approved for private runtime dispatch.',
+                'st' => $status,
+                'uid' => (string)$user['id'],
+            ]
+        );
+        $row = $this->db->fetchOne('SELECT * FROM ai_tool_runs WHERE id = :id LIMIT 1', ['id' => $runId]);
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'hacos_bridge_requested', 'hacos_bridge_request', $runId, null, ['department' => $department, 'status' => $status], $request);
+        Response::success(['id' => $runId, 'request' => $row, 'approval_status' => $status], 'HACOS bridge request logged.', 201);
+    }
+
+    // =========================================================================
+    // Live Model Downloader (Hugging Face GGUF Hub Search + Streaming HTTPS Pull)
+    // =========================================================================
+
+    public function searchHubModels(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $q = trim((string)$request->query('q', 'gguf coder'));
+        if ($q === '') {
+            $q = 'gguf coder';
+        }
+        $hfToken = trim((string)(getenv('HF_TOKEN') ?: ''));
+        $headers = $hfToken !== '' ? ["Authorization: Bearer {$hfToken}"] : [];
+        $url = 'https://huggingface.co/api/models?search=' . rawurlencode($q) . '&filter=gguf&sort=downloads&direction=-1&limit=12';
+        $res = PrivateAiStudioService::httpGetJson($url, $headers, 12);
+        if (!$res['ok']) {
+            Response::error($res['error'] ?? ('Hugging Face Hub returned HTTP ' . $res['status'] . '.'), 502);
+        }
+        $items = [];
+        foreach (is_array($res['data']) ? $res['data'] : [] as $m) {
+            if (!is_array($m)) {
+                continue;
+            }
+            $items[] = [
+                'id' => (string)($m['id'] ?? $m['modelId'] ?? ''),
+                'downloads' => (int)($m['downloads'] ?? 0),
+                'likes' => (int)($m['likes'] ?? 0),
+                'private' => !empty($m['private']),
+                'gated' => !empty($m['gated']),
+                'last_modified' => $m['lastModified'] ?? null,
+            ];
+        }
+        Response::success(['query' => $q, 'results' => $items, 'hf_token_configured' => $hfToken !== '']);
+    }
+
+    public function listHubFiles(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $repoId = trim((string)$request->query('repo', ''));
+        if (!preg_match('/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/', $repoId)) {
+            Response::error('Invalid Hugging Face repository id (expected owner/repo).', 422);
+        }
+        $hfToken = trim((string)(getenv('HF_TOKEN') ?: ''));
+        $headers = $hfToken !== '' ? ["Authorization: Bearer {$hfToken}"] : [];
+        $url = "https://huggingface.co/api/models/{$repoId}/tree/main";
+        $res = PrivateAiStudioService::httpGetJson($url, $headers, 12);
+        if (!$res['ok']) {
+            Response::error($res['error'] ?? ('Hugging Face tree lookup returned HTTP ' . $res['status'] . '.'), 502);
+        }
+        $files = [];
+        foreach (is_array($res['data']) ? $res['data'] : [] as $item) {
+            if (!is_array($item) || ($item['type'] ?? '') !== 'file') {
+                continue;
+            }
+            $filePath = (string)($item['path'] ?? '');
+            $ext = strtolower(pathinfo($filePath, PATHINFO_EXTENSION));
+            if ($filePath === '' || !in_array($ext, PrivateAiStudioService::ALLOWED_EXTENSIONS, true)) {
+                continue;
+            }
+            $encodedPath = str_replace('%2F', '/', rawurlencode($filePath));
+            $files[] = [
+                'path' => $filePath,
+                'size_bytes' => (int)($item['size'] ?? ($item['lfs']['size'] ?? 0)),
+                'download_url' => "https://huggingface.co/{$repoId}/resolve/main/{$encodedPath}",
+            ];
+        }
+        usort($files, static fn(array $a, array $b): int => (int)$a['size_bytes'] <=> (int)$b['size_bytes']);
+        Response::success(['repo' => $repoId, 'files' => $files]);
+    }
+
+    public function listDownloadJobs(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        Response::success(['jobs' => PrivateAiStudioService::loadDownloadJobs()]);
+    }
+
+    public function startModelDownload(Request $request): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $body = $request->getBody() ?: [];
+        $sourceUrl = trim((string)($body['url'] ?? ''));
+        $check = PrivateAiStudioService::isSafePublicDownloadUrl($sourceUrl);
+        if (!$check['ok'] || empty($check['parts'])) {
+            Response::error((string)($check['error'] ?? 'Invalid download URL.'), 422);
+        }
+        if (!function_exists('curl_init')) {
+            Response::error('PHP cURL extension is required for live model downloads.', 500);
+        }
+        $urlPath = (string)($check['parts']['path'] ?? '');
+        $rawName = basename(rawurldecode($urlPath ?: 'model.gguf'));
+        $rawName = explode('?', $rawName)[0];
+        $ext = strtolower(pathinfo($rawName, PATHINFO_EXTENSION));
+        if ($rawName === '' || !in_array($ext, PrivateAiStudioService::ALLOWED_EXTENSIONS, true)) {
+            Response::error("URL filename extension '.{$ext}' is not allowed. Allowed: " . implode(', ', PrivateAiStudioService::ALLOWED_EXTENSIONS), 422);
+        }
+
+        $modelName = mb_substr(trim((string)($body['model_name'] ?? pathinfo($rawName, PATHINFO_FILENAME))), 0, 180);
+        $format = in_array($ext, PrivateAiStudioService::ALLOWED_FORMATS, true) ? $ext : 'gguf';
+        $jobId = 'dlj_' . bin2hex(random_bytes(7));
+        $storageKey = 'mdl_' . bin2hex(random_bytes(10)) . '.' . $ext;
+        $now = gmdate('c');
+        $expectedSize = max(0, (int)($body['expected_size_bytes'] ?? 0));
+
+        $job = [
+            'id' => $jobId,
+            'model_name' => $modelName !== '' ? $modelName : $rawName,
+            'source_url' => $sourceUrl,
+            'target_filename' => $rawName,
+            'format' => $format,
+            'storage_key' => $storageKey,
+            'downloaded_bytes' => 0,
+            'total_bytes' => $expectedSize,
+            'percent' => 0,
+            'speed_mbps' => 0,
+            'status' => 'queued',
+            'error_message' => null,
+            'model_id' => null,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ];
+
+        $jobs = PrivateAiStudioService::loadDownloadJobs();
+        array_unshift($jobs, $job);
+        PrivateAiStudioService::saveDownloadJobs($jobs);
+        $host = strtolower((string)($check['parts']['host'] ?? ''));
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'model_download_started', 'download_job', $jobId, null, [
+            'model_name' => $job['model_name'],
+            'target_filename' => $rawName,
+            'host' => $host,
+        ], $request);
+
+        // Return 202 immediately so the UI can poll progress while PHP streams the file to disk
+        $responseJson = json_encode(['success' => true, 'message' => 'Download queued', 'data' => ['job' => $job], 'job' => $job], JSON_UNESCAPED_SLASHES) ?: '{}';
+        while (ob_get_level() > 0) {
+            @ob_end_clean();
+        }
+        http_response_code(202);
+        header('Content-Type: application/json; charset=utf-8');
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: no-store');
+        header('Content-Length: ' . strlen($responseJson));
+        if (function_exists('fastcgi_finish_request')) {
+            echo $responseJson;
+            fastcgi_finish_request();
+        } else {
+            @ignore_user_abort(true);
+            header('Connection: close');
+            echo $responseJson;
+            @flush();
+        }
+
+        // Stream directly to private storage with redirect SSRF checks & live SHA-256
+        @set_time_limit(0);
+        @ignore_user_abort(true);
+        $storage = PrivateAiStudioService::resolvePrivateStorageRoot();
+        $finalPath = rtrim($storage['path'], '/') . '/' . basename($storageKey);
+        $cancelFlag = PrivateAiStudioService::getDownloadsDir() . '/' . basename($jobId) . '.cancel';
+        $hfToken = trim((string)(getenv('HF_TOKEN') ?: ''));
+        $startedAt = microtime(true);
+        $lastUpdateAt = 0.0;
+        $downloaded = 0;
+        $totalBytes = $expectedSize;
+        $out = null;
+
+        try {
+            PrivateAiStudioService::patchDownloadJob($jobId, ['status' => 'downloading']);
+            // Resolve up to 5 safe public redirects manually (blocks open-redirect SSRF)
+            $effectiveUrl = $sourceUrl;
+            $effectiveHost = $host;
+            for ($hop = 0; $hop < 5; $hop++) {
+                $hopCheck = PrivateAiStudioService::isSafePublicDownloadUrl($effectiveUrl);
+                if (!$hopCheck['ok']) {
+                    throw new \RuntimeException($hopCheck['error'] ?? 'Blocked redirect destination.');
+                }
+                $effectiveHost = strtolower((string)($hopCheck['parts']['host'] ?? ''));
+                $hCh = curl_init($effectiveUrl);
+                if ($hCh === false) {
+                    throw new \RuntimeException('Failed to initialize redirect check.');
+                }
+                $reqHeaders = ['User-Agent: HAMBAK-Private-AI-Studio/1.0'];
+                if ($hfToken !== '' && str_ends_with($effectiveHost, 'huggingface.co')) {
+                    $reqHeaders[] = "Authorization: Bearer {$hfToken}";
+                }
+                $redirectTarget = '';
+                curl_setopt_array($hCh, [
+                    CURLOPT_NOBODY => true,
+                    CURLOPT_HEADER => true,
+                    CURLOPT_RETURNTRANSFER => true,
+                    CURLOPT_FOLLOWLOCATION => false,
+                    CURLOPT_TIMEOUT => 15,
+                    CURLOPT_SSL_VERIFYPEER => true,
+                    CURLOPT_SSL_VERIFYHOST => 2,
+                    CURLOPT_HTTPHEADER => $reqHeaders,
+                ]);
+                $headRaw = (string)curl_exec($hCh);
+                $code = (int)curl_getinfo($hCh, CURLINFO_HTTP_CODE);
+                $contentLen = (int)curl_getinfo($hCh, CURLINFO_CONTENT_LENGTH_DOWNLOAD);
+                curl_close($hCh);
+                if ($code >= 300 && $code < 400 && preg_match('/^location:\s*(.+)$/im', $headRaw, $m)) {
+                    $loc = trim($m[1]);
+                    if (str_starts_with($loc, '/')) {
+                        $scheme = (string)($hopCheck['parts']['scheme'] ?? 'https');
+                        $loc = "{$scheme}://{$effectiveHost}{$loc}";
+                    }
+                    $effectiveUrl = $loc;
+                    continue;
+                }
+                if ($contentLen > 0) {
+                    $totalBytes = $contentLen;
+                }
+                break;
+            }
+
+            $finalCheck = PrivateAiStudioService::isSafePublicDownloadUrl($effectiveUrl);
+            if (!$finalCheck['ok']) {
+                throw new \RuntimeException($finalCheck['error'] ?? 'Final download URL blocked.');
+            }
+            $out = @fopen($finalPath, 'wb');
+            if ($out === false) {
+                throw new \RuntimeException('Unable to write to private model storage.');
+            }
+            $hashCtx = hash_init('sha256');
+            $dlCh = curl_init($effectiveUrl);
+            if ($dlCh === false) {
+                throw new \RuntimeException('Failed to initialize model download stream.');
+            }
+            $dlHeaders = ['User-Agent: HAMBAK-Private-AI-Studio/1.0'];
+            $finalHost = strtolower((string)($finalCheck['parts']['host'] ?? ''));
+            if ($hfToken !== '' && str_ends_with($finalHost, 'huggingface.co')) {
+                $dlHeaders[] = "Authorization: Bearer {$hfToken}";
+            }
+
+            curl_setopt_array($dlCh, [
+                CURLOPT_FOLLOWLOCATION => false,
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_SSL_VERIFYHOST => 2,
+                CURLOPT_CONNECTTIMEOUT => 15,
+                CURLOPT_TIMEOUT => 0,
+                CURLOPT_HTTPHEADER => $dlHeaders,
+                CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use ($out, $hashCtx, &$downloaded, &$totalBytes, &$lastUpdateAt, $startedAt, $jobId, $cancelFlag): int {
+                    if (is_file($cancelFlag)) {
+                        return 0; // aborts cURL cleanly
+                    }
+                    $len = strlen($chunk);
+                    $written = fwrite($out, $chunk);
+                    if ($written !== $len) {
+                        return 0;
+                    }
+                    hash_update($hashCtx, $chunk);
+                    $downloaded += $len;
+                    $nowTs = microtime(true);
+                    if (($nowTs - $lastUpdateAt) >= 1.0) {
+                        $lastUpdateAt = $nowTs;
+                        $elapsed = max(0.25, $nowTs - $startedAt);
+                        $speed = round(($downloaded / (1024 * 1024)) / $elapsed, 2);
+                        $pct = $totalBytes > 0 ? min(99, (int)round(($downloaded / $totalBytes) * 100)) : 0;
+                        PrivateAiStudioService::patchDownloadJob($jobId, [
+                            'downloaded_bytes' => $downloaded,
+                            'total_bytes' => $totalBytes,
+                            'percent' => $pct,
+                            'speed_mbps' => $speed,
+                        ]);
+                    }
+                    return $len;
+                },
+            ]);
+            $ok = curl_exec($dlCh);
+            $httpCode = (int)curl_getinfo($dlCh, CURLINFO_HTTP_CODE);
+            $curlErr = curl_error($dlCh);
+            curl_close($dlCh);
+            fclose($out);
+            $out = null;
+
+            if (is_file($cancelFlag)) {
+                @unlink($cancelFlag);
+                @unlink($finalPath);
+                PrivateAiStudioService::patchDownloadJob($jobId, [
+                    'status' => 'cancelled',
+                    'error_message' => 'Cancelled by superadmin.',
+                ]);
+                exit;
+            }
+            if ($ok === false || $httpCode < 200 || $httpCode >= 300) {
+                throw new \RuntimeException($curlErr !== '' ? $curlErr : "Remote server returned HTTP {$httpCode}.");
+            }
+
+            PrivateAiStudioService::patchDownloadJob($jobId, [
+                'status' => 'verifying',
+                'downloaded_bytes' => $downloaded,
+                'total_bytes' => $downloaded,
+                'percent' => 100,
+            ]);
+            $sha = hash_final($hashCtx);
+            $modelId = 'mdl_' . bin2hex(random_bytes(8));
+            $this->db->execute(
+                'INSERT INTO ai_models
+                 (id, name, format, architecture, parameter_count, quantization, context_length, checksum_sha256, storage_key, size_bytes, file_count, upload_owner_id, status, validation_notes)
+                 VALUES (:id, :name, :fmt, :arch, :pc, :q, :ctx, :sha, :sk, :sz, 1, :oid, "integrity_checked", :notes)',
+                [
+                    'id' => $modelId,
+                    'name' => $job['model_name'],
+                    'fmt' => $format,
+                    'arch' => ($body['architecture'] ?? null) ?: null,
+                    'pc' => ($body['parameter_count'] ?? null) ?: null,
+                    'q' => ($body['quantization'] ?? null) ?: null,
+                    'ctx' => 4096,
+                    'sha' => $sha,
+                    'sk' => $storageKey,
+                    'sz' => $downloaded,
+                    'oid' => (string)$user['id'],
+                    'notes' => "Downloaded live from {$host} and verified via streaming SHA-256. Stored privately outside webroot; NOT running until loaded by a compatible runtime node.",
+                ]
+            );
+            $this->db->execute(
+                'INSERT INTO ai_model_files (id, model_id, relative_name, size_bytes, checksum_sha256, storage_key, detected_type)
+                 VALUES (:id, :mid, :rn, :sz, :sha, :sk, :dt)',
+                [
+                    'id' => 'mlf_' . bin2hex(random_bytes(8)),
+                    'mid' => $modelId,
+                    'rn' => $rawName,
+                    'sz' => $downloaded,
+                    'sha' => $sha,
+                    'sk' => $storageKey,
+                    'dt' => $format,
+                ]
+            );
+            PrivateAiStudioService::patchDownloadJob($jobId, [
+                'status' => 'completed',
+                'model_id' => $modelId,
+                'downloaded_bytes' => $downloaded,
+                'total_bytes' => $downloaded,
+                'percent' => 100,
+            ]);
+            PrivateAiStudioService::audit($this->db, (string)$user['id'], 'model_download_completed', 'model', $modelId, null, [
+                'job_id' => $jobId,
+                'size_bytes' => $downloaded,
+                'checksum_sha256' => $sha,
+            ], $request);
+        } catch (Throwable $e) {
+            if (is_resource($out)) {
+                fclose($out);
+            }
+            @unlink($finalPath);
+            @unlink($cancelFlag);
+            PrivateAiStudioService::patchDownloadJob($jobId, [
+                'status' => 'failed',
+                'error_message' => $e->getMessage(),
+            ]);
+        }
+        exit;
+    }
+
+    public function cancelModelDownload(Request $request, array $params = []): void
+    {
+        $this->requireSuperAdmin($request);
+        $jobId = basename(trim((string)($params['job_id'] ?? '')));
+        if ($jobId === '') {
+            Response::error('Invalid job id.', 422);
+        }
+        @file_put_contents(PrivateAiStudioService::getDownloadsDir() . '/' . $jobId . '.cancel', '1');
+        PrivateAiStudioService::patchDownloadJob($jobId, [
+            'status' => 'cancelled',
+            'error_message' => 'Cancelled by superadmin.',
+        ]);
+        Response::success(['cancelled' => true, 'id' => $jobId]);
+    }
+
+    // =========================================================================
+    // GitHub Public Repo Browser / Importer (strictly pinned to api.github.com)
+    // =========================================================================
+
+    public function importGithub(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $body = $request->getBody() ?: [];
+        $rawRepo = trim((string)($body['repo'] ?? ''));
+        $subPath = trim((string)($body['path'] ?? ''), '/');
+        $repo = $rawRepo;
+        if (preg_match('#github\.com/([a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+)#i', $rawRepo, $m)) {
+            $repo = preg_replace('/\.git$/i', '', $m[1]) ?: $m[1];
+        }
+        if (!preg_match('/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/', $repo)) {
+            Response::error('Enter a valid GitHub repo (owner/name) or URL.', 422);
+        }
+        $encodedPath = $subPath !== '' ? str_replace('%2F', '/', rawurlencode($subPath)) : '';
+        $apiUrl = "https://api.github.com/repos/{$repo}/contents/{$encodedPath}";
+        $ghToken = trim((string)(getenv('GITHUB_TOKEN') ?: ''));
+        $headers = ['Accept: application/vnd.github+json'];
+        if ($ghToken !== '') {
+            $headers[] = "Authorization: Bearer {$ghToken}";
+        }
+        $res = PrivateAiStudioService::httpGetJson($apiUrl, $headers, 12);
+        if (!$res['ok']) {
+            $code = (int)$res['status'];
+            $msg = $code === 404
+                ? 'Repository or path not found (for private repos, set GITHUB_TOKEN in server .env).'
+                : ($res['error'] ?? "GitHub returned HTTP {$code}.");
+            Response::error($msg, $code === 404 ? 404 : 502);
+        }
+        $payload = $res['data'];
+        if (is_array($payload) && array_is_list($payload)) {
+            $entries = [];
+            foreach (array_slice($payload, 0, 120) as $e) {
+                if (!is_array($e)) {
+                    continue;
+                }
+                $entries[] = [
+                    'name' => (string)($e['name'] ?? ''),
+                    'path' => (string)($e['path'] ?? ''),
+                    'type' => ($e['type'] ?? '') === 'dir' ? 'dir' : 'file',
+                    'size' => (int)($e['size'] ?? 0),
+                ];
+            }
+            Response::success(['repo' => $repo, 'type' => 'dir', 'path' => $subPath, 'entries' => $entries]);
+        }
+        $content = '';
+        if (is_array($payload) && ($payload['encoding'] ?? '') === 'base64' && !empty($payload['content'])) {
+            $decoded = base64_decode(str_replace("\n", '', (string)$payload['content']), true);
+            if ($decoded !== false) {
+                $content = substr($decoded, 0, 200000);
+            }
+        }
+        Response::success([
+            'repo' => $repo,
+            'type' => 'file',
+            'path' => (string)($payload['path'] ?? $subPath),
+            'name' => (string)($payload['name'] ?? basename($subPath)),
+            'size' => (int)($payload['size'] ?? strlen($content)),
+            'content' => $content,
+        ]);
+    }
+
+    // =========================================================================
+    // Zero-Cloud-Compute Browser Runtime (WebLLM / MLC-LLM)
+    // PHP serves catalog, preparation validation, and DB persistence ONLY.
+    // Model weights & inference execute strictly inside the admin's browser.
+    // =========================================================================
+
+    public function prepareModelForBrowser(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $id = (string)($params['id'] ?? '');
+        $model = $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$model) {
+            Response::notFound('Model not found.');
+        }
+        $prep = PrivateAiStudioService::evaluateBrowserPreparation($model);
+        $nextStatus = !empty($prep['browser_ready']) ? 'ready_to_configure' : 'compatibility_checked';
+        $this->db->execute(
+            'UPDATE ai_models SET status = :st, validation_notes = :notes WHERE id = :id',
+            ['st' => $nextStatus, 'notes' => (string)$prep['summary'], 'id' => $id]
+        );
+        PrivateAiStudioService::audit(
+            $this->db,
+            (string)$user['id'],
+            'model_browser_prepared',
+            'model',
+            $id,
+            ['status' => $model['status'] ?? null],
+            ['preparation_status' => $prep['preparation_status'], 'browser_ready' => $prep['browser_ready']],
+            $request
+        );
+        $updated = $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => $id]);
+        Response::success(['model' => $updated, 'preparation' => $prep]);
+    }
+
+    public function browserRuntimeCatalog(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        Response::success([
+            'runtime' => 'browser_webllm',
+            'server_executes_inference' => false,
+            'models' => PrivateAiStudioService::getBrowserRuntimeCatalog(),
+            'note' => 'Verified prebuilt MLC-WebGPU models download directly into the admin browser cache and execute on your device GPU. cPanel/PHP never runs inference.',
+        ]);
+    }
+
+    public function persistBrowserChatTurn(Request $request): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $body = $request->getBody() ?: [];
+        $userPrompt = trim((string)($body['user_message'] ?? ''));
+        $assistantReply = (string)($body['assistant_message'] ?? '');
+        $modelId = mb_substr(trim((string)($body['model_id'] ?? 'WebLLM Local')), 0, 180);
+        $deviceLabel = mb_substr(trim((string)($body['device_label'] ?? 'Browser Device')), 0, 140);
+        $tokenCount = max(0, (int)($body['token_count'] ?? 0));
+        $latencyMs = max(0, (int)($body['latency_ms'] ?? 0));
+        $stopped = !empty($body['stopped']);
+
+        if ($userPrompt === '' || trim($assistantReply) === '') {
+            Response::error('user_message and assistant_message are required.', 422);
+        }
+
+        $convId = trim((string)($body['conversation_id'] ?? ''));
+        if ($convId !== '') {
+            $existing = $this->db->fetchOne(
+                'SELECT id FROM ai_conversations WHERE id = :id AND owner_user_id = :uid LIMIT 1',
+                ['id' => $convId, 'uid' => (string)$user['id']]
+            );
+            if (!$existing) {
+                $convId = '';
+            }
+        }
+        $convModelId = mb_substr($modelId, 0, 64);
+        if ($convId === '') {
+            $convId = 'cnv_' . bin2hex(random_bytes(8));
+            $title = mb_substr(preg_replace('/\s+/', ' ', $userPrompt) ?: 'Local browser chat', 0, 72);
+            $modeRaw = strtolower(trim((string)($body['mode'] ?? 'chat')));
+            $safeMode = in_array($modeRaw, ['chat', 'coding'], true) ? $modeRaw : 'chat';
+            $this->db->execute(
+                'INSERT INTO ai_conversations (id, owner_user_id, title, mode, model_id, system_prompt)
+                 VALUES (:id, :uid, :t, :mode, :mid, NULL)',
+                ['id' => $convId, 'uid' => (string)$user['id'], 't' => $title, 'mode' => $safeMode, 'mid' => $convModelId]
+            );
+        }
+
+        $userMsgId = 'msg_' . bin2hex(random_bytes(8));
+        $this->db->execute(
+            'INSERT INTO ai_messages (id, conversation_id, role, content, status)
+             VALUES (:id, :cid, "user", :c, "completed")',
+            ['id' => $userMsgId, 'cid' => $convId, 'c' => $userPrompt]
+        );
+
+        $astMsgId = 'msg_' . bin2hex(random_bytes(8));
+        $prefix = 'local_browser_webllm';
+        $maxDevLen = 64 - strlen($prefix) - 3; // space + "(" + ")"
+        $cleanDev = trim(preg_replace('/\s+/', ' ', $deviceLabel) ?: 'WebGPU');
+        $runtimeModeTag = $maxDevLen > 3
+            ? "{$prefix} (" . mb_substr($cleanDev, 0, $maxDevLen) . ')'
+            : $prefix;
+        $this->db->execute(
+            'INSERT INTO ai_messages (id, conversation_id, role, content, model_name, runtime_mode, is_mock, token_count, latency_ms, status)
+             VALUES (:id, :cid, "assistant", :c, :mn, :rm, 0, :tc, :lm, :st)',
+            [
+                'id' => $astMsgId,
+                'cid' => $convId,
+                'c' => $assistantReply,
+                'mn' => mb_substr($modelId, 0, 191),
+                'rm' => $runtimeModeTag,
+                'tc' => $tokenCount,
+                'lm' => $latencyMs,
+                'st' => $stopped ? 'stopped' : 'completed',
+            ]
+        );
+        $this->db->execute('UPDATE ai_conversations SET updated_at = NOW() WHERE id = :id', ['id' => $convId]);
+
+        PrivateAiStudioService::audit(
+            $this->db,
+            (string)$user['id'],
+            'local_browser_chat_saved',
+            'conversation',
+            $convId,
+            null,
+            ['model_id' => $modelId, 'device_label' => $deviceLabel, 'token_count' => $tokenCount, 'latency_ms' => $latencyMs, 'server_executes_inference' => false],
+            $request
+        );
+
+        Response::success([
+            'conversation_id' => $convId,
+            'user_message' => $this->db->fetchOne('SELECT * FROM ai_messages WHERE id = :id', ['id' => $userMsgId]),
+            'assistant_message' => $this->db->fetchOne('SELECT * FROM ai_messages WHERE id = :id', ['id' => $astMsgId]),
+        ], 'Local browser conversation turn saved.', 201);
+    }
+
+    public function listHacosLocalTasks(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $settings = PrivateAiStudioService::getSettings($this->db);
+        $enabled = !empty($settings['hacos_bridge_enabled']) && !empty($settings['hacos_browser_bridge_enabled']);
+        if (!$enabled) {
+            Response::success([
+                'enabled' => false,
+                'execution_notice' => 'Browser-session HACOS worker is disabled. Enable both HACOS Private Bridge and Browser-Session Local Worker to claim tasks. Note: this is NOT server-side HACOS inference.',
+                'tasks' => [],
+            ]);
+        }
+        $rows = $this->db->fetchAll(
+            "SELECT id, arguments_redacted_json, approval_status, created_at
+             FROM ai_tool_runs
+             WHERE tool_name = 'hacos_bridge_request' AND approval_status = 'approved'
+             ORDER BY created_at ASC LIMIT 20"
+        );
+        $tasks = [];
+        foreach ($rows as $row) {
+            $args = is_string($row['arguments_redacted_json'] ?? null)
+                ? (json_decode($row['arguments_redacted_json'], true) ?: [])
+                : [];
+            $rawPrompt = (string)($args['prompt_safe'] ?? $args['prompt_preview'] ?? '');
+            $tasks[] = [
+                'id' => (string)$row['id'],
+                'department' => (string)($args['department'] ?? 'EXEC'),
+                'prompt' => PrivateAiStudioService::sanitizePromptForBrowserSession($rawPrompt),
+                'approval_status' => (string)$row['approval_status'],
+                'created_at' => (string)$row['created_at'],
+            ];
+        }
+        Response::success([
+            'enabled' => true,
+            'execution_notice' => 'Tasks execute strictly inside your active browser WebGPU session (browser_session_local). Unavailable when this tab closes; NOT server-side HACOS inference. Backend secrets are never included.',
+            'tasks' => $tasks,
+        ]);
+    }
+
+    public function completeHacosLocalTask(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $taskId = (string)($params['id'] ?? '');
+        $settings = PrivateAiStudioService::getSettings($this->db);
+        if (empty($settings['hacos_bridge_enabled']) || empty($settings['hacos_browser_bridge_enabled'])) {
+            Response::error('HACOS Browser-Session Local Worker is disabled.', 403, null, 'BROWSER_BRIDGE_DISABLED');
+        }
+        $row = $this->db->fetchOne(
+            "SELECT * FROM ai_tool_runs WHERE id = :id AND tool_name = 'hacos_bridge_request' AND approval_status = 'approved' LIMIT 1",
+            ['id' => $taskId]
+        );
+        if (!$row) {
+            Response::notFound('Approved HACOS task not found or already executed.');
+        }
+        $body = $request->getBody() ?: [];
+        $responseText = mb_substr(trim((string)($body['response_text'] ?? '')), 0, 12000);
+        if ($responseText === '') {
+            Response::error('response_text is required.', 422);
+        }
+        $modelId = mb_substr(trim((string)($body['model_id'] ?? 'WebLLM Local')), 0, 160);
+        $deviceLabel = mb_substr(trim((string)($body['device_label'] ?? 'Browser Device')), 0, 140);
+        $tokenCount = max(0, (int)($body['token_count'] ?? 0));
+        $latencyMs = max(0, (int)($body['latency_ms'] ?? 0));
+
+        $summary = "Completed via browser_session_local ({$deviceLabel}, model: {$modelId}, {$tokenCount} tok, {$latencyMs} ms). NOT server-side HACOS inference.\n\n{$responseText}";
+        $this->db->execute(
+            'UPDATE ai_tool_runs SET approval_status = "executed", result_summary = :sum, approved_by_user_id = :uid, approved_at = NOW() WHERE id = :id',
+            ['sum' => $summary, 'uid' => (string)$user['id'], 'id' => $taskId]
+        );
+        $updated = $this->db->fetchOne('SELECT * FROM ai_tool_runs WHERE id = :id LIMIT 1', ['id' => $taskId]);
+        PrivateAiStudioService::audit(
+            $this->db,
+            (string)$user['id'],
+            'hacos_local_task_completed',
+            'hacos_bridge_request',
+            $taskId,
+            ['approval_status' => 'approved'],
+            ['approval_status' => 'executed', 'execution_source' => 'browser_session_local', 'model_id' => $modelId, 'device_label' => $deviceLabel],
+            $request
+        );
+        Response::success([
+            'task_id' => $taskId,
+            'execution_source' => 'browser_session_local',
+            'request' => $updated,
+        ]);
+    }
+}

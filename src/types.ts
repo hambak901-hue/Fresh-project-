@@ -67,6 +67,7 @@ export interface User {
     review_notes?: string;
   }>;
   notification_preferences?: {
+    email_notifications?: boolean;
     email_alerts: boolean;
     sms_alerts: boolean;
     transaction_receipts: boolean;

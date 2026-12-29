@@ -2523,12 +2523,34 @@ class AdditionalServicesController
         );
 
         $checked = 0;
+        $skipped = 0;
         $transitioned = 0;
         $completed = 0;
         $refunded = 0;
         $errors = 0;
 
         foreach ($rows as $row) {
+            // Back off repeated status_poll_not_found rows to once every 6 hours to avoid provider polling storms
+            $histEvents = json_decode((string)($row['provider_response'] ?? ''), true);
+            $evList = is_array($histEvents['events'] ?? null) ? $histEvents['events'] : [];
+            if (!empty($evList)) {
+                $notFoundCount = 0;
+                $lastNfTs = 0;
+                foreach ($evList as $ev) {
+                    if (($ev['event_type'] ?? '') === 'status_poll_not_found') {
+                        $notFoundCount++;
+                        $ts = strtotime((string)($ev['recorded_at'] ?? '')) ?: 0;
+                        if ($ts > $lastNfTs) {
+                            $lastNfTs = $ts;
+                        }
+                    }
+                }
+                if ($notFoundCount >= 3 && $lastNfTs > 0 && (time() - $lastNfTs) < 21600) {
+                    $skipped++;
+                    continue;
+                }
+            }
+
             $checked++;
             try {
                 $res = $this->syncProviderStatusForRow($row, null);
@@ -2549,6 +2571,7 @@ class AdditionalServicesController
 
         return [
             'checked' => $checked,
+            'skipped_backoff' => $skipped,
             'transitioned' => $transitioned,
             'completed' => $completed,
             'refunded' => $refunded,

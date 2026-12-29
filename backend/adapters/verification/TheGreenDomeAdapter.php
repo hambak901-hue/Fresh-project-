@@ -256,7 +256,8 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
         return match ($sk) {
             'ipe_clearance', 'ipe' => '/ipe/ipe-webhook.php',
             'nin_validation', 'validation' => '/validation/check.php',
-            default => '/personalization/personalization_check.php',
+            'personalization', 'personalization_2', 'nin_personalization', 'nin_personalization_2', 'express_personalization', 'nin_express_personalization', 'expresspersonalization' => '/personalization/personalization_check.php',
+            default => '',
         };
     }
 
@@ -1291,6 +1292,17 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
         $sk = strtolower(trim((string)$serviceKey));
         $statusEndpoint = self::getStatusEndpointForService($sk);
+        if ($statusEndpoint === '') {
+            return [
+                'success' => false,
+                'code' => 422,
+                'status' => 'pending',
+                'pending' => true,
+                'poll_unsupported' => true,
+                'message' => 'This service does not expose an automated status endpoint and requires administrator reconciliation.',
+                'raw' => null,
+            ];
+        }
 
         if ($statusEndpoint === '/validation/check.php') {
             $rawNinCandidate = trim((string)($submittedFields['nin'] ?? ''));
@@ -1497,8 +1509,14 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
 
         $mappedStatus = $isCompleted ? 'completed' : ($isFailed ? 'failed' : 'pending');
         $enrichedData = $nested ?: $decoded;
-        // Preserve top-level validation and photo fields from /validation/check.php and /personalization_check.php alongside nested data
-        foreach (['name', 'dob', 'tracking_id', 'response', 'reply', 'nin', 'photo', 'base64Image', 'base64_image', 'photo_base64', 'image', 'picture', 'passport', 'passport_photo', 'avatar', 'face', 'img', 'photo_url', 'image_url', 'passport_url', 'picture_url', 'avatar_url'] as $topKey) {
+        // Preserve top-level validation, photo, and document/slip fields from /validation/check.php and /personalization_check.php alongside nested data
+        foreach ([
+            'name', 'dob', 'tracking_id', 'response', 'reply', 'nin',
+            'photo', 'base64Image', 'base64_image', 'photo_base64', 'image', 'picture', 'passport', 'passport_photo', 'avatar', 'face', 'img',
+            'photo_url', 'image_url', 'passport_url', 'picture_url', 'avatar_url',
+            'pdf_base64', 'report_pdf_base64', 'premium_slip_base64', 'slip_pdf_base64', 'certificate_base64', 'publication_base64',
+            'pdf_url', 'slip_url', 'report_url', 'document_url', 'file_url', 'download_url', 'doc_url',
+        ] as $topKey) {
             if (array_key_exists($topKey, $decoded) && !array_key_exists($topKey, $enrichedData) && (is_scalar($decoded[$topKey]) || $decoded[$topKey] === null)) {
                 $enrichedData[$topKey] = $decoded[$topKey];
             }

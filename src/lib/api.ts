@@ -9390,6 +9390,102 @@ export const api = {
       body: formatted,
     };
   },
+  // Super Admin Global Service Activity & Monthly Reporting
+  async getGlobalActivityDashboard(params?: {
+    month?: string;
+    date_from?: string;
+    date_to?: string;
+    sync?: boolean;
+  }): Promise<any> {
+    const qs = new URLSearchParams();
+    if (params?.month) qs.set('month', params.month);
+    if (params?.date_from) qs.set('date_from', params.date_from);
+    if (params?.date_to) qs.set('date_to', params.date_to);
+    if (params?.sync === false) qs.set('sync', '0');
+    const q = qs.toString();
+    return request(`/api/superadmin/global-service-activity/dashboard${q ? `?${q}` : ''}`);
+  },
+  async syncGlobalActivity(month?: string): Promise<any> {
+    return request('/api/superadmin/global-service-activity/sync', {
+      method: 'POST',
+      body: JSON.stringify(month ? { month } : {}),
+    });
+  },
+  async getGlobalActivityLogs(params?: {
+    month?: string;
+    date_from?: string;
+    date_to?: string;
+    category?: string;
+    provider?: string;
+    execution_method?: string;
+    reassigned_only?: boolean;
+    status?: string;
+    actor_type?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<any> {
+    const qs = new URLSearchParams();
+    if (params?.month) qs.set('month', params.month);
+    if (params?.date_from) qs.set('date_from', params.date_from);
+    if (params?.date_to) qs.set('date_to', params.date_to);
+    if (params?.category) qs.set('category', params.category);
+    if (params?.provider) qs.set('provider', params.provider);
+    if (params?.execution_method) qs.set('execution_method', params.execution_method);
+    if (params?.reassigned_only) qs.set('reassigned_only', '1');
+    if (params?.status) qs.set('status', params.status);
+    if (params?.actor_type) qs.set('actor_type', params.actor_type);
+    if (params?.search) qs.set('search', params.search);
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const q = qs.toString();
+    return request(`/api/superadmin/global-service-activity/logs${q ? `?${q}` : ''}`);
+  },
+  async getGlobalActivityLogDetail(id: string): Promise<any> {
+    return request(`/api/superadmin/global-service-activity/logs/${encodeURIComponent(id)}`);
+  },
+  async generateGlobalActivityArchive(payload: {
+    month: string;
+    send_email: boolean;
+    clear_after_verify: boolean;
+    confirm_phrase?: string;
+  }): Promise<any> {
+    return request('/api/superadmin/global-service-activity/archives/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async downloadGlobalActivityArchive(archiveId: string, format: 'pdf' | 'xlsx' | 'json', fallbackFilename: string): Promise<void> {
+    const token = getStoredToken();
+    const res = await fetch(
+      `/api/superadmin/global-service-activity/archives/${encodeURIComponent(archiveId)}/download/${encodeURIComponent(format)}`,
+      {
+        method: 'GET',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      }
+    );
+    if (!res.ok) {
+      throw new Error(`Archive download failed (HTTP ${res.status}).`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fallbackFilename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  async updateGlobalActivitySettings(payload: {
+    auto_archive_enabled: boolean;
+    extra_recipient_email: string;
+  }): Promise<any> {
+    return request('/api/superadmin/global-service-activity/settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
 };
 
 export interface AdminOpsWalletSummary {
