@@ -115,7 +115,12 @@ const OMITTED_EXTRA_KEYS = new Set([
   'error',
 ]);
 
-function getValidationStatusMeta(status: string): {
+function getValidationStatusMeta(
+  status: string,
+  providerRefunded?: boolean | null,
+  refundReference?: string | null,
+  isAdminOps?: boolean
+): {
   key: string;
   label: string;
   badgeClass: string;
@@ -138,6 +143,29 @@ function getValidationStatusMeta(status: string): {
     };
   }
   if (st === 'failed' || st === 'rejected') {
+    if (providerRefunded) {
+      if (refundReference) {
+        return {
+          key: 'refunded',
+          label: 'REFUNDED',
+          badgeClass:
+            'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30',
+        };
+      }
+      if (isAdminOps) {
+        return {
+          key: 'refunded',
+          label: 'PROVIDER REFUNDED',
+          badgeClass:
+            'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30',
+        };
+      }
+      return {
+        key: 'failed',
+        label: 'FAILED · PENDING REFUND',
+        badgeClass: 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/30',
+      };
+    }
     return {
       key: 'failed',
       label: st === 'failed' ? 'FAILED' : 'REJECTED',
@@ -178,7 +206,10 @@ function formatSentTimestamp(iso?: string | null): string {
   });
 }
 
-function extractValidationFields(req: AdditionalServiceRequest): ParsedValidationFields {
+function extractValidationFields(
+  req: AdditionalServiceRequest,
+  isAdminOps = false
+): ParsedValidationFields {
   const fields = (req.submitted_fields && typeof req.submitted_fields === 'object'
     ? req.submitted_fields
     : {}) as Record<string, any>;
@@ -205,8 +236,12 @@ function extractValidationFields(req: AdditionalServiceRequest): ParsedValidatio
     String(
       req.provider_tracking_id || details.tracking_id || details.nimc_tracking_id || ''
     ).trim() || '—';
+  const reqStatusLower = String(req.status || 'pending').toLowerCase();
+  const isTerminalFailureOrRefund =
+    reqStatusLower === 'refunded' || reqStatusLower === 'failed' || reqStatusLower === 'rejected';
   const reply = sanitizeCustomerReply(
-    details.reply ||
+    (isTerminalFailureOrRefund ? req.provider_remarks : '') ||
+      details.reply ||
       details.remarks ||
       details.remark ||
       details.admin_note ||
@@ -215,7 +250,12 @@ function extractValidationFields(req: AdditionalServiceRequest): ParsedValidatio
       ''
   );
 
-  const st = getValidationStatusMeta(req.status);
+  const st = getValidationStatusMeta(
+    req.status,
+    Boolean((req as { provider_refunded?: boolean | null }).provider_refunded),
+    (req as { refund_reference?: string | null }).refund_reference ?? null,
+    isAdminOps
+  );
   const photoDoc = req.result_photo_document || null;
   const photoUrl = photoDoc?.preview_url || photoDoc?.file_url || null;
   const photoDownloadUrl = photoDoc?.download_url || photoUrl;
@@ -473,9 +513,9 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
       .filter(r => r.service_key === 'nin_validation' || r.service_key === 'validation')
       .map(req => ({
         req,
-        parsed: extractValidationFields(req),
+        parsed: extractValidationFields(req, isAdminOps),
       }));
-  }, [requests]);
+  }, [requests, isAdminOps]);
 
   const filteredRows = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -523,7 +563,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
 
   const runPendingChecksNow = async () => {
     if (pollBatchLockRef.current) return;
-    const targets = pendingRowsRef.current.slice(0, 12);
+    const targets = pendingRowsRef.current.slice(0, 8);
     if (targets.length === 0) {
       await onRefreshHistory();
       setLastAutoCheckedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
@@ -550,7 +590,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
     if (!autoCheckEnabled || pendingPollableRows.length === 0) return;
     const timer = window.setInterval(() => {
       void runPendingChecksNow();
-    }, 60000);
+    }, 120000);
     return () => window.clearInterval(timer);
   }, [autoCheckEnabled, pendingPollableRows.length]);
 
@@ -1335,7 +1375,7 @@ export const NinValidationWorkspace: React.FC<NinValidationWorkspaceProps> = ({
             >
               <RefreshCw className={`w-3.5 h-3.5 ${autoCheckingCycle ? 'animate-spin' : ''}`} />
               <span>
-                {autoCheckEnabled ? 'Auto-check every 1 min: On' : 'Auto-check every 1 min: Off'}
+                {autoCheckEnabled ? 'Auto-check every 2 min: On' : 'Auto-check every 2 min: Off'}
               </span>
             </button>
 

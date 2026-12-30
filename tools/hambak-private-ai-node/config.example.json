@@ -1,0 +1,16 @@
+{
+  "server_url": "https://hambaktech.com.ng",
+  "node_token": "",
+  "llama_server_path": "",
+  "models_dir": "./models",
+  "active_model_file": "SmolLM2-135M-Instruct-Q2_K.gguf",
+  "llama_host": "127.0.0.1",
+  "llama_port": 8089,
+  "status_port": 8090,
+  "context_size": 2048,
+  "cpu_threads": 4,
+  "heartbeat_interval_sec": 10,
+  "poll_interval_sec": 1.5,
+  "max_tokens_default": 512,
+  "auto_start_llama": true
+}

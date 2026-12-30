@@ -658,6 +658,10 @@ class PrivateAiStudioService
     public static function findOnlinePrivateInferenceNode(Database $db, bool $privateOnly = true): ?array
     {
         try {
+            $pullNode = NodePullQueueService::findOnlinePullNode($db);
+            if ($pullNode !== null) {
+                return $pullNode;
+            }
             self::ensureRuntimeNodeBearerColumn($db);
             $extFilter = $privateOnly ? 'AND COALESCE(is_external_api, 0) = 0' : '';
             $node = $db->fetchOne(
@@ -1696,7 +1700,9 @@ class PrivateAiStudioService
             }
         }
         if ($suggestedId === null) {
-            if (str_contains($lowerName, 'qwen') && str_contains($lowerName, 'coder')) {
+            if (str_contains($lowerName, 'smollm')) {
+                $suggestedId = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
+            } elseif (str_contains($lowerName, 'qwen') && str_contains($lowerName, 'coder')) {
                 $suggestedId = $spec['params_b'] >= 6 ? 'Qwen2.5-Coder-7B-Instruct-q4f16_1-MLC'
                     : ($spec['params_b'] >= 2.5 ? 'Qwen2.5-Coder-3B-Instruct-q4f16_1-MLC'
                     : ($spec['params_b'] >= 1.2 ? 'Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC' : 'Qwen2.5-Coder-0.5B-Instruct-q4f16_1-MLC'));
@@ -1710,6 +1716,8 @@ class PrivateAiStudioService
                 $suggestedId = 'gemma-2-2b-it-q4f16_1-MLC-1k';
             } elseif (str_contains($lowerName, 'phi')) {
                 $suggestedId = 'Phi-3.5-mini-instruct-q4f16_1-MLC-1k';
+            } elseif ($spec['params_b'] > 0 && $spec['params_b'] <= 0.6) {
+                $suggestedId = 'SmolLM2-360M-Instruct-q4f16_1-MLC';
             } else {
                 $suggestedId = 'Llama-3.2-1B-Instruct-q4f16_1-MLC';
             }
@@ -1721,6 +1729,9 @@ class PrivateAiStudioService
         $downloadMb = $sizeBytes > 0 ? (int)ceil($sizeBytes / (1024 * 1024)) : (int)ceil($estVramMb * 0.78);
         $recRamGb = $estVramMb >= 4000 ? 16 : ($estVramMb >= 1800 ? 8 : 4);
 
+        $convTemplate = str_contains($lowerName, 'smollm') || str_contains($lowerName, 'qwen')
+            ? 'chatml'
+            : (str_contains($lowerName, 'gemma') ? 'gemma' : (str_contains($lowerName, 'phi') ? 'phi-3' : 'llama-3'));
         $slug = preg_replace('/[^a-zA-Z0-9._-]+/', '-', $name) ?: 'model';
         $conversionCmds = [];
         if (!$browserReady) {
@@ -1728,7 +1739,7 @@ class PrivateAiStudioService
                 "# Run on a workstation/GPU machine (cPanel PHP cannot run TVM/mlc_llm):",
                 "pip install --pre -U -f https://mlc.ai/wheels mlc-llm-nightly mlc-ai-nightly",
                 "mlc_llm convert_weight ./hf_model_dir --quantization q4f16_1 -o ./dist/{$slug}-MLC",
-                "mlc_llm gen_config ./hf_model_dir --quantization q4f16_1 --conv-template llama-3 -o ./dist/{$slug}-MLC",
+                "mlc_llm gen_config ./hf_model_dir --quantization q4f16_1 --conv-template {$convTemplate} -o ./dist/{$slug}-MLC",
                 "mlc_llm compile ./dist/{$slug}-MLC/mlc-chat-config.json --device webgpu -o ./dist/{$slug}-MLC/model.wasm",
             ];
         }

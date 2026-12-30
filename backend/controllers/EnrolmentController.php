@@ -35,6 +35,7 @@ use HambakTech\Services\StatusNormalizationService;
 use HambakTech\Services\ProviderCostExtractor;
 use HambakTech\Services\ProviderResponseSanitizer;
 use HambakTech\Services\AdminAuditService;
+use HambakTech\Services\AdminOpsWalletService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Verification\TheGreenDomeAdapter;
 
@@ -1889,9 +1890,22 @@ class EnrolmentController
                 'refunded'
             );
             $newStatus = !empty($refundInfo['refunded']) ? 'refunded' : 'failed';
+            $postRem = Security::sanitizeCustomerError(
+                $remarks !== '' ? $remarks : (string)($refundInfo['reason'] ?? ('Provider marked order as ' . $newStatus)),
+                'Provider confirmed this order could not be completed.'
+            );
             $this->db->execute(
-                'UPDATE enrolment_orders SET provider_transaction_id = COALESCE(NULLIF(:ptx, ""), provider_transaction_id), provider_status = COALESCE(NULLIF(:pst, ""), provider_status), provider_response = :pres, provider_refunded = COALESCE(:pref, provider_refunded), provider_refunded_amount = CASE WHEN :prefa > 0 THEN :prefa2 ELSE provider_refunded_amount END WHERE id = :id',
-                ['ptx' => $resolvedTxId, 'pst' => $rawStatus ?: ($row['provider_status'] ?? ''), 'pres' => $sanitizedPollResp, 'pref' => $provRefundedVal, 'prefa' => $provRefundedAmt, 'prefa2' => $provRefundedAmt, 'id' => $row['id']]
+                'UPDATE enrolment_orders
+                 SET status = CASE WHEN status IN ("completed", "refunded", "cancelled") THEN status ELSE :st END,
+                     provider_transaction_id = COALESCE(NULLIF(:ptx, ""), provider_transaction_id),
+                     provider_status = COALESCE(NULLIF(:pst, ""), provider_status),
+                     provider_remarks = COALESCE(NULLIF(:prem, ""), provider_remarks),
+                     provider_response = :pres,
+                     provider_refunded = COALESCE(:pref, provider_refunded),
+                     provider_refunded_amount = CASE WHEN :prefa > 0 THEN :prefa2 ELSE provider_refunded_amount END,
+                     updated_at = NOW()
+                 WHERE id = :id',
+                ['st' => $newStatus, 'ptx' => $resolvedTxId, 'pst' => $rawStatus ?: ($row['provider_status'] ?? ''), 'prem' => $postRem, 'pres' => $sanitizedPollResp, 'pref' => $provRefundedVal, 'prefa' => $provRefundedAmt, 'prefa2' => $provRefundedAmt, 'id' => $row['id']]
             );
         } elseif (!$isTerminal) {
             $this->db->execute(
@@ -1990,6 +2004,13 @@ class EnrolmentController
                 } elseif ($newStatus === 'refunded') {
                     $refEngine->reverseRewardsForSource($srcRef, 'Enrolment order refunded on poll', $actorId);
                 }
+            } catch (Throwable) {
+            }
+        }
+
+        if (!empty($updatedRow['payment_reference']) || !empty($row['payment_reference'])) {
+            try {
+                (new AdminOpsWalletService($this->db))->syncParentStatusForReference((string)($updatedRow['payment_reference'] ?? $row['payment_reference']));
             } catch (Throwable) {
             }
         }
@@ -2593,6 +2614,13 @@ class EnrolmentController
             }
         }
 
+        if (!empty($updatedRow['payment_reference']) || !empty($row['payment_reference'])) {
+            try {
+                (new AdminOpsWalletService($this->db))->syncParentStatusForReference((string)($updatedRow['payment_reference'] ?? $row['payment_reference']));
+            } catch (Throwable) {
+            }
+        }
+
         return ['matched' => true, 'processed' => true, 'record_id' => $row['id'], 'status' => $newStatus];
     }
 
@@ -3031,6 +3059,13 @@ class EnrolmentController
                 $refEngine->reverseRewardsForSource($srcRef, 'Enrolment order marked ' . $finalStatus . ' by admin', (string)$admin['id']);
             }
         } catch (Throwable) {
+        }
+
+        if (!empty($fresh['payment_reference']) || !empty($row['payment_reference'])) {
+            try {
+                (new AdminOpsWalletService($this->db))->syncParentStatusForReference((string)($fresh['payment_reference'] ?? $row['payment_reference']));
+            } catch (Throwable) {
+            }
         }
 
         Response::success([

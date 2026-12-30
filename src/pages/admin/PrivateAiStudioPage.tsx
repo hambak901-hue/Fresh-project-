@@ -49,6 +49,16 @@ export function PrivateAiStudioPage() {
   const [streamingText, setStreamingText] = useState<string | null>(null);
   const [engineSnap, setEngineSnap] = useState<BrowserEngineSnapshot>(() => browserLlmEngine.getSnapshot());
   const stoppedRef = useRef(false);
+  const activeJobIdRef = useRef<string | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollTimerRef.current !== null) {
+        window.clearInterval(pollTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const unsub = browserLlmEngine.subscribe(setEngineSnap);
@@ -69,6 +79,8 @@ export function PrivateAiStudioPage() {
     setConversations(convRes.conversations);
     setSelectedNodeId((prev) => {
       if (prev && ov.nodes.some((n) => n.id === prev && n.status !== 'revoked')) return prev;
+      const onlinePull = ov.nodes.find((n) => n.runtime_type === 'llama_cpp_pull' && n.status === 'online');
+      if (onlinePull) return onlinePull.id;
       const firstOnline = ov.nodes.find((n) => n.status === 'online');
       return firstOnline ? firstOnline.id : null;
     });
@@ -186,19 +198,95 @@ export function PrivateAiStudioPage() {
       if (stoppedRef.current) return;
       setActiveConversationId(res.conversation_id);
       setMessages((prev) => [...prev, res.user_message, res.assistant_message]);
+
+      if (res.queued && res.job_id) {
+        const jobId = res.job_id;
+        activeJobIdRef.current = jobId;
+        setStreamingText('Waiting for HAMBAK Private AI Node...');
+        await new Promise<void>((resolve) => {
+          const timer = window.setInterval(async () => {
+            if (stoppedRef.current) {
+              window.clearInterval(timer);
+              pollTimerRef.current = null;
+              resolve();
+              return;
+            }
+            try {
+              const jRes = await privateAiStudioApi.getInferenceJob(jobId);
+              const job = jRes.job;
+              const liveText = job.streamed_content || job.result_content || '';
+              if (liveText) {
+                setStreamingText(liveText);
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === res.assistant_message.id
+                      ? { ...m, content: liveText, token_count: job.total_tokens || job.completion_tokens || m.token_count }
+                      : m
+                  )
+                );
+              }
+              if (['completed', 'failed', 'cancelled', 'expired'].includes(job.status)) {
+                window.clearInterval(timer);
+                pollTimerRef.current = null;
+                activeJobIdRef.current = null;
+                const finalText =
+                  job.status === 'failed'
+                    ? `Local runtime error: ${job.error_message || 'Unknown error'}`
+                    : job.status === 'expired'
+                    ? 'Local runtime node went offline before finishing this request.'
+                    : job.result_content || job.streamed_content || '(Stopped.)';
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === res.assistant_message.id
+                      ? {
+                          ...m,
+                          content: finalText,
+                          model_name: job.model_name || m.model_name,
+                          token_count: job.total_tokens || job.completion_tokens || 0,
+                          latency_ms: job.latency_ms || 0,
+                          status:
+                            job.status === 'completed'
+                              ? 'completed'
+                              : job.status === 'cancelled'
+                              ? 'stopped'
+                              : 'error',
+                        }
+                      : m
+                  )
+                );
+                resolve();
+              }
+            } catch {
+              // Keep polling on brief mobile hiccups
+            }
+          }, 700);
+          pollTimerRef.current = timer;
+        });
+      }
       await refreshOverview();
     } catch (err: any) {
       setChatError(err?.message || 'Chat request failed.');
     } finally {
+      activeJobIdRef.current = null;
+      setStreamingText(null);
       setSending(false);
     }
   };
 
   const handleStop = () => {
     stoppedRef.current = true;
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    if (activeJobIdRef.current) {
+      void privateAiStudioApi.cancelInferenceJob(activeJobIdRef.current).catch(() => {});
+      activeJobIdRef.current = null;
+    }
     if (useLocalBrowser) {
       browserLlmEngine.stopGeneration();
     }
+    setStreamingText(null);
     setSending(false);
   };
 
@@ -210,7 +298,11 @@ export function PrivateAiStudioPage() {
       ? 'Mock Test Adapter (UI test)'
       : activeNode.runtime_type === 'browser_webllm'
       ? 'Browser WebLLM (This Device)'
+      : activeNode.runtime_type === 'llama_cpp_pull'
+      ? `Windows CPU Node · ${activeNode.status === 'online' ? 'Online' : 'Offline'}`
       : `${activeNode.name} (${activeNode.runtime_type})`
+    : typeof navigator !== 'undefined' && !('gpu' in navigator)
+    ? 'Offline (No WebGPU — use Windows CPU Node)'
     : 'Shared Hosting Management Mode';
 
   const headerTitle: Record<StudioViewSection, string> = {

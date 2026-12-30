@@ -95,8 +95,11 @@ export interface StudioNode {
   endpoint_url: string | null;
   credential_hint: string | null;
   has_outbound_bearer?: boolean | number;
-  runtime_type: 'llama_cpp' | 'ollama' | 'vllm' | 'browser_webllm' | 'mock_test';
+  runtime_type: 'llama_cpp' | 'llama_cpp_pull' | 'ollama' | 'vllm' | 'browser_webllm' | 'mock_test';
   runtime_version: string | null;
+  hardware_json?: string | Record<string, unknown> | null;
+  loaded_models_json?: string | Array<{ id?: string }> | null;
+  queue_depth?: number;
   is_external_api: boolean;
   status: 'online' | 'offline' | 'degraded' | 'revoked';
   last_heartbeat_at: string | null;
@@ -476,4 +479,61 @@ export interface HacosLocalTask {
   prompt: string;
   approval_status: string;
   created_at: string;
+}
+
+export interface StudioKnowledgeHit {
+  citation: string;
+  chunk_id: string;
+  source_id: string;
+  source_key: string;
+  source_type: string;
+  title: string;
+  heading: string;
+  chunk_index: number;
+  snippet: string;
+  score: number;
+}
+
+export interface StudioInferenceJob {
+  id: string;
+  request_source: string;
+  conversation_id?: string | null;
+  assistant_message_id?: string | null;
+  node_id?: string | null;
+  model_id?: string | null;
+  model_name?: string | null;
+  runtime_type: string;
+  status: 'queued' | 'claimed' | 'generating' | 'completed' | 'failed' | 'cancelled' | 'expired';
+  streamed_content?: string | null;
+  result_content?: string | null;
+  citations?: StudioKnowledgeHit[];
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  tokens_per_sec?: number | null;
+  latency_ms: number;
+  error_message?: string | null;
+  cancel_requested?: number | boolean;
+  created_at: string;
+  completed_at?: string | null;
+}
+
+export interface StudioUsageLogsResponse {
+  success: boolean;
+  summary: {
+    downloaded_models: number;
+    compatible_llm_models: number;
+    projector_only_models: number;
+    online_nodes: number;
+    offline_nodes: number;
+    revoked_nodes: number;
+    jobs_completed: number;
+    jobs_failed: number;
+    jobs_cancelled: number;
+    jobs_active: number;
+  };
+  jobs: StudioInferenceJob[];
+  models: StudioModel[];
+  nodes: StudioNode[];
+  audit_logs: StudioAuditLog[];
 }

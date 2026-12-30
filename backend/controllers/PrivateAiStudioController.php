@@ -14,9 +14,13 @@ use HambakTech\Core\Database;
 use HambakTech\Core\Request;
 use HambakTech\Core\Response;
 use HambakTech\Core\SchemaSync;
+use HambakTech\Services\PrivateAiStudio\GgufMetadataInspector;
+use HambakTech\Services\PrivateAiStudio\NodePullQueueService;
 use HambakTech\Services\PrivateAiStudio\OpenAiCompatibleRuntimeAdapter;
+use HambakTech\Services\PrivateAiStudio\PrivateAiKnowledgeService;
 use HambakTech\Services\PrivateAiStudio\PrivateAiStudioService;
 use Throwable;
+use ZipArchive;
 
 class PrivateAiStudioController
 {
@@ -46,11 +50,21 @@ class PrivateAiStudioController
     {
         $this->requireSuperAdmin($request);
         PrivateAiStudioService::ensureRuntimeNodeBearerColumn($this->db);
+        NodePullQueueService::markStaleNodesOffline($this->db);
         $nodes = $this->db->fetchAll(
-            'SELECT id, name, mode, endpoint_url, credential_hint, (outbound_bearer_encrypted IS NOT NULL AND outbound_bearer_encrypted <> "") AS has_outbound_bearer, runtime_type, runtime_version, hardware_json, queue_depth, is_external_api, status, last_heartbeat_at, revoked_at, created_at
+            'SELECT id, name, mode, endpoint_url, credential_hint, (outbound_bearer_encrypted IS NOT NULL AND outbound_bearer_encrypted <> "") AS has_outbound_bearer, runtime_type, runtime_version, hardware_json, loaded_models_json, queue_depth, is_external_api, status, last_heartbeat_at, revoked_at, created_at
              FROM ai_runtime_nodes ORDER BY created_at DESC'
         );
         $models = $this->db->fetchAll('SELECT * FROM ai_models ORDER BY created_at DESC');
+        $settings = PrivateAiStudioService::getSettings($this->db);
+        $hosting = PrivateAiStudioService::getHostingCapabilities();
+        $usedStorageBytes = 0;
+        foreach ($models as $m) {
+            $usedStorageBytes += max(0, (int)($m['size_bytes'] ?? 0));
+        }
+        $quotaMb = max(0, (int)($settings['storage_quota_mb'] ?? 0));
+        $hosting['used_storage_bytes'] = $usedStorageBytes;
+        $hosting['quota_bytes'] = $quotaMb > 0 ? $quotaMb * 1024 * 1024 : 0;
         $pendingToolApprovals = 0;
         try {
             $paRow = $this->db->fetchOne('SELECT COUNT(*) AS cnt FROM ai_tool_runs WHERE status = "pending_approval"');
@@ -58,10 +72,10 @@ class PrivateAiStudioController
         } catch (Throwable) {
         }
         Response::success([
-            'hosting' => PrivateAiStudioService::getHostingCapabilities(),
+            'hosting' => $hosting,
             'hardware' => PrivateAiStudioService::probeServerHardware(),
             'scaling_matrix' => PrivateAiStudioService::getScalingMatrix(),
-            'settings' => PrivateAiStudioService::getSettings($this->db),
+            'settings' => $settings,
             'models_count' => count($models),
             'nodes_count' => count($nodes),
             'online_nodes' => count(array_filter($nodes, static fn(array $n): bool => ($n['status'] ?? '') === 'online')),
@@ -210,8 +224,9 @@ class PrivateAiStudioController
     {
         $this->requireSuperAdmin($request);
         PrivateAiStudioService::ensureRuntimeNodeBearerColumn($this->db);
+        NodePullQueueService::markStaleNodesOffline($this->db);
         $nodes = $this->db->fetchAll(
-            'SELECT id, name, mode, endpoint_url, credential_hint, (outbound_bearer_encrypted IS NOT NULL AND outbound_bearer_encrypted <> "") AS has_outbound_bearer, runtime_type, runtime_version, hardware_json, queue_depth, is_external_api, status, last_heartbeat_at, revoked_at, created_at
+            'SELECT id, name, mode, endpoint_url, credential_hint, (outbound_bearer_encrypted IS NOT NULL AND outbound_bearer_encrypted <> "") AS has_outbound_bearer, runtime_type, runtime_version, hardware_json, loaded_models_json, queue_depth, is_external_api, status, last_heartbeat_at, revoked_at, created_at
              FROM ai_runtime_nodes ORDER BY created_at DESC'
         );
         Response::success(['nodes' => $nodes]);
@@ -222,7 +237,7 @@ class PrivateAiStudioController
         $user = $this->requireSuperAdmin($request);
         $body = $request->getBody() ?: [];
         $name = mb_substr(trim((string)($body['name'] ?? '')), 0, 150);
-        $runtimeType = strtolower(trim((string)($body['runtime_type'] ?? 'llama_cpp')));
+        $runtimeType = strtolower(trim((string)($body['runtime_type'] ?? 'llama_cpp_pull')));
         $mode = strtolower(trim((string)($body['mode'] ?? 'local_runtime')));
         $endpoint = trim((string)($body['endpoint_url'] ?? ''));
         $isExternal = !empty($body['is_external_api']) ? 1 : 0;
@@ -231,22 +246,24 @@ class PrivateAiStudioController
         if ($name === '') {
             Response::error('Node name is required.', 422);
         }
-        if (!in_array($runtimeType, ['llama_cpp', 'ollama', 'vllm', 'browser_webllm', 'mock_test'], true)) {
+        if (!in_array($runtimeType, ['llama_cpp_pull', 'llama_cpp', 'ollama', 'vllm', 'browser_webllm', 'mock_test'], true)) {
             Response::error('Unsupported runtime_type.', 422);
         }
         if ($isExternal && !empty($settings['private_local_models_only'])) {
             Response::error('Blocked by Private Local Models Only policy: external API nodes cannot be registered.', 403, null, 'PRIVATE_LOCAL_ONLY');
         }
-        if (!in_array($runtimeType, ['mock_test', 'browser_webllm'], true)) {
+        $needsEndpoint = !in_array($runtimeType, ['mock_test', 'browser_webllm', 'llama_cpp_pull'], true);
+        if ($needsEndpoint) {
             $check = OpenAiCompatibleRuntimeAdapter::validateEndpointUrl($endpoint);
             if (!$check['ok']) {
                 Response::error((string)($check['error'] ?? 'Invalid endpoint URL.'), 422);
             }
         }
         PrivateAiStudioService::ensureRuntimeNodeBearerColumn($this->db);
+        NodePullQueueService::ensureSchema($this->db);
         $rawToken = 'hbk_node_' . bin2hex(random_bytes(18));
         $outboundBearer = trim((string)($body['outbound_bearer_token'] ?? $body['api_key'] ?? ''));
-        $outboundEnc = (!in_array($runtimeType, ['mock_test', 'browser_webllm'], true) && $outboundBearer !== '')
+        $outboundEnc = ($needsEndpoint && $outboundBearer !== '')
             ? PrivateAiStudioService::encryptNodeBearer($outboundBearer)
             : null;
         $nodeId = 'nod_' . bin2hex(random_bytes(8));
@@ -257,12 +274,12 @@ class PrivateAiStudioController
             [
                 'id' => $nodeId, 'name' => $name,
                 'mode' => in_array($mode, ['shared_hosting_management', 'local_runtime', 'vps_cpu', 'gpu'], true) ? $mode : 'local_runtime',
-                'ep' => in_array($runtimeType, ['mock_test', 'browser_webllm'], true) ? null : $endpoint,
+                'ep' => $needsEndpoint ? $endpoint : null,
                 'ch' => hash('sha256', $rawToken),
                 'hint' => substr($rawToken, 0, 12) . '…',
                 'ob' => $outboundEnc,
                 'rt' => $runtimeType,
-                'ext' => $runtimeType === 'browser_webllm' ? 0 : $isExternal,
+                'ext' => in_array($runtimeType, ['browser_webllm', 'llama_cpp_pull'], true) ? 0 : $isExternal,
                 'st' => in_array($runtimeType, ['mock_test', 'browser_webllm'], true) ? 'online' : 'offline',
                 'uid' => (string)$user['id'],
             ]
@@ -316,6 +333,30 @@ class PrivateAiStudioController
                     'runtime_type' => $node['runtime_type'] ?? 'unknown',
                     'message' => 'This runtime node has been revoked and cannot accept health checks or inference requests.',
                     'loaded_models' => [],
+                    'checked_at_utc' => gmdate('c'),
+                ],
+            ]);
+        }
+        if ($node && ($node['runtime_type'] ?? '') === 'llama_cpp_pull') {
+            NodePullQueueService::markStaleNodesOffline($this->db);
+            $fresh = NodePullQueueService::isNodeFreshlyOnline($node);
+            $loaded = json_decode((string)($node['loaded_models_json'] ?? '[]'), true) ?: [];
+            $hw = json_decode((string)($node['hardware_json'] ?? '{}'), true) ?: [];
+            Response::success([
+                'node_id' => $node['id'],
+                'node_status' => $fresh ? 'online' : 'offline',
+                'has_outbound_bearer' => false,
+                'health' => [
+                    'status' => $fresh ? 'online' : 'offline',
+                    'mode' => 'local_runtime',
+                    'runtime_type' => 'llama_cpp_pull',
+                    'runtime_version' => $node['runtime_version'] ?? 'hambak-node-1.0',
+                    'node_name' => $node['name'] ?? 'HAMBAK Private AI Node',
+                    'loaded_models' => $loaded,
+                    'hardware' => $hw,
+                    'message' => $fresh
+                        ? 'Windows CPU Private AI Node is online and polling via outbound HTTPS queue (no inbound port required).'
+                        : 'Windows CPU Private AI Node is currently offline (no heartbeat within the last 60 seconds). Start start_hambak_node.bat on your PC.',
                     'checked_at_utc' => gmdate('c'),
                 ],
             ]);
@@ -452,17 +493,83 @@ class PrivateAiStudioController
         );
 
         $settings = PrivateAiStudioService::getSettings($this->db);
+        NodePullQueueService::markStaleNodesOffline($this->db);
         $nodeId = trim((string)($body['node_id'] ?? ''));
         $node = $nodeId !== ''
             ? $this->db->fetchOne('SELECT * FROM ai_runtime_nodes WHERE id = :id AND status <> "revoked" LIMIT 1', ['id' => $nodeId])
-            : $this->db->fetchOne('SELECT * FROM ai_runtime_nodes WHERE status = "online" ORDER BY last_heartbeat_at DESC LIMIT 1');
+            : (NodePullQueueService::findOnlinePullNode($this->db)
+                ?: $this->db->fetchOne('SELECT * FROM ai_runtime_nodes WHERE status = "online" ORDER BY last_heartbeat_at DESC LIMIT 1'));
 
         if ($node && !empty($node['is_external_api']) && !empty($settings['private_local_models_only'])) {
             Response::error('Blocked by Private Local Models Only policy.', 403, null, 'PRIVATE_LOCAL_ONLY');
         }
-        $adapter = PrivateAiStudioService::resolveAdapterForNode($node, null, !empty($settings['private_local_models_only']));
+
+        // Automatically retrieve relevant approved HAMBAK Knowledge Base chunks (zero paid embeddings)
+        $kbHits = !empty($body['use_knowledge_base'] ?? true)
+            ? PrivateAiKnowledgeService::searchApproved($this->db, $prompt, 4)
+            : [];
+        $kbContext = PrivateAiKnowledgeService::formatContextBlock($kbHits);
+
         $history = $this->db->fetchAll('SELECT role, content FROM ai_messages WHERE conversation_id = :cid ORDER BY created_at ASC LIMIT 24', ['cid' => $convId]);
         $modelRow = !empty($body['model_id']) ? $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => (string)$body['model_id']]) : null;
+
+        // If selected/active node is an online outbound-pull Windows CPU node, enqueue async job (works for BOTH laptop & Android phone!)
+        if ($node && ($node['runtime_type'] ?? '') === 'llama_cpp_pull' && NodePullQueueService::isNodeFreshlyOnline($node)) {
+            $sysLines = [];
+            $modeRaw = strtolower(trim((string)($body['mode'] ?? 'chat')));
+            if (!empty($body['system_prompt'])) {
+                $sysLines[] = trim((string)$body['system_prompt']);
+            } elseif ($modeRaw === 'coding') {
+                $sysLines[] = 'You are HAMBAK Coding Assistant running on the CEO private local CPU node (llama.cpp). Never request or fabricate production passwords or .env secrets.';
+            } else {
+                $sysLines[] = 'You are HAMBAK Private AI Studio assistant running strictly on the private local CPU node (zero third-party APIs).';
+            }
+            if ($kbContext !== '') {
+                $sysLines[] = $kbContext;
+            }
+            $jobMessages = [['role' => 'system', 'content' => implode("\n\n", $sysLines)]];
+            foreach ($history as $h) {
+                $jobMessages[] = ['role' => (string)$h['role'], 'content' => (string)$h['content']];
+            }
+
+            $astMsgId = 'msg_' . bin2hex(random_bytes(8));
+            $modelLabel = (string)($modelRow['name'] ?? 'Windows Local GGUF');
+            $this->db->execute(
+                'INSERT INTO ai_messages (id, conversation_id, role, content, model_name, runtime_mode, is_mock, token_count, latency_ms, status)
+                 VALUES (:id, :cid, "assistant", "", :mn, "llama_cpp_pull_windows", 0, 0, 0, "completed")',
+                ['id' => $astMsgId, 'cid' => $convId, 'mn' => $modelLabel]
+            );
+
+            $job = NodePullQueueService::enqueueJob($this->db, [
+                'request_source' => $modeRaw === 'coding' ? 'studio_coding' : 'studio_chat',
+                'conversation_id' => $convId,
+                'assistant_message_id' => $astMsgId,
+                'node_id' => (string)$node['id'],
+                'model_id' => $modelRow['id'] ?? null,
+                'model_name' => $modelLabel,
+                'messages' => $jobMessages,
+                'options' => is_array($body['options'] ?? null) ? $body['options'] : [],
+                'citations' => $kbHits,
+                'created_by_user_id' => (string)$user['id'],
+            ]);
+
+            PrivateAiStudioService::audit($this->db, (string)$user['id'], 'chat_job_queued', 'inference_job', (string)$job['id'], null, ['node_id' => $node['id'], 'model' => $modelLabel, 'kb_citations' => count($kbHits)], $request);
+            Response::success([
+                'queued' => true,
+                'job_id' => (string)$job['id'],
+                'conversation_id' => $convId,
+                'node_id' => (string)$node['id'],
+                'node_name' => (string)$node['name'],
+                'citations' => $kbHits,
+                'user_message' => $this->db->fetchOne('SELECT * FROM ai_messages WHERE id = :id', ['id' => $userMsgId]),
+                'assistant_message' => $this->db->fetchOne('SELECT * FROM ai_messages WHERE id = :id', ['id' => $astMsgId]),
+            ], 'Inference job queued for HAMBAK Private AI Node.', 202);
+        }
+
+        $adapter = PrivateAiStudioService::resolveAdapterForNode($node, null, !empty($settings['private_local_models_only']));
+        if ($kbContext !== '') {
+            array_unshift($history, ['role' => 'system', 'content' => $kbContext]);
+        }
 
         $gen = $adapter->generate([
             'prompt' => $prompt,
@@ -722,8 +829,9 @@ class PrivateAiStudioController
         $requests = $this->db->fetchAll(
             "SELECT * FROM ai_tool_runs WHERE tool_name = 'hacos_bridge_request' ORDER BY created_at DESC LIMIT 50"
         );
+        NodePullQueueService::markStaleNodesOffline($this->db);
         $onlineNodes = $this->db->fetchAll(
-            'SELECT id, name, mode, runtime_type, status FROM ai_runtime_nodes WHERE status = "online"'
+            'SELECT id, name, mode, runtime_type, runtime_version, status, last_heartbeat_at FROM ai_runtime_nodes WHERE status = "online"'
         );
         Response::success([
             'enabled' => !empty($settings['hacos_bridge_enabled']),
@@ -1146,6 +1254,17 @@ class PrivateAiStudioController
         if ($jobId === '') {
             Response::error('Invalid job id.', 422);
         }
+        $jobs = PrivateAiStudioService::loadDownloadJobs();
+        $found = false;
+        foreach ($jobs as $j) {
+            if (($j['id'] ?? '') === $jobId) {
+                $found = true;
+                break;
+            }
+        }
+        if (!$found) {
+            Response::notFound('Download job not found.');
+        }
         @file_put_contents(PrivateAiStudioService::getDownloadsDir() . '/' . $jobId . '.cancel', '1');
         PrivateAiStudioService::patchDownloadJob($jobId, [
             'status' => 'cancelled',
@@ -1436,5 +1555,267 @@ class PrivateAiStudioController
             'execution_source' => 'browser_session_local',
             'request' => $updated,
         ]);
+    }
+
+    // =========================================================================
+    // Phase 2-8: GGUF Metadata Inspector, Pull Queue Polling, KB Sync/Search,
+    // File Analysis Extraction, Workspace Shared Gateway, Unified Logs & Node Kit
+    // =========================================================================
+
+    public function inspectGgufModel(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $model = $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$model) {
+            Response::notFound('Model not found.');
+        }
+        $res = GgufMetadataInspector::inspectAndPersistModel($this->db, $model);
+        if (empty($res['ok'])) {
+            Response::error((string)($res['error'] ?? 'GGUF inspection failed.'), 422);
+        }
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'model_gguf_inspected', 'model', $id, null, [
+            'architecture' => $res['inspection']['architecture'] ?? null,
+            'quantization' => $res['inspection']['quantization'] ?? null,
+            'is_mmproj' => !empty($res['inspection']['is_mmproj']),
+        ], $request);
+        Response::success($res, !empty($res['inspection']['is_mmproj'])
+            ? 'Inspected: Multimodal vision projector (mmproj), NOT a standalone text LLM.'
+            : 'GGUF header metadata parsed and saved.');
+    }
+
+    public function getInferenceJob(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $jobId = trim((string)($params['id'] ?? ''));
+        $job = NodePullQueueService::getJobForUser($this->db, $jobId, (string)$user['id']);
+        if (!$job) {
+            Response::notFound('Inference job not found.');
+        }
+        Response::success(['job' => $job]);
+    }
+
+    public function cancelInferenceJob(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $jobId = trim((string)($params['id'] ?? ''));
+        $ok = NodePullQueueService::requestCancel($this->db, $jobId, (string)$user['id']);
+        if (!$ok) {
+            Response::notFound('Inference job not found.');
+        }
+        Response::success(['cancelled' => true, 'job_id' => $jobId]);
+    }
+
+    public function listUsageLogs(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        NodePullQueueService::markStaleNodesOffline($this->db);
+        $jobs = $this->db->fetchAll(
+            'SELECT id, request_source, node_id, model_id, model_name, runtime_type, status,
+                    prompt_tokens, completion_tokens, total_tokens, tokens_per_sec, latency_ms,
+                    error_message, claimed_at, started_at, completed_at, created_at
+             FROM ai_inference_jobs
+             ORDER BY created_at DESC
+             LIMIT 100'
+        );
+        $models = $this->db->fetchAll('SELECT id, name, format, architecture, quantization, size_bytes, status, validation_notes FROM ai_models ORDER BY created_at DESC');
+        $nodes = $this->db->fetchAll('SELECT id, name, runtime_type, runtime_version, status, last_heartbeat_at, queue_depth, hardware_json, loaded_models_json FROM ai_runtime_nodes ORDER BY created_at DESC');
+        $auditLogs = $this->db->fetchAll('SELECT * FROM ai_audit_logs ORDER BY created_at DESC LIMIT 80');
+        $summary = [
+            'downloaded_models' => count($models),
+            'compatible_llm_models' => count(array_filter($models, static fn(array $m): bool => strtolower((string)($m['architecture'] ?? '')) !== 'mmproj_clip')),
+            'projector_only_models' => count(array_filter($models, static fn(array $m): bool => strtolower((string)($m['architecture'] ?? '')) === 'mmproj_clip')),
+            'online_nodes' => count(array_filter($nodes, static fn(array $n): bool => ($n['status'] ?? '') === 'online')),
+            'offline_nodes' => count(array_filter($nodes, static fn(array $n): bool => ($n['status'] ?? '') === 'offline')),
+            'revoked_nodes' => count(array_filter($nodes, static fn(array $n): bool => ($n['status'] ?? '') === 'revoked')),
+            'jobs_completed' => count(array_filter($jobs, static fn(array $j): bool => ($j['status'] ?? '') === 'completed')),
+            'jobs_failed' => count(array_filter($jobs, static fn(array $j): bool => ($j['status'] ?? '') === 'failed')),
+            'jobs_cancelled' => count(array_filter($jobs, static fn(array $j): bool => ($j['status'] ?? '') === 'cancelled')),
+            'jobs_active' => count(array_filter($jobs, static fn(array $j): bool => in_array((string)($j['status'] ?? ''), ['queued', 'claimed', 'generating'], true))),
+        ];
+        Response::success([
+            'summary' => $summary,
+            'jobs' => $jobs,
+            'models' => $models,
+            'nodes' => $nodes,
+            'audit_logs' => $auditLogs,
+        ]);
+    }
+
+    public function syncHacosKnowledge(Request $request): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $res = PrivateAiKnowledgeService::syncFromHacosDocuments($this->db, (string)$user['id'], true);
+        if (empty($res['ok'])) {
+            Response::error((string)($res['error'] ?? 'Knowledge sync failed.'), 500);
+        }
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'knowledge_synced_hacos', 'knowledge_source', 'hacos_docs', null, $res, $request);
+        $sources = $this->db->fetchAll('SELECT * FROM ai_knowledge_sources ORDER BY updated_at DESC LIMIT 200');
+        Response::success(array_merge($res, ['sources' => $sources]), 'Synced published HACOS knowledge documents into Private AI Studio.');
+    }
+
+    public function searchKnowledge(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $body = $request->getBody() ?: [];
+        $q = trim((string)($body['query'] ?? $request->query('q', '')));
+        $limit = max(1, min(12, (int)($body['limit'] ?? 5)));
+        if ($q === '') {
+            Response::error('Query is required.', 422);
+        }
+        $hits = PrivateAiKnowledgeService::searchApproved($this->db, $q, $limit);
+        Response::success(['query' => $q, 'method' => 'local_bm25_lexical', 'results' => $hits]);
+    }
+
+    public function addKnowledgeSource(Request $request): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $body = $request->getBody() ?: [];
+        $res = PrivateAiKnowledgeService::indexCustomSource(
+            $this->db,
+            (string)$user['id'],
+            (string)($body['source_type'] ?? 'doc'),
+            (string)($body['source_key'] ?? ''),
+            (string)($body['title'] ?? ''),
+            (string)($body['content'] ?? ''),
+            !empty($body['approve'] ?? true)
+        );
+        if (empty($res['ok'])) {
+            Response::error((string)($res['error'] ?? 'Unable to index source.'), 422);
+        }
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'knowledge_source_indexed', 'knowledge_source', (string)($res['source']['id'] ?? ''), null, ['chunks' => $res['chunks_created'] ?? 0], $request);
+        Response::success($res, 'Knowledge source indexed locally.', 201);
+    }
+
+    public function extractFileForAnalysis(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        if (!empty($_FILES['file']['tmp_name']) && is_uploaded_file((string)$_FILES['file']['tmp_name'])) {
+            $name = basename((string)($_FILES['file']['name'] ?? 'document.txt'));
+            $res = PrivateAiKnowledgeService::extractTextFromFile((string)$_FILES['file']['tmp_name'], $name);
+        } else {
+            $body = $request->getBody() ?: [];
+            $name = basename((string)($body['filename'] ?? 'note.txt'));
+            $content = (string)($body['content'] ?? '');
+            $tmp = tempnam(sys_get_temp_dir(), 'hbk_fa_');
+            if ($tmp === false) {
+                Response::error('Unable to create temp buffer for extraction.', 500);
+            }
+            file_put_contents($tmp, $content);
+            $res = PrivateAiKnowledgeService::extractTextFromFile($tmp, $name);
+            @unlink($tmp);
+        }
+        if (empty($res['ok'])) {
+            Response::error((string)($res['error'] ?? 'Extraction failed.'), 422);
+        }
+        Response::success($res);
+    }
+
+    public function askWorkspace(Request $request): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $body = $request->getBody() ?: [];
+        $prompt = trim((string)($body['prompt'] ?? ''));
+        $toolContext = trim((string)($body['context'] ?? ''));
+        $module = strtolower(trim((string)($body['module'] ?? 'workspace_tool')));
+        if ($prompt === '') {
+            Response::error('Prompt is required.', 422);
+        }
+        $safeContext = mb_substr(PrivateAiStudioService::sanitizePromptForBrowserSession($toolContext), 0, 12000);
+        $kbHits = PrivateAiKnowledgeService::searchApproved($this->db, $prompt, 3);
+        $kbBlock = PrivateAiKnowledgeService::formatContextBlock($kbHits);
+
+        $rolePrompts = [
+            'coding' => 'You are HAMBAK Coding Assistant. Explain code accurately, propose unified diffs when asked, never fabricate secrets.',
+            'file_analysis' => 'You are HAMBAK File Analysis Assistant. Answer strictly using the extracted document content below.',
+            'database' => 'You are HAMBAK Read-Only Database Assistant. Analyze schema structure and suggest safe SELECT/migration SQL without modifying production directly.',
+            'api_dev' => 'You are HAMBAK API Architecture Assistant. Design clean REST endpoints, auth checks, and payload schemas.',
+            'debugging' => 'You are HAMBAK Debugging Centre Assistant. Identify root causes from logs/code and propose minimal safe fixes.',
+            'terminal' => 'You are HAMBAK Safe Terminal & Test Advisor. Suggest verification commands for local/sandbox runs only; never claim commands ran on cPanel.',
+        ];
+        $sys = ($rolePrompts[$module] ?? 'You are HAMBAK Private AI Studio workspace assistant.') . ($kbBlock !== '' ? "\n\n{$kbBlock}" : '');
+        $userMsg = $safeContext !== '' ? "Context:\n```\n{$safeContext}\n```\n\nTask:\n{$prompt}" : $prompt;
+
+        $pullNode = NodePullQueueService::findOnlinePullNode($this->db, isset($body['node_id']) ? (string)$body['node_id'] : null);
+        if (!$pullNode) {
+            Response::success([
+                'status' => 'offline',
+                'queued' => false,
+                'message' => 'No online HAMBAK Private AI Node detected (heartbeat > 60s). Start start_hambak_node.bat on your Windows PC, or use Browser WebLLM if your device supports WebGPU.',
+                'citations' => $kbHits,
+            ]);
+        }
+
+        $modelRow = !empty($body['model_id']) ? $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => (string)$body['model_id']]) : null;
+        $job = NodePullQueueService::enqueueJob($this->db, [
+            'request_source' => $module === 'file_analysis' ? 'file_analysis' : 'workspace_tool',
+            'node_id' => (string)$pullNode['id'],
+            'model_id' => $modelRow['id'] ?? null,
+            'model_name' => (string)($modelRow['name'] ?? 'Windows Local GGUF'),
+            'messages' => [
+                ['role' => 'system', 'content' => $sys],
+                ['role' => 'user', 'content' => $userMsg],
+            ],
+            'options' => is_array($body['options'] ?? null) ? $body['options'] : ['max_tokens' => 768, 'temperature' => 0.25],
+            'citations' => $kbHits,
+            'created_by_user_id' => (string)$user['id'],
+        ]);
+
+        Response::success([
+            'status' => 'queued',
+            'queued' => true,
+            'job_id' => (string)$job['id'],
+            'node_id' => (string)$pullNode['id'],
+            'node_name' => (string)$pullNode['name'],
+            'citations' => $kbHits,
+        ], 'Workspace request queued for HAMBAK Private AI Node.', 202);
+    }
+
+    public function downloadNodeKit(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        if (!class_exists(ZipArchive::class)) {
+            Response::error('PHP ZipArchive extension is required to bundle the Windows Node kit.', 500);
+        }
+        $candidates = [
+            dirname(__DIR__, 2) . '/tools/hambak-private-ai-node',
+            dirname(__DIR__) . '/tools/hambak-private-ai-node',
+            dirname(__DIR__, 2) . '/public/downloads/hambak-private-ai-node',
+        ];
+        $kitDir = null;
+        foreach ($candidates as $cand) {
+            if (is_dir($cand) && is_file($cand . '/hambak_node.py')) {
+                $kitDir = $cand;
+                break;
+            }
+        }
+        if ($kitDir === null) {
+            Response::error('Windows Node Kit files are not yet deployed on the server.', 404);
+        }
+        $tmpZip = tempnam(sys_get_temp_dir(), 'hbk_nodekit_');
+        if ($tmpZip === false) {
+            Response::error('Unable to create temporary ZIP buffer.', 500);
+        }
+        $zip = new ZipArchive();
+        if ($zip->open($tmpZip, ZipArchive::OVERWRITE | ZipArchive::CREATE) !== true) {
+            @unlink($tmpZip);
+            Response::error('Unable to initialize ZIP archive.', 500);
+        }
+        $allowedFiles = ['hambak_node.py', 'setup_windows.ps1', 'start_hambak_node.bat', 'config.example.json', 'README_WINDOWS.md'];
+        foreach ($allowedFiles as $fname) {
+            $path = $kitDir . '/' . $fname;
+            if (is_file($path)) {
+                $zip->addFile($path, 'hambak-private-ai-node/' . $fname);
+            }
+        }
+        $zip->close();
+
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="hambak-private-ai-node-windows.zip"');
+        header('Content-Length: ' . (string)filesize($tmpZip));
+        header('Cache-Control: no-store');
+        readfile($tmpZip);
+        @unlink($tmpZip);
+        exit;
     }
 }

@@ -21,6 +21,8 @@ import type {
   StudioAuditLog,
   StudioConversationSummary,
   StudioFileEntry,
+  StudioInferenceJob,
+  StudioKnowledgeHit,
   StudioKnowledgeSource,
   StudioMessage,
   StudioModel,
@@ -30,6 +32,7 @@ import type {
   StudioSettings,
   StudioToolRun,
   StudioUploadSession,
+  StudioUsageLogsResponse,
 } from '../components/private-ai/types';
 
 const BASE = '/api/admin/ai';
@@ -282,6 +285,10 @@ export const privateAiStudioApi = {
   }) =>
     requestJson<{
       success: boolean;
+      queued?: boolean;
+      job_id?: string;
+      node_name?: string;
+      citations?: StudioKnowledgeHit[];
       conversation_id: string;
       user_message: StudioMessage;
       assistant_message: StudioMessage;
@@ -531,5 +538,125 @@ export const privateAiStudioApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  inspectGgufModel: (modelId: string) =>
+    requestJson<{
+      success: boolean;
+      inspection: Record<string, unknown>;
+      model: StudioModel;
+      message?: string;
+    }>(`/models/${encodeURIComponent(modelId)}/inspect-gguf`, { method: 'POST' }),
+
+  getInferenceJob: (jobId: string) =>
+    requestJson<{ success: boolean; job: StudioInferenceJob }>(
+      `/jobs/${encodeURIComponent(jobId)}`
+    ),
+
+  cancelInferenceJob: (jobId: string) =>
+    requestJson<{ success: boolean; cancelled: boolean; job_id: string }>(
+      `/jobs/${encodeURIComponent(jobId)}/cancel`,
+      { method: 'POST' }
+    ),
+
+  listUsageLogs: () => requestJson<StudioUsageLogsResponse>('/usage/logs'),
+
+  syncHacosKnowledge: () =>
+    requestJson<{
+      success: boolean;
+      scanned_hacos_docs: number;
+      added: number;
+      updated: number;
+      unchanged_or_skipped: number;
+      chunks_written: number;
+      total_sources: number;
+      total_chunks: number;
+      sources: StudioKnowledgeSource[];
+    }>('/knowledge/sync-hacos', { method: 'POST' }),
+
+  searchKnowledge: (query: string, limit = 5) =>
+    requestJson<{
+      success: boolean;
+      query: string;
+      method: string;
+      results: StudioKnowledgeHit[];
+    }>('/knowledge/search', {
+      method: 'POST',
+      body: JSON.stringify({ query, limit }),
+    }),
+
+  addKnowledgeSource: (body: {
+    title: string;
+    content: string;
+    source_type?: 'doc' | 'backend_php' | 'frontend_ts' | 'db_schema' | 'api_spec';
+    source_key?: string;
+  }) =>
+    requestJson<{ success: boolean; source: StudioKnowledgeSource; chunks_created: number }>(
+      '/knowledge/add',
+      { method: 'POST', body: JSON.stringify(body) }
+    ),
+
+  extractFileForAnalysis: async (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch(`${BASE}/file-analysis/extract`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: authHeaders(),
+      body: fd,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      throw new Error(data?.error || data?.message || `File extraction failed (${res.status})`);
+    }
+    return data as {
+      success: boolean;
+      filename: string;
+      extension: string;
+      extraction_method: string;
+      char_count: number;
+      word_count: number;
+      chunk_count: number;
+      preview: string;
+      text_excerpt: string;
+    };
+  },
+
+  askWorkspace: (body: {
+    module: 'coding' | 'file_analysis' | 'database' | 'api_dev' | 'debugging' | 'terminal';
+    prompt: string;
+    context?: string;
+    model_id?: string | null;
+    node_id?: string | null;
+  }) =>
+    requestJson<{
+      success: boolean;
+      status: string;
+      queued: boolean;
+      job_id?: string;
+      node_name?: string;
+      message?: string;
+      citations?: StudioKnowledgeHit[];
+    }>('/workspace/ask', { method: 'POST', body: JSON.stringify(body) }),
+
+  downloadNodeKit: async () => {
+    const res = await fetch(`${BASE}/node-kit/download`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: authHeaders(),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => null);
+      throw new Error(err?.error || err?.message || `Download failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'hambak-private-ai-node-windows.zip';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
 };
 

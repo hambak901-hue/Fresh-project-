@@ -31,6 +31,7 @@ use HambakTech\Services\StatusNormalizationService;
 use HambakTech\Services\ProviderCostExtractor;
 use HambakTech\Services\ProviderResponseSanitizer;
 use HambakTech\Services\AdminAuditService;
+use HambakTech\Services\AdminOpsWalletService;
 use HambakTech\Services\ManualCostAndAuditService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Verification\VeripineAdapter;
@@ -921,12 +922,45 @@ class ModificationController
 
             if (!empty($refundRes['blocked'])) {
                 $wallet = $db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $req['user_id']]);
+                $isDirectProvWallet = !empty($refundRes['direct_provider_wallet']);
+                $isAlreadyRefunded = !empty($refundRes['already_refunded']) && !empty($refundRes['refund_reference']);
+                $safeBlockRem = Security::sanitizeCustomerError(
+                    $reason !== '' ? $reason : (string)($refundRes['reason'] ?? 'Provider confirmed failure.'),
+                    'Provider confirmed this request could not be completed.'
+                );
+                if ($isAlreadyRefunded) {
+                    $db->execute(
+                        'UPDATE modification_requests
+                         SET status = "refunded",
+                             refund_reference = COALESCE(NULLIF(refund_reference, ""), :rref),
+                             refunded_at = COALESCE(refunded_at, NOW()),
+                             provider_remarks = COALESCE(NULLIF(:rem, ""), provider_remarks),
+                             provider_cost = 0.00,
+                             profit = 0.00,
+                             updated_at = NOW()
+                         WHERE id = :id AND status NOT IN ("completed", "refunded", "cancelled")',
+                        ['rref' => (string)$refundRes['refund_reference'], 'rem' => $safeBlockRem, 'id' => $req['id']]
+                    );
+                } else {
+                    $db->execute(
+                        'UPDATE modification_requests
+                         SET status = "failed",
+                             provider_remarks = COALESCE(NULLIF(:rem, ""), provider_remarks),
+                             provider_cost = CASE WHEN provider_refunded = 1 THEN 0.00 ELSE provider_cost END,
+                             profit = 0.00,
+                             updated_at = NOW()
+                         WHERE id = :id AND status NOT IN ("completed", "refunded", "cancelled")',
+                        ['rem' => $safeBlockRem, 'id' => $req['id']]
+                    );
+                }
                 return [
-                    'refunded' => false,
+                    'refunded' => $isAlreadyRefunded,
                     'blocked' => true,
+                    'direct_provider_wallet' => $isDirectProvWallet,
                     'already_reversed' => !empty($refundRes['already_reversed']),
-                    'already_refunded' => !empty($refundRes['already_refunded']),
+                    'already_refunded' => $isAlreadyRefunded,
                     'refund_reference' => $refundRes['refund_reference'] ?? null,
+                    'reason' => (string)($refundRes['reason'] ?? $safeBlockRem),
                     'balance_after' => $wallet ? (float)$wallet['balance'] : null,
                 ];
             }
@@ -2474,9 +2508,36 @@ class ModificationController
                 'refunded'
             );
             $newStatus = !empty($refundInfo['refunded']) ? 'refunded' : 'failed';
+            $postRem = Security::sanitizeCustomerError(
+                $remarks !== '' ? $remarks : (string)($refundInfo['reason'] ?? ('Provider marked request as ' . $newStatus)),
+                'Provider confirmed this request could not be completed.'
+            );
             $this->db->execute(
-                'UPDATE modification_requests SET provider_transaction_id = COALESCE(NULLIF(:ptx, ""), provider_transaction_id), provider_status = COALESCE(NULLIF(:pst, ""), provider_status), provider_response = :pres, provider_refunded = COALESCE(:pref, provider_refunded), provider_refunded_amount = CASE WHEN :prefa > 0 THEN :prefa2 ELSE provider_refunded_amount END WHERE id = :id',
-                ['ptx' => $resolvedTxId, 'pst' => $rawStatus ?: ($row['provider_status'] ?? ''), 'pres' => $sanitizedPollResp, 'pref' => $provRefundedVal, 'prefa' => $provRefundedAmt, 'prefa2' => $provRefundedAmt, 'id' => $row['id']]
+                'UPDATE modification_requests
+                 SET status = CASE WHEN status IN ("completed", "refunded", "cancelled") THEN status ELSE :st END,
+                     provider_transaction_id = COALESCE(NULLIF(:ptx, ""), provider_transaction_id),
+                     provider_status = COALESCE(NULLIF(:pst, ""), provider_status),
+                     provider_remarks = COALESCE(NULLIF(:prem, ""), provider_remarks),
+                     provider_response = :pres,
+                     provider_refunded = COALESCE(:pref, provider_refunded),
+                     provider_refunded_amount = CASE WHEN :prefa > 0 THEN :prefa2 ELSE provider_refunded_amount END,
+                     provider_cost = CASE WHEN :pref2 = 1 THEN 0.00 ELSE provider_cost END,
+                     profit = CASE WHEN :pref3 = 1 THEN 0.00 ELSE profit END,
+                     updated_at = NOW()
+                 WHERE id = :id',
+                [
+                    'st' => $newStatus,
+                    'ptx' => $resolvedTxId,
+                    'pst' => $rawStatus ?: ($row['provider_status'] ?? ''),
+                    'prem' => $postRem,
+                    'pres' => $sanitizedPollResp,
+                    'pref' => $provRefundedVal,
+                    'prefa' => $provRefundedAmt,
+                    'prefa2' => $provRefundedAmt,
+                    'pref2' => $provRefundedVal ?? 0,
+                    'pref3' => $provRefundedVal ?? 0,
+                    'id' => $row['id'],
+                ]
             );
         } elseif (!$isTerminal) {
             $this->db->execute(
@@ -2584,6 +2645,12 @@ class ModificationController
                     ]);
                 } elseif ($newStatus === 'refunded') {
                     $refEngine->reverseRewardsForSource($srcRef, 'Modification status refunded on provider poll', $actorId);
+                }
+            } catch (Throwable) {
+            }
+            try {
+                if (!empty($row['payment_reference'])) {
+                    (new AdminOpsWalletService($this->db))->syncParentStatusForReference((string)$row['payment_reference']);
                 }
             } catch (Throwable) {
             }
@@ -3209,6 +3276,13 @@ class ModificationController
             }
         }
 
+        if (!empty($updatedRow['payment_reference']) || !empty($row['payment_reference'])) {
+            try {
+                (new AdminOpsWalletService($this->db))->syncParentStatusForReference((string)($updatedRow['payment_reference'] ?? $row['payment_reference']));
+            } catch (Throwable) {
+            }
+        }
+
         Response::success(['processed' => true, 'status' => $newStatus]);
     }
 
@@ -3573,6 +3647,13 @@ class ModificationController
                 $remarks !== '' ? $remarks : 'Administrator updated request status to ' . strtoupper(str_replace('_', ' ', $finalStatus)),
                 true
             );
+        }
+
+        if (!empty($fresh['payment_reference']) || !empty($row['payment_reference'])) {
+            try {
+                (new AdminOpsWalletService($this->db))->syncParentStatusForReference((string)($fresh['payment_reference'] ?? $row['payment_reference']));
+            } catch (Throwable) {
+            }
         }
 
         FootprintService::record([
@@ -4868,6 +4949,13 @@ class ModificationController
                     'record_id' => $row['id'],
                 ]
             );
+        }
+
+        if (!empty($row['payment_reference'])) {
+            try {
+                (new AdminOpsWalletService($this->db))->syncParentStatusForReference((string)$row['payment_reference']);
+            } catch (Throwable) {
+            }
         }
 
         $this->recordAudit($admin, 'ADMIN_CLARIFICATION_REVIEWED', [

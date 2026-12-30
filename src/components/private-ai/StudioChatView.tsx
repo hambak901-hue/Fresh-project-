@@ -554,16 +554,38 @@ export const StudioChatView: React.FC<StudioChatViewProps> = ({
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>Retry</span>
                     </button>
+                    {msg.status === 'unavailable' && !useLocalBrowser && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (localModelId) {
+                            onToggleLocalBrowser(true);
+                          } else {
+                            onNavigateSection('models');
+                          }
+                        }}
+                        className="h-8 px-3 rounded-lg text-[11px] font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-400/25 flex items-center gap-1.5 transition"
+                      >
+                        <Cpu className="w-3.5 h-3.5" />
+                        <span>{localModelId ? 'Switch to Local WebLLM' : 'Load Browser Runtime (WebLLM)'}</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               );
             })}
-            {useLocalBrowser && sending && streamingText !== null && streamingText !== undefined && (
+            {sending && streamingText !== null && streamingText !== undefined && (
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2 text-[11px] text-emerald-300">
-                  <span className="font-medium">{localModelId || 'Local Browser Model'}</span>
+                  <span className="font-medium">
+                    {useLocalBrowser ? (localModelId || 'Local Browser Model') : (activeNode?.name || 'HAMBAK Private AI Node')}
+                  </span>
                   <span>·</span>
-                  <span>Streaming locally on {localDeviceLabel} (Zero Cloud)</span>
+                  <span>
+                    {useLocalBrowser
+                      ? `Streaming locally on ${localDeviceLabel} (Zero Cloud)`
+                      : 'Streaming from local CPU pull queue (Zero Cloud API)'}
+                  </span>
                 </div>
                 <div className="text-[#E3E3E3]">
                   {renderMessageBlocks(streamingText || 'Thinking locally...', handleCopy, copiedId)}

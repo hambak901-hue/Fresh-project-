@@ -15,7 +15,9 @@ import {
   Folder,
   GitPullRequest,
   Lock,
+  Sparkles,
   Terminal,
+  Upload,
   X,
 } from 'lucide-react';
 import { privateAiStudioApi } from '../../lib/privateAiStudioApi';
@@ -67,6 +69,10 @@ export const StudioDevWorkspaceView: React.FC<StudioDevWorkspaceViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiAnswer, setAiAnswer] = useState<string | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [extractedMeta, setExtractedMeta] = useState<{ filename: string; words: number; chunks: number; method: string } | null>(null);
 
   const loadDir = async (target: string) => {
     setLoading(true);
@@ -170,6 +176,82 @@ export const StudioDevWorkspaceView: React.FC<StudioDevWorkspaceViewProps> = ({
     loadDir(parts.join('/'));
   };
 
+  const handleExtractUpload = async (file: File | null) => {
+    if (!file) return;
+    setError(null);
+    setNotice(null);
+    setLoading(true);
+    try {
+      const res = await privateAiStudioApi.extractFileForAnalysis(file);
+      setSelectedPath(res.filename);
+      setFileContent(res.text_excerpt);
+      setEditedContent(res.text_excerpt);
+      setExtractedMeta({
+        filename: res.filename,
+        words: res.word_count,
+        chunks: res.chunk_count,
+        method: res.extraction_method,
+      });
+      setNotice(`Extracted ${res.word_count} words into ${res.chunk_count} searchable chunks (${res.extraction_method}).`);
+    } catch (err: any) {
+      setError(err?.message || 'Unable to extract document text.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAskWorkspaceAi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!aiPrompt.trim() || aiBusy) return;
+    setAiBusy(true);
+    setError(null);
+    setAiAnswer(null);
+    const modMap: Record<StudioDevWorkspaceViewProps['section'], 'coding' | 'file_analysis' | 'database' | 'api_dev' | 'debugging' | 'terminal'> = {
+      explorer: 'coding',
+      editor: 'coding',
+      file_analysis: 'file_analysis',
+      database: 'database',
+      api_dev: 'api_dev',
+      debugging: 'debugging',
+      terminal: 'terminal',
+    };
+    const ctx =
+      section === 'database'
+        ? schemaTables.slice(0, 35).map((t) => `${t.table}(${t.columns.join(', ')})`).join('\n')
+        : fileContent.slice(0, 8000);
+    try {
+      const res = await privateAiStudioApi.askWorkspace({
+        module: modMap[section],
+        prompt: aiPrompt.trim(),
+        context: ctx,
+      });
+      if (!res.queued || !res.job_id) {
+        setAiAnswer(res.message || 'No online private runtime node available.');
+        return;
+      }
+      setAiAnswer('Queued on HAMBAK Private AI Node — waiting for response...');
+      const jobId = res.job_id;
+      for (let i = 0; i < 120; i++) {
+        await new Promise((r) => setTimeout(r, 800));
+        const jRes = await privateAiStudioApi.getInferenceJob(jobId);
+        const job = jRes.job;
+        if (job.streamed_content) setAiAnswer(job.streamed_content);
+        if (['completed', 'failed', 'cancelled', 'expired'].includes(job.status)) {
+          setAiAnswer(
+            job.status === 'failed'
+              ? `Runtime error: ${job.error_message || 'Failed'}`
+              : job.result_content || job.streamed_content || '(No output)'
+          );
+          break;
+        }
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Workspace AI request failed.');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
   const linesCount = fileContent ? fileContent.split('\n').length : 0;
 
   return (
@@ -200,6 +282,51 @@ export const StudioDevWorkspaceView: React.FC<StudioDevWorkspaceViewProps> = ({
             {notice}
           </div>
         )}
+
+        {/* Shared Private AI Assistant panel wired to all dev workspace modules */}
+        <form onSubmit={handleAskWorkspaceAi} className="p-4 rounded-2xl bg-[#1E1F20] border border-white/[0.08] space-y-3">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              value={aiPrompt}
+              onChange={(e) => setAiPrompt(e.target.value)}
+              placeholder={`Ask private AI about this ${section.replace('_', ' ')} context...`}
+              className="flex-1 h-10 px-3.5 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white"
+            />
+            {section === 'file_analysis' && (
+              <label className="h-10 px-3.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-[12.5px] inline-flex items-center gap-1.5 cursor-pointer shrink-0">
+                <Upload className="w-3.5 h-3.5" />
+                <span>Extract Doc</span>
+                <input
+                  type="file"
+                  accept=".txt,.md,.csv,.json,.xml,.docx,.xlsx,.pdf,.php,.ts,.tsx,.js,.sql,.py"
+                  className="hidden"
+                  onChange={(e) => {
+                    void handleExtractUpload(e.target.files?.[0] || null);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
+            <button
+              type="submit"
+              disabled={aiBusy || !aiPrompt.trim()}
+              className="h-10 px-4 rounded-full bg-[#2F6FED] hover:bg-[#3B7BFA] disabled:opacity-40 text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{aiBusy ? 'Running...' : 'Ask Private AI'}</span>
+            </button>
+          </div>
+          {extractedMeta && section === 'file_analysis' && (
+            <p className="text-[11.5px] text-[#9AA0A6]">
+              Extracted <strong className="text-white">{extractedMeta.filename}</strong> · {extractedMeta.words} words · {extractedMeta.chunks} chunks ({extractedMeta.method})
+            </p>
+          )}
+          {aiAnswer && (
+            <pre className="p-3.5 rounded-xl bg-[#131314] border border-white/[0.06] text-[12.5px] text-[#E3E3E3] whitespace-pre-wrap font-sans leading-relaxed max-h-72 overflow-y-auto">
+              {aiAnswer}
+            </pre>
+          )}
+        </form>
 
         {/* EXPLORER / EDITOR / FILE ANALYSIS */}
         {(section === 'explorer' || section === 'editor' || section === 'file_analysis') && (

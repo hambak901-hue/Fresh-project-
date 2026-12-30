@@ -4237,7 +4237,7 @@ class TelecomController
 
         $upstreamStatus = strtolower((string)($upstreamPayload['status'] ?? ($upstreamPayload['Status'] ?? '')));
         $isSuccess = in_array($upstreamStatus, ['success', 'successful', 'delivered', 'completed'], true);
-        $isFailed = in_array($upstreamStatus, ['failed', 'fail', 'error', 'reversed'], true);
+        $isFailed = in_array($upstreamStatus, ['failed', 'fail', 'error', 'reversed', 'refunded', 'rejected', 'declined', 'cancelled', 'canceled'], true);
 
         if (!$isSuccess && !$isFailed) {
             Response::success(['status' => 'ignored', 'reference' => $ref]);
@@ -5143,7 +5143,7 @@ class TelecomController
                         $freshOrder = $this->db->fetchOne('SELECT * FROM telecom_orders WHERE id = :id LIMIT 1', ['id' => $order['id']]) ?: $order;
                         $this->notifyTelecomOutcomeFromOrderRow($freshOrder, 'successful', (string)$ref);
                     }
-                } elseif (in_array($upStatus, ['failed', 'fail', 'error', 'reversed'], true)) {
+                } elseif (in_array($upStatus, ['failed', 'fail', 'error', 'reversed', 'refunded', 'rejected', 'declined', 'cancelled', 'canceled'], true)) {
                     $txOut = $this->db->withTransaction(function (Database $db) use ($order, $extracted, $upStatus) {
                         $locked = $db->fetchOne('SELECT * FROM telecom_orders WHERE id = :id FOR UPDATE', ['id' => $order['id']]);
                         if (!$locked || in_array($locked['status'], ['failed', 'refunded'], true)) {
@@ -6611,7 +6611,7 @@ class TelecomController
         }
 
         $isSuccess = in_array($st, ['delivered', 'successful', 'success'], true);
-        $isFailed = in_array($st, ['failed', 'reversed'], true);
+        $isFailed = in_array($st, ['failed', 'fail', 'error', 'reversed', 'refunded', 'rejected', 'declined', 'cancelled', 'canceled'], true);
 
         if (!$isSuccess && !$isFailed) {
             Response::success(['response' => 'success', 'status' => 'ignored', 'reference' => $ref]);

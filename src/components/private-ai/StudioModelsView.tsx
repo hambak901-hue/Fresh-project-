@@ -131,7 +131,7 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
 
   // Node registration form
   const [nodeName, setNodeName] = useState('');
-  const [nodeType, setNodeType] = useState<StudioNode['runtime_type']>('llama_cpp');
+  const [nodeType, setNodeType] = useState<StudioNode['runtime_type']>('llama_cpp_pull');
   const [nodeMode, setNodeMode] = useState<StudioNode['mode']>('local_runtime');
   const [nodeEndpoint, setNodeEndpoint] = useState('http://127.0.0.1:8080');
   const [nodeExternal, setNodeExternal] = useState(false);
@@ -523,21 +523,54 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
     }
   };
 
+  const handleInspectGguf = async (model: StudioModel) => {
+    setActionErr(null);
+    setActionMsg(null);
+    try {
+      const res = await privateAiStudioApi.inspectGgufModel(model.id);
+      const insp = res.inspection || {};
+      const isMmproj = Boolean(insp.is_mmproj);
+      setActionMsg(
+        isMmproj
+          ? `WARNING: '${model.name}' is a multimodal vision projector (mmproj/CLIP), NOT a standalone text LLM.`
+          : `GGUF inspected for '${model.name}': arch=${String(insp.architecture || 'unknown')}, quant=${String(insp.quantization || 'unknown')}, ctx=${String(insp.context_length || 'n/a')}.`
+      );
+      await onRefresh();
+    } catch (err: any) {
+      setActionErr(err?.message || 'GGUF header inspection failed.');
+    }
+  };
+
+  const handleDownloadNodeKit = async () => {
+    setActionErr(null);
+    setActionMsg(null);
+    try {
+      await privateAiStudioApi.downloadNodeKit();
+      setActionMsg('Downloaded hambak-private-ai-node-windows.zip. Extract it on your Windows PC and run setup_windows.ps1.');
+    } catch (err: any) {
+      setActionErr(err?.message || 'Failed to download Windows Node Kit.');
+    }
+  };
+
   const handleRegisterNode = async (e: React.FormEvent) => {
     e.preventDefault();
     setActionErr(null);
     setActionMsg(null);
     setOneTimeCred(null);
     try {
+      const noEndpoint =
+        nodeType === 'mock_test' ||
+        nodeType === 'browser_webllm' ||
+        nodeType === 'llama_cpp_pull';
       const res = await privateAiStudioApi.registerNode({
         name: nodeName.trim(),
         runtime_type: nodeType,
         mode: nodeMode,
-        endpoint_url:
-          nodeType === 'mock_test' || nodeType === 'browser_webllm'
-            ? undefined
-            : nodeEndpoint.trim(),
-        is_external_api: nodeType === 'browser_webllm' ? false : nodeExternal,
+        endpoint_url: noEndpoint ? undefined : nodeEndpoint.trim(),
+        is_external_api:
+          nodeType === 'browser_webllm' || nodeType === 'llama_cpp_pull'
+            ? false
+            : nodeExternal,
       });
       setOneTimeCred(res.one_time_credential);
       setNodeName('');
@@ -695,16 +728,33 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.06]">
-                    {models.map((m) => (
+                    {models.map((m) => {
+                      const isProjector =
+                        String(m.architecture || '').toLowerCase() === 'mmproj_clip' ||
+                        m.name.toLowerCase().includes('mmproj');
+                      return (
                       <tr key={m.id} className="hover:bg-white/[0.02]">
                         <td className="px-4 py-3">
-                          <p className="font-medium text-white">{m.name}</p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-medium text-white">{m.name}</p>
+                            {isProjector && (
+                              <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/30 text-amber-200 text-[10.5px] font-medium">
+                                Vision projector (NOT standalone LLM)
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[11px] font-mono text-[#8E918F]">
                             {m.checksum_sha256?.slice(0, 16)}… · {m.storage_key}
                           </p>
+                          {m.validation_notes && (
+                            <p className="text-[11px] text-[#9AA0A6] mt-0.5 max-w-md truncate" title={m.validation_notes}>
+                              {m.validation_notes}
+                            </p>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-[#C4C7C5]">
                           {m.format.toUpperCase()}
+                          {m.architecture ? ` · ${m.architecture}` : ''}
                           {m.parameter_count ? ` · ${m.parameter_count}` : ''}
                           {m.quantization ? ` · ${m.quantization}` : ''}
                         </td>
@@ -716,18 +766,25 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                           <div className="flex items-center justify-end gap-2">
                             <button
                               type="button"
+                              onClick={() => handleInspectGguf(m)}
+                              className="h-8 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-[12px] whitespace-nowrap"
+                            >
+                              Inspect GGUF
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => handleValidate(m)}
                               className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-[#E3E3E3] text-[12px] flex items-center gap-1.5"
                             >
                               <ShieldCheck className="w-3.5 h-3.5" />
-                              <span>Inspect</span>
+                              <span>Compat</span>
                             </button>
                             <button
                               type="button"
-                              onClick={() => setTab('browser')}
+                              onClick={() => setTab('nodes')}
                               className="h-8 px-3 rounded-lg bg-[#2F6FED]/15 hover:bg-[#2F6FED]/25 text-[#A8C7FA] text-[12px] whitespace-nowrap"
                             >
-                              Browser Runtime
+                              Windows Node
                             </button>
                             <button
                               type="button"
@@ -740,7 +797,7 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                           </div>
                         </td>
                       </tr>
-                    ))}
+                    );})}
                   </tbody>
                 </table>
               </div>
@@ -1291,6 +1348,23 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
         {/* TAB 3: RUNTIME NODES */}
         {tab === 'nodes' && (
           <div className="space-y-5">
+            <div className="p-5 sm:p-6 rounded-2xl bg-[#1E1F20] border border-emerald-400/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h3 className="text-[15px] font-semibold text-white">HAMBAK Private AI Node — Windows CPU Kit</h3>
+                <p className="text-[12.5px] text-[#9AA0A6]">
+                  Runs <code className="font-mono">llama.cpp</code> CPU-only on your Windows PC with zero GPU and zero open router ports. Serves both your laptop browser and Android phone via outbound HTTPS queue.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleDownloadNodeKit}
+                className="h-10 px-4 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-[12.5px] font-medium inline-flex items-center gap-2 shrink-0"
+              >
+                <Download className="w-4 h-4" />
+                <span>Download Windows Kit (.zip)</span>
+              </button>
+            </div>
+
             <form
               onSubmit={handleRegisterNode}
               className="p-5 sm:p-6 rounded-2xl bg-[#1E1F20] border border-white/[0.08] space-y-4"
@@ -1298,7 +1372,7 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
               <div>
                 <h3 className="text-[15px] font-semibold text-white">Register runtime node</h3>
                 <p className="text-[12.5px] text-[#9AA0A6] mt-1">
-                  Connect a self-hosted llama.cpp, Ollama, or vLLM server, or add the explicitly labelled Mock Test Adapter for UI testing.
+                  Recommended: choose <strong>HAMBAK Private AI Node (Windows CPU Pull Queue)</strong> so no public inbound port or GPU is required.
                 </p>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1308,7 +1382,7 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                     required
                     value={nodeName}
                     onChange={(e) => setNodeName(e.target.value)}
-                    placeholder="e.g. Local Dev GPU or Mock Test"
+                    placeholder="e.g. CEO Windows PC (CPU)"
                     className="w-full h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white"
                   />
                 </label>
@@ -1320,10 +1394,11 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                     onChange={(e) => setNodeType(e.target.value as StudioNode['runtime_type'])}
                     className="w-full h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white"
                   >
-                    <option value="llama_cpp">llama.cpp (GGUF)</option>
-                    <option value="ollama">Ollama</option>
-                    <option value="vllm">vLLM (GPU)</option>
-                    <option value="browser_webllm">Browser WebLLM (This Device GPU)</option>
+                    <option value="llama_cpp_pull">HAMBAK Private AI Node (Windows CPU Pull Queue)</option>
+                    <option value="llama_cpp">llama.cpp (Direct Inbound URL)</option>
+                    <option value="ollama">Ollama (Direct Inbound URL)</option>
+                    <option value="vllm">vLLM (Linux/CUDA GPU)</option>
+                    <option value="browser_webllm">Browser WebLLM (This Device WebGPU)</option>
                     <option value="mock_test">Mock Test Adapter (UI test only)</option>
                   </select>
                 </label>
@@ -1335,13 +1410,13 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                     onChange={(e) => setNodeMode(e.target.value as StudioNode['mode'])}
                     className="w-full h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white"
                   >
-                    <option value="local_runtime">Local runtime</option>
+                    <option value="local_runtime">Local Windows PC (CPU)</option>
                     <option value="vps_cpu">VPS CPU</option>
                     <option value="gpu">Dedicated GPU</option>
                   </select>
                 </label>
 
-                {nodeType !== 'mock_test' && nodeType !== 'browser_webllm' && (
+                {nodeType !== 'mock_test' && nodeType !== 'browser_webllm' && nodeType !== 'llama_cpp_pull' && (
                   <label className="space-y-1.5">
                     <span className="text-[12px] text-[#C4C7C5]">Endpoint URL</span>
                     <input
@@ -1354,7 +1429,7 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                 )}
               </div>
 
-              {nodeType !== 'browser_webllm' && (
+              {nodeType !== 'browser_webllm' && nodeType !== 'llama_cpp_pull' && (
                 <label className="flex items-center gap-2.5 text-[12.5px] text-[#C4C7C5]">
                   <input
                     type="checkbox"
@@ -1413,7 +1488,9 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                     const editingToken = tokenNodeId === node.id;
                     const adapterDesc =
                       node.endpoint_url ||
-                      (node.runtime_type === 'browser_webllm'
+                      (node.runtime_type === 'llama_cpp_pull'
+                        ? 'Outbound HTTPS pull queue (Windows CPU, no inbound port)'
+                        : node.runtime_type === 'browser_webllm'
                         ? 'Runs in administrator browser via WebGPU'
                         : 'In-process UI test adapter');
                     return (
@@ -1430,6 +1507,12 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                               {adapterDesc} · key {node.credential_hint || 'revoked'}
                               {supportsBearer ? ` · bearer ${hasBearer ? 'set' : 'none'}` : ''}
                             </p>
+                            {node.last_heartbeat_at && (
+                              <p className="text-[11px] text-[#8E918F] mt-0.5">
+                                Last heartbeat: {node.last_heartbeat_at}
+                                {node.runtime_version ? ` · ${node.runtime_version}` : ''}
+                              </p>
+                            )}
                           </div>
                           <div className="flex items-center gap-2 shrink-0 flex-wrap">
                             {supportsBearer && node.status !== 'revoked' && (

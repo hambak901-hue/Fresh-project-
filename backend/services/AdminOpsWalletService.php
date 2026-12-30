@@ -1571,6 +1571,141 @@ class AdminOpsWalletService
     }
 
     /**
+     * Rolls up child modification_requests statuses onto their parent admin_ops_transactions row.
+     * Strictly status + metadata only — never credits, debits, or mutates wallet balances/amounts.
+     */
+    public function syncParentStatusForReference(string $orderPaymentReference): ?string
+    {
+        $ref = trim($orderPaymentReference);
+        if ($ref === '') {
+            return null;
+        }
+        $tx = $this->findOpsTransactionForRefund($ref);
+        if (!$tx) {
+            return null;
+        }
+        $baseRef = trim((string)($tx['reference'] ?? ''));
+        if ($baseRef === '') {
+            return null;
+        }
+
+        $stats = $this->db->fetchOne(
+            'SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN status = "completed" THEN 1 ELSE 0 END) AS completed_cnt,
+                SUM(CASE WHEN status = "refunded" THEN 1 ELSE 0 END) AS refunded_cnt,
+                SUM(CASE WHEN status IN ("failed", "rejected", "cancelled") THEN 1 ELSE 0 END) AS failed_cnt,
+                SUM(CASE WHEN status IN ("pending", "processing", "under_review", "assigned", "query_required") THEN 1 ELSE 0 END) AS active_cnt
+             FROM modification_requests
+             WHERE payment_reference = :exact_ref
+                OR (payment_reference LIKE :like_prefix AND payment_reference REGEXP :batch_regex)',
+            [
+                'exact_ref' => $baseRef,
+                'like_prefix' => $baseRef . '_%',
+                'batch_regex' => '^' . preg_quote($baseRef, '/') . '_[0-9]{2,4}$',
+            ]
+        );
+
+        $total = (int)($stats['total'] ?? 0);
+        if ($total <= 0) {
+            return null;
+        }
+
+        $completedCnt = (int)($stats['completed_cnt'] ?? 0);
+        $refundedCnt = (int)($stats['refunded_cnt'] ?? 0);
+        $failedCnt = (int)($stats['failed_cnt'] ?? 0);
+        $activeCnt = (int)($stats['active_cnt'] ?? 0);
+        $totalDebited = round((float)($tx['wallet_debited'] ?? 0), 2);
+        $refundAmt = round((float)($tx['refund_amount'] ?? 0), 2);
+
+        if ($activeCnt === 0) {
+            if ($completedCnt === $total) {
+                $derivedStatus = 'completed';
+            } elseif ($refundedCnt === $total || ($totalDebited > 0.009 && $refundAmt >= $totalDebited - 0.009)) {
+                $derivedStatus = 'refunded';
+            } elseif ($failedCnt === $total) {
+                $derivedStatus = 'failed';
+            } elseif ($completedCnt > 0) {
+                $derivedStatus = 'completed';
+            } elseif ($refundedCnt > 0) {
+                $derivedStatus = 'refunded';
+            } else {
+                $derivedStatus = 'failed';
+            }
+        } elseif (($completedCnt + $refundedCnt + $failedCnt) > 0) {
+            $derivedStatus = 'processing';
+        } else {
+            $derivedStatus = 'pending';
+        }
+
+        $meta = json_decode((string)($tx['metadata'] ?? '{}'), true);
+        if (!is_array($meta)) {
+            $meta = [];
+        }
+        $batchSummary = [
+            'total' => $total,
+            'completed' => $completedCnt,
+            'refunded' => $refundedCnt,
+            'failed' => $failedCnt,
+            'pending' => $activeCnt,
+        ];
+        $prevSummary = is_array($meta['batch_summary'] ?? null) ? $meta['batch_summary'] : null;
+        $prevStatus = (string)($tx['status'] ?? 'pending');
+
+        if ($derivedStatus !== $prevStatus || $prevSummary !== $batchSummary) {
+            $meta['batch_summary'] = $batchSummary;
+            $meta['status_synced_at'] = gmdate('c');
+            $this->db->execute(
+                'UPDATE admin_ops_transactions
+                 SET status = :st, metadata = :meta, updated_at = NOW()
+                 WHERE id = :id',
+                [
+                    'st' => $derivedStatus,
+                    'meta' => json_encode($meta, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                    'id' => $tx['id'],
+                ]
+            );
+        }
+
+        return $derivedStatus;
+    }
+
+    /**
+     * Synchronizes an admin_ops_transactions row linked to a verification_records row
+     * by payment reference. Strictly status + cost/link metadata only — never mutates wallet balances.
+     */
+    public function syncVerificationOpsStatus(
+        string $reference,
+        string $status,
+        ?float $actualProviderCost = null,
+        ?string $recordId = null
+    ): ?string {
+        $ref = trim($reference);
+        if ($ref === '') {
+            return null;
+        }
+        $tx = $this->findOpsTransactionForRefund($ref);
+        if (!$tx) {
+            return null;
+        }
+        $allowed = ['pending', 'processing', 'completed', 'failed', 'refunded'];
+        $target = in_array(strtolower($status), $allowed, true) ? strtolower($status) : 'pending';
+        $prev = strtolower((string)($tx['status'] ?? 'pending'));
+        // Never regress a terminal completed/refunded transaction back to pending/processing
+        if (in_array($prev, ['completed', 'refunded'], true) && in_array($target, ['pending', 'processing'], true)) {
+            return $prev;
+        }
+        $this->updateTransactionOutcome(
+            (string)$tx['id'],
+            $target,
+            $actualProviderCost,
+            $recordId !== null ? 'verification_records' : null,
+            $recordId
+        );
+        return $target;
+    }
+
+    /**
      * Creates a manual funding request (always starts PENDING — never credits balance directly).
      */
     public function createFundingRequest(array $adminUser, float $amount, string $reason, ?string $idempotencyKey = null): array

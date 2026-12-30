@@ -21,6 +21,7 @@ use HambakTech\Core\Database;
 use HambakTech\Core\Security;
 use HambakTech\Services\AdminAuditService;
 use HambakTech\Services\Hacos\Adapters\AiAdapterRegistry;
+use HambakTech\Services\PrivateAiStudio\NodePullQueueService;
 use HambakTech\Services\PrivateAiStudio\PrivateAiStudioService;
 use Throwable;
 
@@ -936,11 +937,6 @@ class AiProviderGateway
             if ($node === null) {
                 return null;
             }
-            $adapter = PrivateAiStudioService::resolveAdapterForNode($node, null, $privateOnly);
-            $health = $adapter->health();
-            if (($health['status'] ?? 'offline') !== 'online') {
-                return null;
-            }
 
             $messages = [];
             if (!empty($request['messages']) && is_array($request['messages'])) {
@@ -957,29 +953,59 @@ class AiProviderGateway
                 return null;
             }
 
-            $discovered = is_array($health['loaded_models'] ?? null) ? $health['loaded_models'] : [];
-            $modelName = (string)($request['private_model_name'] ?? ($discovered[0]['id'] ?? 'default'));
             $maxTokens = max(64, min(4096, (int)($request['max_tokens'] ?? 1024)));
             $options = ['max_tokens' => $maxTokens];
             if (isset($request['temperature']) && is_numeric($request['temperature'])) {
                 $options['temperature'] = (float)$request['temperature'];
             }
 
-            $genRes = $adapter->generate([
-                'messages' => $messages,
-                'runtime_model_id' => $modelName,
-                'model_name' => $modelName,
-                'options' => $options,
-            ]);
-            if (empty($genRes['ok']) || !empty($genRes['is_mock'])) {
-                return null;
-            }
+            if (($node['runtime_type'] ?? '') === 'llama_cpp_pull') {
+                if (!NodePullQueueService::isNodeFreshlyOnline($node)) {
+                    return null;
+                }
+                $queuedJob = NodePullQueueService::enqueueJob($db, [
+                    'request_source' => 'hacos_bridge',
+                    'node_id' => (string)$node['id'],
+                    'model_name' => (string)($request['private_model_name'] ?? 'windows-local-gguf'),
+                    'messages' => $messages,
+                    'options' => $options,
+                    'created_by_user_id' => $triggeredByUserId,
+                ]);
+                $done = NodePullQueueService::waitForJobCompletion($db, (string)$queuedJob['id'], 25);
+                if (!$done || ($done['status'] ?? '') !== 'completed') {
+                    return null;
+                }
+                $content = (string)($done['result_content'] ?? $done['streamed_content'] ?? '');
+                $totalTokens = max(0, (int)($done['total_tokens'] ?? 0));
+                $estInTokens = max(1, (int)($done['prompt_tokens'] ?? (int)ceil(strlen($promptText) / 4)));
+                $outTokens = max(0, (int)($done['completion_tokens'] ?? (int)ceil(strlen($content) / 4)));
+                $latencyMs = max(0, (int)($done['latency_ms'] ?? 0));
+                $modelName = (string)($done['model_name'] ?? 'windows-local-gguf');
+            } else {
+                $adapter = PrivateAiStudioService::resolveAdapterForNode($node, null, $privateOnly);
+                $health = $adapter->health();
+                if (($health['status'] ?? 'offline') !== 'online') {
+                    return null;
+                }
+                $discovered = is_array($health['loaded_models'] ?? null) ? $health['loaded_models'] : [];
+                $modelName = (string)($request['private_model_name'] ?? ($discovered[0]['id'] ?? 'default'));
 
-            $content = (string)($genRes['content'] ?? '');
-            $totalTokens = max(0, (int)($genRes['token_count'] ?? 0));
-            $estInTokens = max(1, (int)ceil(strlen($promptText) / 4));
-            $outTokens = $totalTokens > $estInTokens ? ($totalTokens - $estInTokens) : max(0, (int)ceil(strlen($content) / 4));
-            $latencyMs = max(0, (int)($genRes['latency_ms'] ?? 0));
+                $genRes = $adapter->generate([
+                    'messages' => $messages,
+                    'runtime_model_id' => $modelName,
+                    'model_name' => $modelName,
+                    'options' => $options,
+                ]);
+                if (empty($genRes['ok']) || !empty($genRes['is_mock'])) {
+                    return null;
+                }
+
+                $content = (string)($genRes['content'] ?? '');
+                $totalTokens = max(0, (int)($genRes['token_count'] ?? 0));
+                $estInTokens = max(1, (int)ceil(strlen($promptText) / 4));
+                $outTokens = $totalTokens > $estInTokens ? ($totalTokens - $estInTokens) : max(0, (int)ceil(strlen($content) / 4));
+                $latencyMs = max(0, (int)($genRes['latency_ms'] ?? 0));
+            }
 
             HacosBudgetUsageService::recordUsageLog($db, [
                 'request_id' => $requestId,

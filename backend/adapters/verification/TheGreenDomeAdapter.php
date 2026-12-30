@@ -1479,23 +1479,46 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             }
         }
 
-        $isNotFoundLookup = $code === 404
-            || $rawStatus === 'not_found'
-            || preg_match('/\b(no record found|record not found|not found|does not exist|no matching record|no validation request found|no ipe request found|personalization not found)\b/i', $msgLower) === 1;
-
-        $isPending = !empty($decoded['pending'])
-            || !empty($nested['pending'])
-            || in_array($rawStatus, ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'inprogress', 'new', 'waiting', 'in_review'], true)
-            || preg_match('/pending|processing|queued|in\s*progress|not ready|saved|not available at the moment|please check back later|check back later|try again later/i', $msgLower) === 1;
+        // Preserve provider_refunded strictly without coercing missing values (keeps provider refund status separate from HAMBAK wallet refund)
+        $providerRefunded = null;
+        if (array_key_exists('refunded', $decoded)) {
+            $rawRefVal = $decoded['refunded'];
+            if (is_bool($rawRefVal)) {
+                $providerRefunded = $rawRefVal;
+            } elseif (is_int($rawRefVal) && ($rawRefVal === 0 || $rawRefVal === 1)) {
+                $providerRefunded = $rawRefVal === 1;
+            } elseif (is_string($rawRefVal) && in_array(strtolower(trim($rawRefVal)), ['true', 'false', '1', '0'], true)) {
+                $providerRefunded = filter_var($rawRefVal, FILTER_VALIDATE_BOOLEAN);
+            }
+        }
 
         // Official docs: for IPE check (/ipe/ipe-webhook.php), status "error" indicates a temporary problem — check again later.
-        $isIpeTemporaryError = $statusEndpoint === '/ipe/ipe-webhook.php' && $rawStatus === 'error';
+        $isIpeTemporaryError = $statusEndpoint === '/ipe/ipe-webhook.php' && $rawStatus === 'error' && $providerRefunded !== true;
 
-        $isFailed = !$isPending && !$isIpeTemporaryError && !$isNotFoundLookup && !$hasDocumentPayload && (
-            in_array($rawStatus, ['failed', 'rejected', 'declined', 'cancelled', 'canceled', 'invalid'], true)
-            || (($decoded['success'] ?? null) === false && $code !== 404 && !str_contains($msgLower, 'not found'))
+        $isMissingRequestLookupMsg = preg_match('/\b(no validation request found|no ipe request found|personalization not found)\b/i', $msgLower) === 1;
+        $isExplicitTerminalFailure = !$isIpeTemporaryError && (
+            $providerRefunded === true
+            || in_array($rawStatus, ['failed', 'rejected', 'declined', 'cancelled', 'canceled', 'invalid'], true)
+            || (($decoded['success'] ?? null) === false && $code !== 404 && $rawStatus !== 'not_found' && !$isMissingRequestLookupMsg)
             || ($rawStatus === 'error' && preg_match('/\b(rejected|declined|failed|invalid|invalid nin|invalid tracking|cannot process)\b/i', $msgLower) === 1)
         );
+
+        // Only treat as lookup_not_found when the provider did NOT explicitly report a terminal failure/refund.
+        // TheGreenDome returns HTTP 200 {"status":"failed","refunded":true,"response":"No record found."} for failed validations.
+        $isNotFoundLookup = !$isExplicitTerminalFailure && (
+            $code === 404
+            || $rawStatus === 'not_found'
+            || preg_match('/\b(no record found|record not found|not found|does not exist|no matching record|no validation request found|no ipe request found|personalization not found)\b/i', $msgLower) === 1
+        );
+
+        $isPending = !$isExplicitTerminalFailure && (
+            !empty($decoded['pending'])
+            || !empty($nested['pending'])
+            || in_array($rawStatus, ['pending', 'processing', 'queued', 'submitted', 'in_progress', 'in-progress', 'inprogress', 'new', 'waiting', 'in_review'], true)
+            || preg_match('/pending|processing|queued|in\s*progress|not ready|saved|not available at the moment|please check back later|check back later|try again later/i', $msgLower) === 1
+        );
+
+        $isFailed = !$isPending && !$isIpeTemporaryError && !$isNotFoundLookup && !$hasDocumentPayload && $isExplicitTerminalFailure;
 
         $isCompleted = !$isPending && !$isFailed && !$isNotFoundLookup && $code >= 200 && $code < 300 && (
             in_array($rawStatus, ['completed', 'complete', 'cleared', 'validated', 'verified', 'successful', 'ready', 'done', 'delivered', 'approved'], true)
@@ -1536,18 +1559,6 @@ class TheGreenDomeAdapter implements VerificationAdapterInterface
             }
         }
 
-        // Preserve provider_refunded strictly without coercing missing values (keeps provider refund status separate from HAMBAK wallet refund)
-        $providerRefunded = null;
-        if (array_key_exists('refunded', $decoded)) {
-            $rawRefVal = $decoded['refunded'];
-            if (is_bool($rawRefVal)) {
-                $providerRefunded = $rawRefVal;
-            } elseif (is_int($rawRefVal) && ($rawRefVal === 0 || $rawRefVal === 1)) {
-                $providerRefunded = $rawRefVal === 1;
-            } elseif (is_string($rawRefVal) && in_array(strtolower(trim($rawRefVal)), ['true', 'false', '1', '0'], true)) {
-                $providerRefunded = filter_var($rawRefVal, FILTER_VALIDATE_BOOLEAN);
-            }
-        }
         $providerService = null;
         if (isset($decoded['service']) && is_string($decoded['service']) && trim($decoded['service']) !== '') {
             $providerService = trim($decoded['service']);

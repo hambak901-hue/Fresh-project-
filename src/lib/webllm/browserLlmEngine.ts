@@ -131,11 +131,18 @@ class BrowserLlmEngineManager {
 
   setSelectedModel(modelId: string) {
     if (modelId === this.state.selectedModelId) return;
+    if (this.state.lifecycle === 'downloading_to_device') {
+      return;
+    }
     const isAlreadyLoaded = this.state.loadedModelId === modelId;
     this.emit({
       selectedModelId: modelId,
       error: null,
       lifecycle: isAlreadyLoaded ? 'loaded_locally' : this.state.loadedModelId ? this.state.lifecycle : 'prepared',
+      progressPercent: isAlreadyLoaded ? 100 : 0,
+      progressText: isAlreadyLoaded
+        ? `Loaded locally on ${this.state.deviceLabel}. Zero cloud compute.`
+        : `Ready — click Load on This Device to download & initialize ${modelId} via WebGPU.`,
     });
   }
 
@@ -190,11 +197,32 @@ class BrowserLlmEngineManager {
         }
       }
 
+      let workerInitTimer: number | null = null;
+      let rejectWorkerError: ((err: Error) => void) | null = null;
+      const workerErrorPromise = new Promise<never>((_, reject) => {
+        rejectWorkerError = reject;
+      });
+
       if (!this.worker) {
         this.worker = new Worker(new URL('./webllm.worker.ts', import.meta.url), { type: 'module' });
       }
+      const onWorkerError = (ev: ErrorEvent) => {
+        const msg = ev?.message || 'WebLLM Web Worker failed to start (check browser console or network).';
+        rejectWorkerError?.(new Error(msg));
+      };
+      const onWorkerMsgError = () => {
+        rejectWorkerError?.(new Error('WebLLM Web Worker message serialization failed.'));
+      };
+      this.worker.addEventListener('error', onWorkerError);
+      this.worker.addEventListener('messageerror', onWorkerMsgError);
 
+      let gotAnyProgress = false;
       const initProgressCallback = (report: InitProgressReport) => {
+        gotAnyProgress = true;
+        if (workerInitTimer !== null) {
+          window.clearTimeout(workerInitTimer);
+          workerInitTimer = null;
+        }
         const pct = Math.max(0, Math.min(100, Math.round((report.progress || 0) * 100)));
         this.emit({
           progressPercent: pct,
@@ -202,14 +230,34 @@ class BrowserLlmEngineManager {
         });
       };
 
-      if (!this.engine) {
-        this.engine = await CreateWebWorkerMLCEngine(this.worker, targetId, {
-          appConfig: prebuiltAppConfig,
-          initProgressCallback,
-        });
-      } else {
-        this.engine.setInitProgressCallback(initProgressCallback);
-        await this.engine.reload(targetId);
+      workerInitTimer = window.setTimeout(() => {
+        if (!gotAnyProgress && this.state.lifecycle === 'downloading_to_device') {
+          this.emit({
+            progressText: `Still initializing Web Worker for ${targetId}… If this hangs on mobile Chrome, tap Cancel download and retry on Wi-Fi or a desktop Chrome/Edge browser.`,
+          });
+        }
+      }, 25000);
+
+      try {
+        if (!this.engine) {
+          this.engine = await Promise.race([
+            CreateWebWorkerMLCEngine(this.worker, targetId, {
+              appConfig: prebuiltAppConfig,
+              initProgressCallback,
+            }),
+            workerErrorPromise,
+          ]);
+        } else {
+          this.engine.setInitProgressCallback(initProgressCallback);
+          await Promise.race([this.engine.reload(targetId), workerErrorPromise]);
+        }
+      } finally {
+        if (workerInitTimer !== null) {
+          window.clearTimeout(workerInitTimer);
+          workerInitTimer = null;
+        }
+        this.worker?.removeEventListener('error', onWorkerError);
+        this.worker?.removeEventListener('messageerror', onWorkerMsgError);
       }
 
       const loadMs = Math.round(performance.now() - startedAt);

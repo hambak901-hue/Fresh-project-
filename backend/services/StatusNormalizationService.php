@@ -216,8 +216,21 @@ class StatusNormalizationService
             ? $dbStoredNorm
             : $computedNorm;
 
-        // Ensure computed terminal/canonical status wins if DB status has moved past stored normalized_status
-        if ($computedNorm !== $normalized && self::isTerminalStatus($computedNorm)) {
+        // Ensure computed terminal or failed/rejected status wins if DB status has moved past a stale active normalized_status
+        $activeStates = [
+            self::STATUS_PENDING,
+            self::STATUS_PROCESSING,
+            self::STATUS_UNDER_REVIEW,
+            self::STATUS_ASSIGNED,
+            self::STATUS_QUERY_REQUIRED,
+        ];
+        if (
+            $computedNorm !== $normalized
+            && (
+                self::isTerminalStatus($computedNorm)
+                || (in_array($computedNorm, [self::STATUS_FAILED, self::STATUS_REJECTED], true) && in_array($normalized, $activeStates, true))
+            )
+        ) {
             $normalized = $computedNorm;
         }
 

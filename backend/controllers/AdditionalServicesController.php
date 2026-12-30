@@ -31,6 +31,7 @@ use HambakTech\Services\StatusNormalizationService;
 use HambakTech\Services\ProviderCostExtractor;
 use HambakTech\Services\ProviderResponseSanitizer;
 use HambakTech\Services\AdminAuditService;
+use HambakTech\Services\AdminOpsWalletService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Verification\TheGreenDomeAdapter;
 
@@ -752,6 +753,7 @@ class AdditionalServicesController
             'cancellation_reason' => $row['cancellation_reason'] ?? null,
             'estimated_completion_text' => (string)($row['estimated_completion_text'] ?? 'Provider Async Processing'),
             'status' => (string)($row['status'] ?? 'pending'),
+            'provider_refunded' => isset($row['provider_refunded']) && $row['provider_refunded'] !== null ? (bool)(int)$row['provider_refunded'] : null,
             'query_review_status' => $queryReviewStatus !== '' ? $queryReviewStatus : null,
             'additional_info_history' => $infoHistory,
             'status_history' => $statusHistory,
@@ -950,12 +952,70 @@ class AdditionalServicesController
 
             if (!empty($refundRes['blocked'])) {
                 $wallet = $db->fetchOne('SELECT balance FROM wallets WHERE user_id = :uid', ['uid' => $req['user_id']]);
+                $isDirectProvWallet = !empty($refundRes['direct_provider_wallet']);
+                $isAlreadyRefunded = !empty($refundRes['already_refunded']) && !empty($refundRes['refund_reference']);
+                $safeBlockRem = Security::sanitizeCustomerError(
+                    $reason !== '' ? $reason : (string)($refundRes['reason'] ?? 'Provider confirmed failure.'),
+                    'Provider confirmed this request could not be completed.'
+                );
+                if ($isDirectProvWallet) {
+                    $blockedStatus = 'failed';
+                    $suffix = ' (Charged directly to provider merchant wallet — check provider wallet for credit.)';
+                    if (!str_contains(strtolower($safeBlockRem), 'provider') || !str_contains(strtolower($safeBlockRem), 'wallet')) {
+                        $safeBlockRem = rtrim($safeBlockRem, '.') . '.' . $suffix;
+                    }
+                    $db->execute(
+                        'UPDATE modification_requests
+                         SET status = :st,
+                             provider_remarks = COALESCE(NULLIF(:rem, ""), provider_remarks),
+                             provider_cost = CASE WHEN provider_refunded = 1 THEN 0.00 ELSE provider_cost END,
+                             profit = 0.00,
+                             updated_at = NOW()
+                         WHERE id = :id AND status NOT IN ("completed", "refunded", "cancelled")',
+                        ['st' => $blockedStatus, 'rem' => $safeBlockRem, 'id' => $req['id']]
+                    );
+                } elseif (!empty($refundRes['already_reversed'])) {
+                    $db->execute(
+                        'UPDATE modification_requests
+                         SET status = "failed",
+                             provider_remarks = COALESCE(NULLIF(:rem, ""), provider_remarks),
+                             provider_cost = 0.00,
+                             profit = 0.00,
+                             updated_at = NOW()
+                         WHERE id = :id AND status NOT IN ("completed", "refunded", "cancelled")',
+                        ['rem' => $safeBlockRem, 'id' => $req['id']]
+                    );
+                } elseif ($isAlreadyRefunded) {
+                    $db->execute(
+                        'UPDATE modification_requests
+                         SET status = "refunded",
+                             refund_reference = COALESCE(NULLIF(refund_reference, ""), :rref),
+                             refunded_at = COALESCE(refunded_at, NOW()),
+                             provider_remarks = COALESCE(NULLIF(:rem, ""), provider_remarks),
+                             provider_cost = 0.00,
+                             profit = 0.00,
+                             updated_at = NOW()
+                         WHERE id = :id AND status NOT IN ("completed", "refunded", "cancelled")',
+                        ['rref' => (string)$refundRes['refund_reference'], 'rem' => $safeBlockRem, 'id' => $req['id']]
+                    );
+                } else {
+                    $db->execute(
+                        'UPDATE modification_requests
+                         SET status = "failed",
+                             provider_remarks = COALESCE(NULLIF(:rem, ""), provider_remarks),
+                             updated_at = NOW()
+                         WHERE id = :id AND status NOT IN ("completed", "refunded", "cancelled")',
+                        ['rem' => $safeBlockRem, 'id' => $req['id']]
+                    );
+                }
                 return [
-                    'refunded' => false,
+                    'refunded' => $isAlreadyRefunded,
                     'blocked' => true,
+                    'direct_provider_wallet' => $isDirectProvWallet,
                     'already_reversed' => !empty($refundRes['already_reversed']),
-                    'already_refunded' => !empty($refundRes['already_refunded']),
+                    'already_refunded' => $isAlreadyRefunded,
                     'refund_reference' => $refundRes['refund_reference'] ?? null,
+                    'reason' => (string)($refundRes['reason'] ?? $safeBlockRem),
                     'balance_after' => $wallet ? (float)$wallet['balance'] : null,
                 ];
             }
@@ -2390,9 +2450,39 @@ class AdditionalServicesController
                 'refunded'
             );
             $newStatus = !empty($refundInfo['refunded']) ? 'refunded' : 'failed';
+            $postRem = Security::sanitizeCustomerError(
+                $remarks !== '' ? $remarks : (string)($refundInfo['reason'] ?? ('Provider marked request as ' . $newStatus)),
+                'Provider confirmed this request could not be completed.'
+            );
+            if (!empty($refundInfo['direct_provider_wallet']) && (!str_contains(strtolower($postRem), 'provider') || !str_contains(strtolower($postRem), 'wallet'))) {
+                $postRem = rtrim($postRem, '.') . '. (Charged directly to provider merchant wallet — check provider wallet for credit.)';
+            }
             $this->db->execute(
-                'UPDATE modification_requests SET provider_transaction_id = COALESCE(NULLIF(:ptx, ""), provider_transaction_id), provider_status = COALESCE(NULLIF(:pst, ""), provider_status), provider_response = :pres, provider_refunded = COALESCE(:pref, provider_refunded), provider_refunded_amount = CASE WHEN :prefa > 0 THEN :prefa2 ELSE provider_refunded_amount END WHERE id = :id',
-                ['ptx' => $resolvedTxId, 'pst' => $rawStatus ?: ($row['provider_status'] ?? ''), 'pres' => $sanitizedPollResp, 'pref' => $provRefundedVal, 'prefa' => $provRefundedAmt, 'prefa2' => $provRefundedAmt, 'id' => $row['id']]
+                'UPDATE modification_requests
+                 SET status = CASE WHEN status IN ("completed", "refunded", "cancelled") THEN status ELSE :st END,
+                     provider_transaction_id = COALESCE(NULLIF(:ptx, ""), provider_transaction_id),
+                     provider_status = COALESCE(NULLIF(:pst, ""), provider_status),
+                     provider_remarks = COALESCE(NULLIF(:prem, ""), provider_remarks),
+                     provider_response = :pres,
+                     provider_refunded = COALESCE(:pref, provider_refunded),
+                     provider_refunded_amount = CASE WHEN :prefa > 0 THEN :prefa2 ELSE provider_refunded_amount END,
+                     provider_cost = CASE WHEN :pref2 = 1 THEN 0.00 ELSE provider_cost END,
+                     profit = CASE WHEN :pref3 = 1 THEN 0.00 ELSE profit END,
+                     updated_at = NOW()
+                 WHERE id = :id',
+                [
+                    'st' => $newStatus,
+                    'ptx' => $resolvedTxId,
+                    'pst' => $rawStatus ?: ($row['provider_status'] ?? ''),
+                    'prem' => $postRem,
+                    'pres' => $sanitizedPollResp,
+                    'pref' => $provRefundedVal,
+                    'prefa' => $provRefundedAmt,
+                    'prefa2' => $provRefundedAmt,
+                    'pref2' => $provRefundedVal ?? 0,
+                    'pref3' => $provRefundedVal ?? 0,
+                    'id' => $row['id'],
+                ]
             );
         } elseif (!$isTerminal) {
             $effectiveRemarks = $remarks;
@@ -2491,6 +2581,12 @@ class AdditionalServicesController
                 }
             } catch (Throwable) {
             }
+            try {
+                if (!empty($row['payment_reference'])) {
+                    (new AdminOpsWalletService($this->db))->syncParentStatusForReference((string)$row['payment_reference']);
+                }
+            } catch (Throwable) {
+            }
         }
 
         return [
@@ -2528,24 +2624,53 @@ class AdditionalServicesController
         $completed = 0;
         $refunded = 0;
         $errors = 0;
+        $consecutiveProviderErrors = [];
+        $circuitOpenProviders = [];
 
         foreach ($rows as $row) {
-            // Back off repeated status_poll_not_found rows to once every 6 hours to avoid provider polling storms
+            $rowPid = strtolower(trim((string)($row['provider_id'] ?? '')));
+            if ($rowPid !== '' && !empty($circuitOpenProviders[$rowPid])) {
+                $skipped++;
+                continue;
+            }
+
+            // Back off repeated status_poll_not_found rows to once every 6 hours to avoid provider polling storms.
+            // ProviderResponseSanitizer writes { events: [{ event_type, recorded_at, ... }] }.
             $histEvents = json_decode((string)($row['provider_response'] ?? ''), true);
-            $evList = is_array($histEvents['events'] ?? null) ? $histEvents['events'] : [];
+            $evList = is_array($histEvents['events'] ?? null)
+                ? $histEvents['events']
+                : (is_array($histEvents['history'] ?? null) ? $histEvents['history'] : []);
             if (!empty($evList)) {
                 $notFoundCount = 0;
                 $lastNfTs = 0;
                 foreach ($evList as $ev) {
-                    if (($ev['event_type'] ?? '') === 'status_poll_not_found') {
+                    $evType = (string)($ev['event_type'] ?? $ev['event'] ?? '');
+                    if ($evType === 'status_poll_not_found') {
                         $notFoundCount++;
-                        $ts = strtotime((string)($ev['recorded_at'] ?? '')) ?: 0;
+                        $ts = strtotime((string)($ev['recorded_at'] ?? $ev['at'] ?? '')) ?: 0;
                         if ($ts > $lastNfTs) {
                             $lastNfTs = $ts;
                         }
                     }
                 }
                 if ($notFoundCount >= 3 && $lastNfTs > 0 && (time() - $lastNfTs) < 21600) {
+                    $ageHours = (time() - (strtotime((string)($row['created_at'] ?? '')) ?: time())) / 3600;
+                    if ($notFoundCount >= 5 && $ageHours >= 48 && ($row['provider_status'] ?? '') !== 'unreconciled_not_found') {
+                        try {
+                            $this->db->execute(
+                                'UPDATE modification_requests
+                                 SET provider_status = "unreconciled_not_found",
+                                     provider_remarks = COALESCE(NULLIF(provider_remarks, ""), :rem),
+                                     updated_at = NOW()
+                                 WHERE id = :id AND status IN ("pending", "processing")',
+                                [
+                                    'rem' => 'Provider could not locate this request after repeated status checks. Flagged for administrator reconciliation.',
+                                    'id' => $row['id'],
+                                ]
+                            );
+                        } catch (Throwable) {
+                        }
+                    }
                     $skipped++;
                     continue;
                 }
@@ -2554,6 +2679,19 @@ class AdditionalServicesController
             $checked++;
             try {
                 $res = $this->syncProviderStatusForRow($row, null);
+                $updatedRow = is_array($res['row'] ?? null) ? $res['row'] : [];
+                $latestEvJson = json_decode((string)($updatedRow['provider_response'] ?? ''), true);
+                $latestEvType = is_array($latestEvJson) ? (string)($latestEvJson['latest_event'] ?? '') : '';
+                if ($rowPid !== '') {
+                    if ($latestEvType === 'status_poll_error') {
+                        $consecutiveProviderErrors[$rowPid] = ($consecutiveProviderErrors[$rowPid] ?? 0) + 1;
+                        if ($consecutiveProviderErrors[$rowPid] >= 3) {
+                            $circuitOpenProviders[$rowPid] = true;
+                        }
+                    } else {
+                        $consecutiveProviderErrors[$rowPid] = 0;
+                    }
+                }
                 $prev = (string)($res['previous_status'] ?? $row['status'] ?? '');
                 $curr = (string)($res['current_status'] ?? $row['status'] ?? '');
                 if ($curr !== $prev) {
@@ -2566,12 +2704,21 @@ class AdditionalServicesController
                 }
             } catch (Throwable) {
                 $errors++;
+                if ($rowPid !== '') {
+                    $consecutiveProviderErrors[$rowPid] = ($consecutiveProviderErrors[$rowPid] ?? 0) + 1;
+                    if ($consecutiveProviderErrors[$rowPid] >= 3) {
+                        $circuitOpenProviders[$rowPid] = true;
+                    }
+                }
             }
+            // Polite pacing to prevent connection-refused rate limiting at upstream provider
+            usleep(120000);
         }
 
         return [
             'checked' => $checked,
             'skipped_backoff' => $skipped,
+            'circuit_open_providers' => array_keys($circuitOpenProviders),
             'transitioned' => $transitioned,
             'completed' => $completed,
             'refunded' => $refunded,
@@ -2609,11 +2756,15 @@ class AdditionalServicesController
         $minPollIntervalSeconds = 30;
         $lastPollTs = 0;
         $existingRespRaw = is_string($row['provider_response'] ?? null) ? json_decode($row['provider_response'], true) : null;
-        if (is_array($existingRespRaw) && !empty($existingRespRaw['history']) && is_array($existingRespRaw['history'])) {
-            foreach (array_reverse($existingRespRaw['history']) as $evt) {
-                $evtType = (string)($evt['event'] ?? '');
-                if (in_array($evtType, ['status_poll', 'status_poll_error', 'status_poll_not_found'], true) && !empty($evt['at'])) {
-                    $ts = strtotime((string)$evt['at']);
+        $pollEventList = is_array($existingRespRaw['events'] ?? null)
+            ? $existingRespRaw['events']
+            : (is_array($existingRespRaw['history'] ?? null) ? $existingRespRaw['history'] : []);
+        if (!empty($pollEventList)) {
+            foreach (array_reverse($pollEventList) as $evt) {
+                $evtType = (string)($evt['event_type'] ?? $evt['event'] ?? '');
+                $evtAt = (string)($evt['recorded_at'] ?? $evt['at'] ?? '');
+                if (in_array($evtType, ['status_poll', 'status_poll_error', 'status_poll_not_found'], true) && $evtAt !== '') {
+                    $ts = strtotime($evtAt);
                     if ($ts !== false && $ts > 0) {
                         $lastPollTs = $ts;
                         break;
@@ -4894,6 +5045,13 @@ class AdditionalServicesController
             }
         }
 
+        if (!empty($updatedRow['payment_reference'])) {
+            try {
+                (new AdminOpsWalletService($this->db))->syncParentStatusForReference((string)$updatedRow['payment_reference']);
+            } catch (Throwable) {
+            }
+        }
+
         return ['matched' => true, 'processed' => true, 'status' => $newStatus, 'record_id' => $row['id']];
     }
 
@@ -5443,15 +5601,22 @@ class AdditionalServicesController
         $minPollIntervalSeconds = 30;
         $lastPollTs = 0;
         $existingRespRaw = is_string($row['provider_response'] ?? null) ? json_decode($row['provider_response'], true) : null;
-        if (is_array($existingRespRaw) && !empty($existingRespRaw['history']) && is_array($existingRespRaw['history'])) {
-            foreach (array_reverse($existingRespRaw['history']) as $evt) {
-                $evtType = (string)($evt['event'] ?? '');
-                if (in_array($evtType, ['status_poll', 'status_poll_error', 'status_poll_not_found'], true) && !empty($evt['at'])) {
-                    $ts = strtotime((string)$evt['at']);
-                    if ($ts !== false && $ts > 0) {
-                        $lastPollTs = $ts;
-                        break;
-                    }
+        $eventList = [];
+        if (is_array($existingRespRaw)) {
+            if (!empty($existingRespRaw['events']) && is_array($existingRespRaw['events'])) {
+                $eventList = $existingRespRaw['events'];
+            } elseif (!empty($existingRespRaw['history']) && is_array($existingRespRaw['history'])) {
+                $eventList = $existingRespRaw['history'];
+            }
+        }
+        foreach (array_reverse($eventList) as $evt) {
+            $evtType = (string)($evt['event_type'] ?? $evt['event'] ?? '');
+            $evtAt = (string)($evt['recorded_at'] ?? $evt['at'] ?? '');
+            if (in_array($evtType, ['status_poll', 'status_poll_error', 'status_poll_not_found'], true) && $evtAt !== '') {
+                $ts = strtotime($evtAt);
+                if ($ts !== false && $ts > 0) {
+                    $lastPollTs = $ts;
+                    break;
                 }
             }
         }
@@ -5677,6 +5842,13 @@ class AdditionalServicesController
                 } elseif (in_array($finalStatus, ['refunded', 'rejected', 'failed'], true)) {
                     $refEngine->reverseRewardsForSource($srcRef, 'Additional service rejected/refunded by admin', (string)$admin['id']);
                 }
+            } catch (Throwable) {
+            }
+        }
+
+        if (!empty($fresh['payment_reference']) || !empty($row['payment_reference'])) {
+            try {
+                (new AdminOpsWalletService($this->db))->syncParentStatusForReference((string)($fresh['payment_reference'] ?? $row['payment_reference']));
             } catch (Throwable) {
             }
         }

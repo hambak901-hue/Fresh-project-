@@ -1072,13 +1072,6 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         }
 
         $nested = is_array($res['data'] ?? null) ? $res['data'] : [];
-        if ($isNotFound($res)) {
-            $res['lookup_not_found'] = true;
-            $res['confirmed_failure'] = false;
-            $res['upstream_status'] = 'not_found';
-            $res['status'] = 'not_found';
-        }
-
         $txId = trim((string)($res['transaction_id'] ?? $nested['transaction_id'] ?? $cleanTx));
         if ($txId !== '') {
             $res['provider_transaction_id'] = $txId;
@@ -1095,6 +1088,20 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         $refundAmt = $res['refunded_amount'] ?? $nested['refunded_amount'] ?? $res['refund_amount'] ?? $nested['refund_amount'] ?? null;
         if (is_numeric($refundAmt)) {
             $res['provider_refunded_amount'] = (float)$refundAmt;
+        }
+
+        $rawStatusLower = strtolower(trim((string)($res['status'] ?? $nested['status'] ?? '')));
+        $hasExplicitTerminalFailure = in_array($rawStatusLower, ['failed', 'error', 'rejected', 'declined', 'refunded', 'reversed', 'cancelled', 'canceled'], true)
+            || ($res['provider_refunded'] ?? null) === true;
+
+        if ($hasExplicitTerminalFailure) {
+            $res['lookup_not_found'] = false;
+            $res['confirmed_failure'] = true;
+        } elseif ($isNotFound($res)) {
+            $res['lookup_not_found'] = true;
+            $res['confirmed_failure'] = false;
+            $res['upstream_status'] = 'not_found';
+            $res['status'] = 'not_found';
         }
 
         return $res;
@@ -2938,6 +2945,8 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         $mapped = null;
         if (in_array($rawStatus, ['completed', 'complete', 'success', 'successful', 'approved', 'done', 'delivered'], true)) {
             $mapped = 'completed';
+        } elseif (in_array($rawStatus, ['refunded', 'reversed'], true)) {
+            $mapped = 'refunded';
         } elseif (in_array($rawStatus, ['processing', 'in_progress', 'in-progress', 'queued', 'submitted', 'under_review', 'reviewing'], true)) {
             $mapped = 'processing';
         } elseif (in_array($rawStatus, ['query', 'query_required', 'action_required', 'info_required', 'clarification'], true)) {
@@ -2948,6 +2957,10 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
             $mapped = 'failed';
         } elseif ($rawStatus === 'pending' || $rawStatus === 'waiting' || $isPending) {
             $mapped = 'pending';
+        }
+
+        if (($res['provider_refunded'] ?? null) === true && ($mapped === null || in_array($mapped, ['pending', 'processing'], true))) {
+            $mapped = 'refunded';
         }
 
         $extracted = \HambakTech\Services\ResultDocumentService::extractProviderResult($res);

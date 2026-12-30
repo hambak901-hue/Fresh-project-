@@ -66,6 +66,7 @@ use HambakTech\Controllers\HacosApiOpsController;
 use HambakTech\Controllers\HacosGovernanceOpsController;
 use HambakTech\Controllers\HacosProviderDocIntakeController;
 use HambakTech\Controllers\PrivateAiStudioController;
+use HambakTech\Controllers\NodeQueueController;
 use HambakTech\Controllers\GlobalServiceActivityController;
 use HambakTech\Controllers\CeoActionRegisterController;
 
@@ -1512,6 +1513,24 @@ $router->post('/api/admin/ai/browser-runtime/messages', [PrivateAiStudioControll
 $router->get('/api/admin/ai/hacos-bridge/local-tasks', [PrivateAiStudioController::class, 'listHacosLocalTasks']);
 $router->post('/api/admin/ai/hacos-bridge/local-tasks/:id/complete', [PrivateAiStudioController::class, 'completeHacosLocalTask']);
 $router->post('/api/admin/ai/hacos-bridge/requests', [PrivateAiStudioController::class, 'submitHacosBridgeRequest']);
+$router->post('/api/admin/ai/models/:id/inspect-gguf', [PrivateAiStudioController::class, 'inspectGgufModel']);
+$router->get('/api/admin/ai/jobs/:id', [PrivateAiStudioController::class, 'getInferenceJob']);
+$router->post('/api/admin/ai/jobs/:id/cancel', [PrivateAiStudioController::class, 'cancelInferenceJob']);
+$router->get('/api/admin/ai/usage/logs', [PrivateAiStudioController::class, 'listUsageLogs']);
+$router->post('/api/admin/ai/knowledge/sync-hacos', [PrivateAiStudioController::class, 'syncHacosKnowledge']);
+$router->post('/api/admin/ai/knowledge/search', [PrivateAiStudioController::class, 'searchKnowledge']);
+$router->post('/api/admin/ai/knowledge/add', [PrivateAiStudioController::class, 'addKnowledgeSource']);
+$router->post('/api/admin/ai/file-analysis/extract', [PrivateAiStudioController::class, 'extractFileForAnalysis']);
+$router->post('/api/admin/ai/workspace/ask', [PrivateAiStudioController::class, 'askWorkspace']);
+$router->get('/api/admin/ai/node-kit/download', [PrivateAiStudioController::class, 'downloadNodeKit']);
+
+// HAMBAK Private AI Node — Outbound Pull-Based Queue (Node Bearer Auth)
+$router->post('/api/node/v1/heartbeat', [NodeQueueController::class, 'heartbeat']);
+$router->post('/api/node/v1/jobs/claim', [NodeQueueController::class, 'claimJob']);
+$router->post('/api/node/v1/jobs/:id/chunk', [NodeQueueController::class, 'pushChunk']);
+$router->post('/api/node/v1/jobs/:id/complete', [NodeQueueController::class, 'completeJob']);
+$router->post('/api/node/v1/jobs/:id/fail', [NodeQueueController::class, 'failJob']);
+$router->get('/api/node/v1/models', [NodeQueueController::class, 'listRegisteredModels']);
 
 // -----------------------------------------------------------------------------
 // SUPER ADMIN GLOBAL SERVICE ACTIVITY & MONTHLY REPORTING (SUPERADMIN ONLY)

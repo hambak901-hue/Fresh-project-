@@ -219,12 +219,13 @@ class VtpassAdapter implements TelecomAdapterInterface
         $code = (string)($data['code'] ?? '');
         $txStatus = strtolower((string)($data['content']['transactions']['status'] ?? ''));
 
-        if ($code !== '000' && $txStatus !== 'delivered') {
+        $isPending = ($code === '099' || in_array($txStatus, ['pending', 'initiated', 'processing'], true));
+        if (!$isPending && $code !== '000' && $txStatus !== 'delivered') {
             throw new RuntimeException((string)($data['response_description'] ?? 'VTpass data purchase failed'));
         }
 
         return [
-            'status' => 'successful',
+            'status' => $isPending ? 'pending' : 'successful',
             'provider_reference' => (string)($data['content']['transactions']['transactionId'] ?? $requestId),
             'request_id' => $requestId,
             'network' => $network,
@@ -253,12 +254,13 @@ class VtpassAdapter implements TelecomAdapterInterface
         $code = (string)($data['code'] ?? '');
         $txStatus = strtolower((string)($data['content']['transactions']['status'] ?? ''));
 
-        if ($code !== '000' && $txStatus !== 'delivered') {
+        $isPending = ($code === '099' || in_array($txStatus, ['pending', 'initiated', 'processing'], true));
+        if (!$isPending && $code !== '000' && $txStatus !== 'delivered') {
             throw new RuntimeException((string)($data['response_description'] ?? 'VTpass airtime topup failed'));
         }
 
         return [
-            'status' => 'successful',
+            'status' => $isPending ? 'pending' : 'successful',
             'provider_reference' => (string)($data['content']['transactions']['transactionId'] ?? $requestId),
             'request_id' => $requestId,
             'network' => $network,
@@ -322,11 +324,14 @@ class VtpassAdapter implements TelecomAdapterInterface
         ];
         $res = $this->executeHttp('/pay', 'POST', $payload);
         $data = $res['data'];
-        if ((string)($data['code'] ?? '') !== '000') {
+        $code = (string)($data['code'] ?? '');
+        $txStatus = strtolower((string)($data['content']['transactions']['status'] ?? ''));
+        $isPending = ($code === '099' || in_array($txStatus, ['pending', 'initiated', 'processing'], true));
+        if (!$isPending && $code !== '000' && $txStatus !== 'delivered') {
             throw new RuntimeException((string)($data['response_description'] ?? 'VTpass cable TV subscription failed'));
         }
         return [
-            'status' => 'successful',
+            'status' => $isPending ? 'pending' : 'successful',
             'provider_reference' => (string)($data['content']['transactions']['transactionId'] ?? $requestId),
             'request_id' => $requestId,
             'provider' => $provider,
@@ -378,11 +383,14 @@ class VtpassAdapter implements TelecomAdapterInterface
         ];
         $res = $this->executeHttp('/pay', 'POST', $payload);
         $data = $res['data'];
-        if ((string)($data['code'] ?? '') !== '000') {
+        $code = (string)($data['code'] ?? '');
+        $txStatus = strtolower((string)($data['content']['transactions']['status'] ?? ''));
+        $isPending = ($code === '099' || in_array($txStatus, ['pending', 'initiated', 'processing'], true));
+        if (!$isPending && $code !== '000' && $txStatus !== 'delivered') {
             throw new RuntimeException((string)($data['response_description'] ?? 'VTpass electricity vending failed'));
         }
         return [
-            'status' => 'successful',
+            'status' => $isPending ? 'pending' : 'successful',
             'provider_reference' => (string)($data['content']['transactions']['transactionId'] ?? $requestId),
             'request_id' => $requestId,
             'disco' => $discoCode,
@@ -410,11 +418,14 @@ class VtpassAdapter implements TelecomAdapterInterface
         ];
         $res = $this->executeHttp('/pay', 'POST', $payload);
         $data = $res['data'];
-        if ((string)($data['code'] ?? '') !== '000') {
+        $code = (string)($data['code'] ?? '');
+        $txStatus = strtolower((string)($data['content']['transactions']['status'] ?? ''));
+        $isPending = ($code === '099' || in_array($txStatus, ['pending', 'initiated', 'processing'], true));
+        if (!$isPending && $code !== '000' && $txStatus !== 'delivered') {
             throw new RuntimeException((string)($data['response_description'] ?? 'VTpass education PIN vending failed'));
         }
         return [
-            'status' => 'successful',
+            'status' => $isPending ? 'pending' : 'successful',
             'provider_reference' => (string)($data['content']['transactions']['transactionId'] ?? $requestId),
             'exam' => $examName,
             'quantity' => $quantity,

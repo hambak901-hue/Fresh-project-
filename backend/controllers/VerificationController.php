@@ -2226,8 +2226,16 @@ class VerificationController
                 }
                 $attemptRes = $candidateAdapter->verify($candEndpoint, $attemptPayload);
                 $candStatusLower = strtolower((string)($attemptRes['status'] ?? ''));
+                $isDefinitiveBusinessFailure = in_array($candStatusLower, ['failed', 'error', 'not_found', 'no_record', 'rejected', 'invalid'], true)
+                    || in_array((int)($attemptRes['code'] ?? 0), [400, 402, 404, 409, 422], true);
                 $candUncertain = !empty($attemptRes['uncertain_outcome'])
-                    || (array_key_exists('pre_acceptance_failure', $attemptRes) && empty($attemptRes['pre_acceptance_failure']) && empty($attemptRes['success']) && empty($attemptRes['pending']));
+                    || (
+                        array_key_exists('pre_acceptance_failure', $attemptRes)
+                        && empty($attemptRes['pre_acceptance_failure'])
+                        && empty($attemptRes['success'])
+                        && empty($attemptRes['pending'])
+                        && !$isDefinitiveBusinessFailure
+                    );
 
                 $attemptOk = !$candUncertain
                     && (!isset($attemptRes['success']) || (bool)$attemptRes['success'] === true)
@@ -2635,6 +2643,15 @@ class VerificationController
             }
             $dispatchPhase = 'record_finalized';
             $routerService->releaseDispatchLock('verification_records', $recordId, null);
+            try {
+                (new \HambakTech\Services\AdminOpsWalletService($this->db))->syncVerificationOpsStatus(
+                    (string)$reference,
+                    'completed',
+                    $actualProviderCost > 0 ? (float)$actualProviderCost : null,
+                    (string)$recordId
+                );
+            } catch (Throwable) {
+            }
 
             $freshCompletedRow = $this->db->fetchOne('SELECT * FROM verification_records WHERE id = :id LIMIT 1', ['id' => $recordId]) ?: [
                 'id' => $recordId,
@@ -2883,6 +2900,15 @@ class VerificationController
                         'id' => $recordId,
                     ]
                 );
+            }
+            try {
+                (new \HambakTech\Services\AdminOpsWalletService($this->db))->syncVerificationOpsStatus(
+                    (string)$reference,
+                    $refundConfirmed ? 'refunded' : 'failed',
+                    0.0,
+                    (string)$recordId
+                );
+            } catch (Throwable) {
             }
 
             FootprintService::record([
@@ -3486,6 +3512,15 @@ class VerificationController
                         );
                     }
                     $routerService->releaseDispatchLock('verification_records', (string)$record['id'], null);
+                    try {
+                        (new \HambakTech\Services\AdminOpsWalletService($this->db))->syncVerificationOpsStatus(
+                            (string)($record['reference'] ?? ''),
+                            'completed',
+                            $pCost > 0 ? (float)$pCost : null,
+                            (string)$record['id']
+                        );
+                    } catch (Throwable) {
+                    }
 
                     try {
                         (new ReferralEngineService($this->db))->recordQualifyingTransaction([
