@@ -142,6 +142,10 @@ const AdminNinBvnOperationsSection = lazyRetry(
   () => import('./AdminNinBvnOperationsSection'),
   'AdminNinBvnOperationsSection'
 );
+const ServiceVisibilityControl = lazyRetry(
+  () => import('./ServiceVisibilityControl'),
+  'ServiceVisibilityControl'
+);
 const HacosWorkspace = lazyRetry(() => import('../../pages/admin/hacos/HacosWorkspace'), 'HacosWorkspace');
 const DeveloperApiManagementPage = lazyRetry(
   () => import('../../pages/admin/DeveloperApiManagementPage'),
@@ -200,6 +204,7 @@ export type AdminTabKey =
   | 'enrolments_admin'
   | 'additional_admin'
   | 'nin_bvn_ops'
+  | 'service_visibility'
   | 'digital_services'
   | 'store_admin'
   | 'academy_admin'
@@ -596,7 +601,7 @@ function canUserAccessTab(
   config?: RoleDashboardConfig | null,
   isSuperAdmin = false
 ): boolean {
-  if (tabId === 'private_ai_studio' || tabId === 'ceo_action_register') return isSuperAdmin;
+  if (tabId === 'private_ai_studio' || tabId === 'ceo_action_register' || tabId === 'service_visibility') return isSuperAdmin;
   if (!isConsoleTabAllowedInConfig(tabId, config, isSuperAdmin)) return false;
   if (!u) return tabId === 'overview';
   const perms = Array.isArray(u.permissions) ? u.permissions : [];
@@ -1346,7 +1351,7 @@ export function SuperAdminDashboard({
       ? user.permissions
       : [];
   const hasPermission = (perm?: string, superAdminOnly?: boolean, permissionsAny?: string[], tabId?: AdminTabKey): boolean => {
-    if (tabId === 'private_ai_studio' || tabId === 'ceo_action_register') return isSuperAdmin;
+    if (tabId === 'private_ai_studio' || tabId === 'ceo_action_register' || tabId === 'service_visibility') return isSuperAdmin;
     if (isSuperAdmin || userPermissions.includes('*')) return true;
     if (superAdminOnly) return false;
     const effectiveUser = { id: user.id, role: effectiveConsoleRole, permissions: userPermissions };
@@ -1470,6 +1475,7 @@ export function SuperAdminDashboard({
         { id: 'kyc_admin', label: 'KYC & PIN Policies', icon: ShieldCheck, badge: 'Compliance', permission: 'kyc' },
         { id: 'security_admin', label: 'PIN, MFA & Session Security', icon: Fingerprint, badge: 'Security', permissionsAny: ['security', 'pin_security'] },
         { id: 'staff', label: 'Staff & Permissions', icon: ShieldAlert, permission: 'staff' },
+        { id: 'service_visibility', label: 'Service Visibility & Splits', icon: ShieldCheck, badge: 'Superadmin', superAdminOnly: true },
         { id: 'audit', label: 'Audit Logs', icon: FileText, permission: 'audit' },
       ],
     },
@@ -2126,6 +2132,8 @@ export function SuperAdminDashboard({
               {safeActiveTab === 'additional_admin' && <ModificationManagement domainMode="additional" />}
 
               {safeActiveTab === 'nin_bvn_ops' && <AdminNinBvnOperationsSection />}
+
+              {safeActiveTab === 'service_visibility' && isSuperAdmin && <ServiceVisibilityControl />}
 
               {safeActiveTab === 'digital_services' && <DigitalServicesManagement />}
 

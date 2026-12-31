@@ -53,21 +53,18 @@ class ResultDocumentService
 
         if ($dom !== 'verification') {
             if ($prov === 'thegreendome' && in_array($svc, [
+                'ipe_clearance', 'ipe',
+                'nin_validation', 'validation',
                 'nin_personalization', 'personalization',
                 'nin_personalization_2', 'personalization_2',
                 'nin_express_personalization', 'express_personalization', 'expresspersonalization',
-                'ipe_clearance', 'ipe',
-                'nin_validation', 'validation',
             ], true)) {
                 return false;
             }
             return true;
         }
 
-        if (in_array($prov, ['thegreendome', 'veripine'], true)) {
-            return false;
-        }
-        if ($prov !== '2sureverify') {
+        if (in_array($prov, ['veripine', 'thegreendome'], true)) {
             return false;
         }
         if ($svc === 'bvn_retrieval' || str_contains($svc, 'retrieval')) {

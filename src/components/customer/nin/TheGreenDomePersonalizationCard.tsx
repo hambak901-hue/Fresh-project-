@@ -152,6 +152,8 @@ export interface ParsedTgdPersonalizationData {
   photoFilename: string;
   statusMessage: string | null;
   priceLabel: string | null;
+  slipType: string | null;
+  slipLabel: string | null;
   hasSlipData: boolean;
 }
 
@@ -245,6 +247,31 @@ export function extractTheGreenDomePersonalization(
     ? `₦${priceNum.toLocaleString('en-NG')}`
     : null;
 
+  const slipTypeRaw = (
+    cleanScalar((req as any).slip_type) ||
+    cleanScalar(fields.type) ||
+    cleanScalar(fields.slip_type) ||
+    cleanScalar(details.slip_type) ||
+    cleanScalar(details.type) ||
+    ''
+  ).toLowerCase();
+  const slipLabelMap: Record<string, string> = {
+    info: 'Information Slip',
+    standard: 'Standard Slip',
+    premium: 'Premium Slip',
+    ninstandard: 'Standard Slip',
+    ninregular: 'Regular Slip',
+    ninbasic: 'Basic Slip',
+    ninpremium: 'Premium Slip',
+    ninvnin: 'VNIN Slip',
+    ninspecial: 'Special Slip',
+  };
+  const slipType = req.express_slip?.slip_type || (slipLabelMap[slipTypeRaw] ? slipTypeRaw : null);
+  const slipLabel =
+    req.express_slip?.slip_label ||
+    cleanScalar((req as any).slip_label) ||
+    (slipType ? slipLabelMap[slipType.toLowerCase()] : null);
+
   const hasSlipData = Boolean(req.has_result_document || nin || name || dob || photoUrl);
 
   return {
@@ -262,6 +289,8 @@ export function extractTheGreenDomePersonalization(
     photoFilename,
     statusMessage,
     priceLabel,
+    slipType,
+    slipLabel,
     hasSlipData,
   };
 }
@@ -316,9 +345,11 @@ export interface TheGreenDomePersonalizationCardProps {
   req: AdditionalServiceRequest;
   isAdmin?: boolean;
   polling?: boolean;
+  retryingSlip?: boolean;
   downloading?: boolean;
   downloadingPhoto?: boolean;
   onPollRow?: (req: AdditionalServiceRequest) => void;
+  onRetrySlip?: (req: AdditionalServiceRequest) => void;
   onOpenDetail?: (req: AdditionalServiceRequest) => void;
   onDownloadSlip?: (req: AdditionalServiceRequest) => void;
   onDownloadPhoto?: (req: AdditionalServiceRequest) => void;
@@ -334,22 +365,29 @@ export const TheGreenDomePersonalizationCard: React.FC<TheGreenDomePersonalizati
   req,
   isAdmin = false,
   polling = false,
+  retryingSlip = false,
   downloading = false,
   downloadingPhoto = false,
   onPollRow,
+  onRetrySlip,
   onOpenDetail,
   onDownloadSlip,
   onDownloadPhoto,
 }) => {
   const data = extractTheGreenDomePersonalization(req);
   const canPoll = data.statusKey === 'in_progress' && Boolean(onPollRow);
+  const expressSlip = req.express_slip || null;
+  const canRetrySlip =
+    data.statusKey === 'successful' &&
+    Boolean(expressSlip?.can_retry_slip) &&
+    !req.has_result_document &&
+    Boolean(onRetrySlip);
   const showSlipDownload =
     data.statusKey === 'successful' &&
     Boolean(req.has_result_document) &&
     Boolean(onDownloadSlip);
   const showPhotoDownload =
     data.statusKey === 'successful' &&
-    !req.has_result_document &&
     Boolean(req.result_photo_document) &&
     Boolean(onDownloadPhoto);
   const showNoSlipNotice =
@@ -418,7 +456,7 @@ export const TheGreenDomePersonalizationCard: React.FC<TheGreenDomePersonalizati
         </div>
       </div>
 
-      {/* Tier Badge Row (matches TheGreenDome Express badge) */}
+      {/* Tier Badge Row (shows slip format ONLY for new Express orders with an express_slip chain record) */}
       <div className="flex items-center gap-2 flex-wrap">
         {data.isExpress ? (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-700 dark:bg-amber-500/15 dark:border-amber-500/30 dark:text-amber-300 text-xs font-semibold">
@@ -428,6 +466,11 @@ export const TheGreenDomePersonalizationCard: React.FC<TheGreenDomePersonalizati
         ) : (
           <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-teal-50 border border-teal-200 text-teal-700 dark:bg-teal-500/15 dark:border-teal-500/30 dark:text-teal-300 text-xs font-semibold">
             Personalization
+          </span>
+        )}
+        {expressSlip?.slip_label && (
+          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full bg-blue-50 border border-blue-200 text-blue-700 dark:bg-blue-500/15 dark:border-blue-500/30 dark:text-blue-300 text-xs font-semibold">
+            {expressSlip.slip_label}
           </span>
         )}
       </div>
@@ -476,32 +519,73 @@ export const TheGreenDomePersonalizationCard: React.FC<TheGreenDomePersonalizati
         </div>
       )}
 
-      {/* Original provider slip download button — shown ONLY when provider actually supplied a slip file */}
-      {showSlipDownload && (
-        <button
-          type="button"
-          onClick={() => onDownloadSlip && onDownloadSlip(req)}
-          disabled={downloading}
-          className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition shadow-sm"
-        >
-          {downloading ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <Download className="w-4 h-4" />
+      {/* Original provider slip download button — shown ONLY when provider actually issued a slip file */}
+      {(showSlipDownload || (showPhotoDownload && !showNoSlipNotice)) && (
+        <div className="space-y-2 pt-0.5">
+          {showSlipDownload && (
+            <button
+              type="button"
+              onClick={() => onDownloadSlip && onDownloadSlip(req)}
+              disabled={downloading}
+              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition shadow-sm"
+            >
+              {downloading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              <span>Download Provider Slip</span>
+            </button>
           )}
-          <span>Download Provider Slip</span>
-        </button>
+          {showPhotoDownload && !showNoSlipNotice && (
+            <button
+              type="button"
+              onClick={() => onDownloadPhoto && onDownloadPhoto(req)}
+              disabled={downloadingPhoto}
+              className="w-full py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/80 dark:hover:bg-slate-800 disabled:opacity-60 text-slate-700 dark:text-slate-200 text-xs font-semibold inline-flex items-center justify-center gap-2 transition"
+            >
+              {downloadingPhoto ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              <span>Download Provider Photo</span>
+            </button>
+          )}
+        </div>
       )}
 
-      {/* Honest limitation notice & direct portrait download when provider returned biodata/photo only (no PDF slip) */}
+      {/* Honest limitation notice, retry action for new Express orders, & direct portrait download */}
       {showNoSlipNotice && (
         <div className="space-y-2 pt-0.5">
-          <div className="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 rounded-xl px-3 py-2 leading-relaxed">
-            {req.document_status_message ||
-              (data.photoUrl
-                ? 'TheGreenDome returned verified biodata and passport photograph only — no downloadable PDF slip is issued for this service.'
-                : 'TheGreenDome returned verified biodata only — no downloadable PDF slip is issued for this service.')}
-          </div>
+          {expressSlip?.slip_status === 'failed_retryable' ? (
+            <div className="text-[11px] text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-xl px-3 py-2 leading-relaxed">
+              {expressSlip.last_error ||
+                'Your Express result is completed, but the official PDF slip could not be generated yet. You can safely retry without affecting your result.'}
+            </div>
+          ) : (
+            <div className="text-[11px] text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 rounded-xl px-3 py-2 leading-relaxed">
+              {req.document_status_message ||
+                (data.photoUrl
+                  ? 'This provider returns verified biodata and passport photograph only — no downloadable PDF slip is issued by this provider.'
+                  : 'This provider returns verified biodata only — no downloadable PDF slip is issued by this provider.')}
+            </div>
+          )}
+          {canRetrySlip && (
+            <button
+              type="button"
+              onClick={() => onRetrySlip && onRetrySlip(req)}
+              disabled={retryingSlip}
+              className="w-full py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition shadow-sm"
+            >
+              {retryingSlip ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              <span>{retryingSlip ? 'Generating Official Slip...' : `Retry Official Slip (${expressSlip?.slip_label || 'PDF'})`}</span>
+            </button>
+          )}
           {showPhotoDownload && (
             <button
               type="button"

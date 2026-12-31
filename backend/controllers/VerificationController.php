@@ -28,6 +28,7 @@ use HambakTech\Services\StatusNormalizationService;
 use HambakTech\Services\ProviderCostExtractor;
 use HambakTech\Services\ProviderResponseSanitizer;
 use HambakTech\Services\IdentityNormalizationService;
+use HambakTech\Services\ServiceVisibilityService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Verification\VeripineAdapter;
 use HambakTech\Adapters\Verification\TheGreenDomeAdapter;
@@ -1130,6 +1131,24 @@ class VerificationController
 
         $visibleRows = [];
         foreach ($rows as $r) {
+            $rawCatCode = (string)($r['category_code'] ?? '');
+            $effDomain = match (strtolower(trim($rawCatCode))) {
+                'additional_services' => 'additional_services',
+                'nin_modification', 'bvn_modification' => 'modification',
+                'enrolment' => 'enrolment',
+                'telecom' => 'telecom',
+                default => 'verification',
+            };
+            $visCheck = ServiceVisibilityService::isAllowed(
+                $this->db,
+                $user,
+                $effDomain,
+                [$rawCatCode, $r['category_name'] ?? null],
+                (string)$r['key']
+            );
+            if (empty($visCheck['allowed'])) {
+                continue;
+            }
             if (!$isAdmin && !$isOpsMode && $availabilitySvc !== null) {
                 $av = $availabilitySvc->evaluate([
                     'service_domain' => 'verification',
@@ -1336,6 +1355,7 @@ class VerificationController
         if (in_array(strtolower($serviceKey), $unverifiedKeys, true)) {
             Response::error('This service is not currently available. Please check back later or contact support for alternatives.', 422);
         }
+        ServiceVisibilityService::assertAllowedOrForbidden($this->db, $user, 'verification', null, $serviceKey);
 
         $isBvnInputKey = str_starts_with(strtolower($serviceKey), 'bvn_') || str_contains(strtolower($serviceKey), 'bvn');
         $slipTemplateId = trim((string)($allInputs['slip_template_id'] ?? $request->input('slip_template_id', '')));
@@ -3531,6 +3551,10 @@ class VerificationController
                             $pCost > 0 ? (float)$pCost : null,
                             (string)$record['id']
                         );
+                    } catch (Throwable) {
+                    }
+                    try {
+                        \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('verification_records', (string)$record['id']);
                     } catch (Throwable) {
                     }
 

@@ -207,24 +207,83 @@ const DEFAULT_2SV_CATEGORY_META: Record<
       { value: 'photo_error', label: 'Photograph Error' },
     ],
   },
+  nin_personalization: {
+    key: 'type',
+    label: 'Personalisation Slip Type',
+    help_text: 'Choose the output slip format returned directly by the provider (default: Standard Slip).',
+    options: [
+      { value: 'standard', label: 'Standard Slip' },
+      { value: 'info', label: 'Information Slip' },
+      { value: 'premium', label: 'Premium Slip' },
+    ],
+  },
+  personalization: {
+    key: 'type',
+    label: 'Personalisation Slip Type',
+    help_text: 'Choose the output slip format returned directly by the provider (default: Standard Slip).',
+    options: [
+      { value: 'standard', label: 'Standard Slip' },
+      { value: 'info', label: 'Information Slip' },
+      { value: 'premium', label: 'Premium Slip' },
+    ],
+  },
   nin_personalization_2: {
     key: 'type',
     label: 'Personalisation Slip Type',
-    help_text: 'Choose the output slip format returned once personalisation succeeds.',
+    help_text: 'Choose the output slip format returned directly by the provider (default: Standard Slip).',
     options: [
-      { value: 'info', label: 'Information Slip' },
       { value: 'standard', label: 'Standard Slip' },
+      { value: 'info', label: 'Information Slip' },
       { value: 'premium', label: 'Premium Slip' },
     ],
   },
   personalization_2: {
     key: 'type',
     label: 'Personalisation Slip Type',
-    help_text: 'Choose the output slip format returned once personalisation succeeds.',
+    help_text: 'Choose the output slip format returned directly by the provider (default: Standard Slip).',
     options: [
-      { value: 'info', label: 'Information Slip' },
       { value: 'standard', label: 'Standard Slip' },
+      { value: 'info', label: 'Information Slip' },
       { value: 'premium', label: 'Premium Slip' },
+    ],
+  },
+  nin_express_personalization: {
+    key: 'type',
+    label: 'Official NIN Slip Format',
+    help_text: 'Express personalisation runs on TheGreenDome, then generates your genuine original PDF slip via 2SureVerify (default: Standard Slip).',
+    options: [
+      { value: 'ninStandard', label: 'Standard Slip' },
+      { value: 'ninRegular', label: 'Regular Slip' },
+      { value: 'ninBasic', label: 'Basic Slip' },
+      { value: 'ninPremium', label: 'Premium Slip' },
+      { value: 'ninVnin', label: 'VNIN Slip' },
+      { value: 'ninSpecial', label: 'Special Slip' },
+    ],
+  },
+  express_personalization: {
+    key: 'type',
+    label: 'Official NIN Slip Format',
+    help_text: 'Express personalisation runs on TheGreenDome, then generates your genuine original PDF slip via 2SureVerify (default: Standard Slip).',
+    options: [
+      { value: 'ninStandard', label: 'Standard Slip' },
+      { value: 'ninRegular', label: 'Regular Slip' },
+      { value: 'ninBasic', label: 'Basic Slip' },
+      { value: 'ninPremium', label: 'Premium Slip' },
+      { value: 'ninVnin', label: 'VNIN Slip' },
+      { value: 'ninSpecial', label: 'Special Slip' },
+    ],
+  },
+  expresspersonalization: {
+    key: 'type',
+    label: 'Official NIN Slip Format',
+    help_text: 'Express personalisation runs on TheGreenDome, then generates your genuine original PDF slip via 2SureVerify (default: Standard Slip).',
+    options: [
+      { value: 'ninStandard', label: 'Standard Slip' },
+      { value: 'ninRegular', label: 'Regular Slip' },
+      { value: 'ninBasic', label: 'Basic Slip' },
+      { value: 'ninPremium', label: 'Premium Slip' },
+      { value: 'ninVnin', label: 'VNIN Slip' },
+      { value: 'ninSpecial', label: 'Special Slip' },
     ],
   },
   modification_clearance: {
@@ -301,6 +360,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [pollingId, setPollingId] = useState<string | null>(null);
+  const [retryingSlipId, setRetryingSlipId] = useState<string | null>(null);
   const [batchPolling, setBatchPolling] = useState(false);
 
   // IPE Clearance Manual Check state (owner/admin scoped, non-billable live check)
@@ -413,12 +473,11 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
   }, [services, scopedKeys]);
 
   const selectedService = useMemo(() => {
-    if (isDedicatedMode && visibleCatalogServices.length === 0) {
+    if (visibleCatalogServices.length === 0) {
       return null;
     }
-    const pool = visibleCatalogServices.length > 0 ? visibleCatalogServices : services;
-    return pool.find(s => s.service_key === selectedKey) || pool[0] || null;
-  }, [isDedicatedMode, visibleCatalogServices, services, selectedKey]);
+    return visibleCatalogServices.find(s => s.service_key === selectedKey) || visibleCatalogServices[0] || null;
+  }, [visibleCatalogServices, selectedKey]);
 
   const getAddProviderOption = (srv: AdditionalServiceCatalogItem | null | undefined) => {
     if (!isAdminOps || !srv) return null;
@@ -448,7 +507,16 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
     selectedService && ['ipe_clearance', 'nin_validation'].includes(selectedService.service_key)
   );
   const isSlipTierService = Boolean(
-    selectedService && ['nin_personalization_2', 'personalization_2'].includes(selectedService.service_key)
+    selectedService &&
+      [
+        'nin_personalization',
+        'personalization',
+        'nin_personalization_2',
+        'personalization_2',
+        'nin_express_personalization',
+        'express_personalization',
+        'expresspersonalization',
+      ].includes(selectedService.service_key)
   );
 
   const supportsSubtypes = useMemo(() => {
@@ -465,6 +533,12 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
         Boolean(DEFAULT_2SV_CATEGORY_META[selectedService.service_key])
       );
     }
+    if (isSlipTierService) {
+      if (selectedService.supports_slip_type !== undefined) {
+        return Boolean(selectedService.supports_slip_type);
+      }
+      return effectiveProviderIdLower === '2sureverify';
+    }
     if (selectedService.supports_subtypes !== undefined) {
       return Boolean(selectedService.supports_subtypes);
     }
@@ -472,20 +546,27 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
       String(selectedService.provider_id || '').toLowerCase() === '2sureverify' &&
       Boolean(DEFAULT_2SV_CATEGORY_META[selectedService.service_key])
     );
-  }, [selectedService, isAdminOps, selectedProviderOption]);
+  }, [selectedService, isSlipTierService, isAdminOps, selectedProviderOption, effectiveProviderIdLower]);
 
   const supportsSlipType = useMemo(() => {
     if (!isSlipTierService) return false;
+    const isExpressSvc = Boolean(
+      selectedService &&
+        ['nin_express_personalization', 'express_personalization', 'expresspersonalization'].includes(
+          selectedService.service_key
+        )
+    );
     if (isAdminOps && selectedProviderOption?.supports_subtypes !== undefined) {
       return Boolean(selectedProviderOption.supports_subtypes);
     }
     if (!isAdminOps && selectedService?.supports_slip_type !== undefined) {
       return Boolean(selectedService.supports_slip_type);
     }
+    if (effectiveProviderIdLower === 'thegreendome' && !isExpressSvc) return false;
     if (!isAdminOps && selectedService?.supports_subtypes !== undefined) {
       return Boolean(selectedService.supports_subtypes);
     }
-    return effectiveProviderIdLower !== 'thegreendome';
+    return effectiveProviderIdLower === '2sureverify' || isExpressSvc;
   }, [isSlipTierService, isAdminOps, selectedProviderOption, selectedService, effectiveProviderIdLower]);
 
   const activeSubtypeOptions = useMemo<
@@ -950,8 +1031,8 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
           ...(selectedService.service_key === 'ipe_clearance' && supportsSubtypes
             ? { sub_type: cleanFields.sub_type || 'normal' }
             : {}),
-          ...(['nin_personalization_2', 'personalization_2'].includes(selectedService.service_key) && supportsSlipType
-            ? { type: cleanFields.type || 'info' }
+          ...(isSlipTierService && supportsSlipType
+            ? { type: cleanFields.type || selectedService.default_slip_type || 'standard' }
             : {}),
           ...(isAdminOps && selectedProviderId ? { provider_id: selectedProviderId } : {}),
           consent: consentChecked,
@@ -1085,6 +1166,34 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
       setError(e?.message || 'Unable to poll live status right now.');
     } finally {
       setPollingId(null);
+    }
+  };
+
+  const handleRetryExpressSlip = async (req: AdditionalServiceRequest) => {
+    setRetryingSlipId(req.id);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const res = await api.retryExpressSlip(req.id);
+      if (res.request) {
+        setRequests(prev => prev.map(r => (r.id === res.request.id ? res.request : r)));
+        if (detailReq?.id === res.request.id) {
+          setDetailReq(res.request);
+        }
+        if (trackingMatchedReq?.id === res.request.id) {
+          setTrackingMatchedReq(res.request);
+        }
+      }
+      if (res.slip_result?.ok) {
+        setSuccessMsg(res.message || 'Official provider slip generated successfully.');
+      } else {
+        setError(res.message || res.slip_result?.error || 'Could not generate official provider slip right now.');
+      }
+      if (onRequestUpdated) onRequestUpdated();
+    } catch (e: any) {
+      setError(e?.message || 'Unable to retry official slip generation right now.');
+    } finally {
+      setRetryingSlipId(null);
     }
   };
 
@@ -1375,7 +1484,25 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
 
   return (
     <div className="space-y-6">
-      {isValidationWorkspace && selectedService ? (
+      {!loadingCatalog && visibleCatalogServices.length === 0 ? (
+        <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-3 shadow-sm">
+          <div className="text-sm font-bold text-slate-900 dark:text-white">
+            This service is currently unavailable for your account
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+            Access has been restricted or disabled by administration. Contact the Superadmin if you require access.
+          </p>
+          {onBackToHub && (
+            <button
+              type="button"
+              onClick={onBackToHub}
+              className="inline-flex items-center px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition"
+            >
+              Back to Available Services
+            </button>
+          )}
+        </div>
+      ) : isValidationWorkspace && selectedService ? (
         <NinValidationWorkspace
           service={selectedService}
           visibleCatalogServices={visibleCatalogServices}
@@ -1458,13 +1585,17 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                     : selectedService.service_key === 'ipe_clearance'
                     ? 'Enter one or multiple NIMC Tracking IDs (up to 100, separated by commas or newlines) to run IPE clearance and recover cleared identity records.'
                     : selectedService.service_key.includes('personalization')
-                    ? selectedService.supports_pdf_slip === false || effectiveProviderIdLower === 'thegreendome'
+                    ? selectedService.supports_pdf_slip === false
                       ? `Choose your preferred Personalisation option (${visibleCatalogServices
                           .map(s => `${s.name}: ₦${getEffectiveAdditionalCharge(s).toLocaleString('en-NG')}`)
-                          .join(' · ')}) and enter one or multiple Tracking IDs (up to 100). Note: returns personalisation details only (no downloadable PDF slip).`
-                      : `Choose your preferred Personalisation processing tier (${visibleCatalogServices
+                          .join(' · ')}) and enter one or multiple Tracking IDs (up to 100). This provider uses one fixed report format (verified biodata and portrait photo — no selectable slip types or PDF slip).`
+                      : ['nin_express_personalization', 'express_personalization', 'expresspersonalization'].includes(selectedService.service_key)
+                      ? `Express Personalisation (${visibleCatalogServices
                           .map(s => `${s.name}: ₦${getEffectiveAdditionalCharge(s).toLocaleString('en-NG')}`)
-                          .join(' · ')}) and enter one or multiple Tracking IDs (up to 100).`
+                          .join(' · ')}) completes on TheGreenDome and generates your genuine original PDF slip via 2SureVerify. Choose Standard Slip (default), Regular, Basic, Premium, VNIN, or Special Slip.`
+                      : `Choose your preferred Personalisation tier (${visibleCatalogServices
+                          .map(s => `${s.name}: ₦${getEffectiveAdditionalCharge(s).toLocaleString('en-NG')}`)
+                          .join(' · ')}), select the provider slip format (Standard Slip default, Information Slip, or Premium Slip), and enter one or multiple Tracking IDs (up to 100).`
                     : selectedService.description || 'Complete every required field carefully before authorizing your request.'
                 }
                 exampleLabel={selectedService.service_key.includes('ipe') || selectedService.service_key.includes('personalization') ? 'Tracking ID Format' : 'Service Turnaround'}
@@ -1633,6 +1764,16 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                             );
                           })}
                         </select>
+                        {selectedProviderOption && selectedProviderOption.slip_addon_applied && Number(selectedProviderOption.slip_addon_cost || 0) > 0 && (
+                          <div className="p-2.5 rounded-xl bg-blue-50 dark:bg-blue-500/10 border border-blue-200 dark:border-blue-500/30 text-[11px] text-blue-900 dark:text-blue-200 flex items-center justify-between gap-2 flex-wrap">
+                            <span>
+                              Provider Breakdown: <strong>TheGreenDome Express</strong> ₦{Number(selectedProviderOption.base_provider_cost || 295).toLocaleString('en-NG', { minimumFractionDigits: 2 })} + <strong>2SureVerify Slip</strong> ₦{Number(selectedProviderOption.slip_addon_cost || 85).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                            </span>
+                            <span className="font-mono font-bold tabular-nums">
+                              Total: ₦{Number(selectedProviderOption.total_charge ?? selectedProviderOption.price ?? 380).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                            </span>
+                          </div>
+                        )}
                         {selectedProviderOption && (selectedProviderOption.selectable === false || selectedProviderOption.executable === false) && (
                           <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
                             {selectedProviderOption.reason_detail || selectedProviderOption.unavailable_reason || 'This service option is currently unavailable.'}
@@ -2277,9 +2418,11 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                   req={trackingMatchedReq}
                   isAdmin={isAdminOps}
                   polling={pollingId === trackingMatchedReq.id}
+                  retryingSlip={retryingSlipId === trackingMatchedReq.id}
                   downloading={downloadingId === `${trackingMatchedReq.id}_primary`}
                   downloadingPhoto={downloadingId === `${trackingMatchedReq.id}_photo`}
                   onPollRow={r => void handlePollStatus(r)}
+                  onRetrySlip={r => void handleRetryExpressSlip(r)}
                   onOpenDetail={r => {
                     setDetailReq(r);
                     setInfoNote('');
@@ -2439,9 +2582,11 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                       req={req}
                       isAdmin={isAdminOps}
                       polling={pollingId === req.id}
+                      retryingSlip={retryingSlipId === req.id}
                       downloading={downloadingId === `${req.id}_primary`}
                       downloadingPhoto={downloadingId === `${req.id}_photo`}
                       onPollRow={r => void handlePollStatus(r)}
+                      onRetrySlip={r => void handleRetryExpressSlip(r)}
                       onOpenDetail={r => {
                         setDetailReq(r);
                         setInfoNote('');
@@ -2715,9 +2860,11 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                 req={detailReq}
                 isAdmin={isAdminOps}
                 polling={pollingId === detailReq.id}
+                retryingSlip={retryingSlipId === detailReq.id}
                 downloading={downloadingId === `${detailReq.id}_primary`}
                 downloadingPhoto={downloadingId === `${detailReq.id}_photo`}
                 onPollRow={r => void handlePollStatus(r)}
+                onRetrySlip={r => void handleRetryExpressSlip(r)}
                 onDownloadSlip={r => void handleDownloadPdf(r)}
                 onDownloadPhoto={r => r.result_photo_document && void handleDownloadPdf(r, r.result_photo_document, 'photo')}
               />

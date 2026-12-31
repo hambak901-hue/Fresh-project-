@@ -32,6 +32,9 @@ use HambakTech\Services\ProviderCostExtractor;
 use HambakTech\Services\ProviderResponseSanitizer;
 use HambakTech\Services\AdminAuditService;
 use HambakTech\Services\AdminOpsWalletService;
+use HambakTech\Services\ExpressSlipChainService;
+use HambakTech\Services\ProviderRevenueAllocationService;
+use HambakTech\Services\ServiceVisibilityService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Verification\TheGreenDomeAdapter;
 
@@ -215,10 +218,11 @@ class AdditionalServicesController
                 ['key' => 'modification', 'label' => 'Modification IPE', 'description' => 'Clear IPE stuck after a NIN modification submission.'],
             ];
         }
-        if (in_array($sk, ['nin_personalization_2', 'personalization_2'], true)) {
+        if (in_array($sk, ['nin_personalization', 'personalization', 'nin_personalization_2', 'personalization_2'], true)) {
+            // Live 2SureVerify /api_docs.php (/api/v1/personalization_2.php): standard (HAMBAK default), info, premium
             return [
-                ['key' => 'info', 'label' => 'Information Slip', 'description' => 'Standard NIMC information slip layout (default).'],
-                ['key' => 'standard', 'label' => 'Standard Slip', 'description' => 'Standard printable NIMC slip format.'],
+                ['key' => 'standard', 'label' => 'Standard Slip', 'description' => 'Standard printable NIMC slip format (default).'],
+                ['key' => 'info', 'label' => 'Information Slip', 'description' => 'NIMC information slip layout.'],
                 ['key' => 'premium', 'label' => 'Premium Slip', 'description' => 'Premium improved NIN card slip format.'],
             ];
         }
@@ -261,12 +265,21 @@ class AdditionalServicesController
                 'help_text' => 'Select the specific NIMC validation channel required.',
                 'provider_only_2sv' => true,
             ],
-            in_array($sk, ['nin_personalization_2', 'personalization_2'], true) => [
+            in_array($sk, ['nin_express_personalization', 'express_personalization', 'expresspersonalization'], true) => [
+                'key' => 'type',
+                'label' => 'Official NIN Slip Format',
+                'required' => true,
+                'help_text' => 'Express personalisation runs on TheGreenDome, then generates your genuine original PDF slip via 2SureVerify (default: Standard Slip).',
+                'provider_only_2sv' => false,
+                'strip_for_thegreendome' => false,
+                'is_express_chain' => true,
+            ],
+            in_array($sk, ['nin_personalization', 'personalization', 'nin_personalization_2', 'personalization_2'], true) => [
                 'key' => 'type',
                 'label' => 'Personalisation Slip Type',
                 'required' => true,
-                'help_text' => 'Choose the output slip format returned once personalisation succeeds.',
-                'provider_only_2sv' => false,
+                'help_text' => 'Choose the output slip format returned directly by 2SureVerify once personalisation succeeds (default: Standard Slip).',
+                'provider_only_2sv' => true,
                 'strip_for_thegreendome' => true,
             ],
             $sk === 'modification_clearance' => [
@@ -306,17 +319,47 @@ class AdditionalServicesController
             'validation',
             'ipe_clearance',
             'ipe',
+            'nin_personalization',
+            'personalization',
             'nin_personalization_2',
             'personalization_2',
             'modification_clearance',
             'nin_delinking',
             'delinking',
         ], true);
-        $isProviderSpecificSubtype = in_array($sk, ['nin_validation', 'validation', 'ipe_clearance', 'ipe'], true);
-        $supportsSubtypes = ($mode !== 'internal_manual' && $pid === '2sureverify' && $is2svSubtypeService);
+        $isProviderSpecificSubtype = in_array($sk, [
+            'nin_validation',
+            'validation',
+            'ipe_clearance',
+            'ipe',
+            'nin_personalization',
+            'personalization',
+            'nin_personalization_2',
+            'personalization_2',
+            'nin_express_personalization',
+            'express_personalization',
+            'expresspersonalization',
+        ], true);
+        $isTgdExpressChain = ($mode !== 'internal_manual' && $pid === 'thegreendome' && ExpressSlipChainService::isExpressServiceKey($sk));
+        $supportsSubtypes = ($mode !== 'internal_manual' && $pid === '2sureverify' && $is2svSubtypeService) || $isTgdExpressChain;
 
         $subtypeOptions = [];
-        if ($supportsSubtypes) {
+        if ($isTgdExpressChain) {
+            foreach (ExpressSlipChainService::getSlipOptions() as $st) {
+                $opt = [
+                    'key' => $st['key'],
+                    'label' => $st['label'],
+                    'description' => $st['description'],
+                    'price' => $sellingPrice,
+                ];
+                if ($isAdmin) {
+                    $opt['base_provider_cost'] = $wholesalePrice;
+                    $opt['slip_addon_cost'] = ExpressSlipChainService::SLIP_COST;
+                    $opt['wholesale_cost'] = round($wholesalePrice + ExpressSlipChainService::SLIP_COST, 2);
+                }
+                $subtypeOptions[] = $opt;
+            }
+        } elseif ($supportsSubtypes) {
             foreach (self::getTwoSureVerifySubtypes($sk) as $st) {
                 $opt = [
                     'key' => $st['key'],
@@ -462,14 +505,17 @@ class AdditionalServicesController
             $isAdmin
         );
 
-        $isTgdPersonalization = ($providerId === 'thegreendome' && in_array($serviceKey, [
+        $isPersonalizationService = in_array(strtolower(trim($serviceKey)), [
             'nin_personalization',
             'personalization',
             'nin_personalization_2',
             'personalization_2',
             'nin_express_personalization',
             'express_personalization',
-        ], true));
+            'expresspersonalization',
+        ], true);
+        $isTgdPersonalization = ($providerId === 'thegreendome' && $isPersonalizationService);
+        $isExpressSlipChain = ($isTgdPersonalization && ExpressSlipChainService::isExpressServiceKey($serviceKey));
         $noRecordCharge = 0.0;
         if ($fulfilmentMode !== 'internal_manual' && $providerId !== '' && $providerId !== 'hambak_manual') {
             try {
@@ -483,7 +529,7 @@ class AdditionalServicesController
             } catch (Throwable) {
             }
         }
-        $categoryLabel = in_array($serviceKey, ['nin_personalization', 'personalization', 'nin_personalization_2', 'personalization_2', 'nin_express_personalization', 'express_personalization'], true)
+        $categoryLabel = $isPersonalizationService
             ? 'NIN Personalisation'
             : (in_array($serviceKey, ['ipe_clearance', 'ipe', 'modification_clearance'], true)
                 ? 'Clearance & IPE'
@@ -499,12 +545,12 @@ class AdditionalServicesController
             'category_label' => $categoryLabel,
             'identity_type' => 'ADDITIONAL',
             'name' => (string)($row['name'] ?? ''),
-            'description' => ($providerId === 'thegreendome' && in_array($serviceKey, ['nin_express_personalization', 'express_personalization'], true))
-                ? 'Fast-track NIN personalisation using your NIMC enrolment Tracking ID via TheGreenDome (no slip-tier or downloadable PDF slip). Note: Strictly non-refundable once submitted.'
-                : (($providerId === 'thegreendome' && in_array($serviceKey, ['nin_personalization_2', 'personalization_2'], true))
-                    ? 'Retrieve NIN personalisation details using your NIMC enrolment Tracking ID via TheGreenDome (no slip-tier or downloadable PDF slip). Note: Non-refundable once submitted.'
-                    : (($providerId === 'thegreendome' && in_array($serviceKey, ['nin_personalization', 'personalization'], true))
-                        ? 'Retrieve NIN personalisation details using your NIMC enrolment Tracking ID via TheGreenDome (no downloadable PDF slip). Note: Non-refundable once submitted.'
+            'description' => $isExpressSlipChain
+                ? 'Fast-track NIN personalisation processed on TheGreenDome, with your genuine original PDF slip generated via 2SureVerify upon completion. Select Standard Slip (default), Regular, Basic, Premium, VNIN, or Special Slip. Note: Strictly non-refundable once submitted.'
+                : ($isTgdPersonalization
+                    ? 'Retrieve NIN personalisation details using your NIMC enrolment Tracking ID. This provider returns a single response format (verified biodata and portrait photo — no selectable slip tiers or PDF slip). Note: Non-refundable once submitted.'
+                    : ($isPersonalizationService
+                        ? 'Retrieve NIN personalisation details and the original PDF slip directly from the provider. Select Standard Slip (default), Information Slip, or Premium Slip. Note: Non-refundable once submitted.'
                         : (string)($row['description'] ?? ''))),
             'selling_price' => $selling,
             'price' => $selling,
@@ -519,8 +565,11 @@ class AdditionalServicesController
             'estimated_turnaround' => (string)(!empty($row['estimated_turnaround']) ? $row['estimated_turnaround'] : '24 – 72 Hours'),
             'supported_notes' => (string)($row['supported_notes'] ?? ''),
             'supports_subtypes' => $schemaAdapted['supports_subtypes'],
-            'supports_slip_type' => (in_array($serviceKey, ['nin_personalization_2', 'personalization_2'], true) && $providerId !== 'thegreendome' && !empty($schemaAdapted['supports_subtypes'])),
-            'supports_pdf_slip' => !$isTgdPersonalization,
+            'supports_slip_type' => ($isExpressSlipChain || ($isPersonalizationService && $providerId === '2sureverify' && !empty($schemaAdapted['supports_subtypes']))),
+            'default_slip_type' => $isExpressSlipChain
+                ? ExpressSlipChainService::DEFAULT_SLIP_TYPE
+                : (($isPersonalizationService && $providerId === '2sureverify') ? 'standard' : null),
+            'supports_pdf_slip' => $isExpressSlipChain || !$isTgdPersonalization,
             'tracking_id_min_length' => $providerId === 'thegreendome' ? 5 : 1,
             'tracking_id_max_length' => $providerId === 'thegreendome' ? 60 : 20,
             'subtype_options' => $schemaAdapted['subtype_options'],
@@ -529,6 +578,12 @@ class AdditionalServicesController
             'form_schema' => $schemaAdapted['form_schema'],
             'updated_at' => $row['updated_at'] ?? null,
         ];
+        if ($isAdmin && $isExpressSlipChain) {
+            $formatted['slip_addon_applied'] = true;
+            $formatted['slip_addon_cost'] = ExpressSlipChainService::SLIP_COST;
+            $formatted['slip_addon_provider_id'] = ExpressSlipChainService::SLIP_PROVIDER_ID;
+            $formatted['slip_addon_endpoint'] = ExpressSlipChainService::SLIP_ENDPOINT;
+        }
 
         if ($isAdmin) {
             $formatted['provider_id'] = (string)($row['provider_id'] ?? '2sureverify');
@@ -724,6 +779,24 @@ class AdditionalServicesController
         $reportLayout = ($rowProviderLower === 'thegreendome' && $isPersonalizationKey)
             ? 'thegreendome_personalization'
             : null;
+        $slipTypeRaw = strtolower(trim((string)($fields['type'] ?? $fields['slip_type'] ?? '')));
+        $slipLabelMap = [
+            'standard' => 'Standard Slip',
+            'info' => 'Information Slip',
+            'premium' => 'Premium Slip',
+        ];
+        // TheGreenDome standard personalization has one fixed format.
+        // NEW Express orders chained with 2SureVerify nin_v1.php store an express_slip_fulfilments row.
+        $expressSlip = ($isExpressReport && $rowProviderLower === 'thegreendome')
+            ? ExpressSlipChainService::getSlipStatusForOrder($this->db, (string)($row['id'] ?? ''))
+            : null;
+        if ($expressSlip !== null) {
+            $slipTypeClean = (string)$expressSlip['slip_type'];
+            $slipLabelClean = (string)$expressSlip['slip_label'];
+        } else {
+            $slipTypeClean = ($isPersonalizationKey && $rowProviderLower !== 'thegreendome' && isset($slipLabelMap[$slipTypeRaw])) ? $slipTypeRaw : null;
+            $slipLabelClean = $slipTypeClean !== null ? $slipLabelMap[$slipTypeClean] : null;
+        }
 
         $item = array_merge([
             'id' => (string)($row['id'] ?? ''),
@@ -734,6 +807,9 @@ class AdditionalServicesController
             'service_name' => (string)($row['service_name'] ?? ''),
             'report_layout' => $reportLayout,
             'is_express_report' => $isExpressReport,
+            'slip_type' => $slipTypeClean,
+            'slip_label' => $slipLabelClean,
+            'express_slip' => $expressSlip,
             'masked_identifier' => (string)($row['masked_identifier'] ?? ''),
             'submitted_fields' => $fields,
             'supporting_documents' => $docs,
@@ -1098,6 +1174,9 @@ class AdditionalServicesController
             $services[] = $this->formatServiceRow($row, $isAdmin);
         }
 
+        ServiceVisibilityService::sendNoCacheHeaders();
+        $services = ServiceVisibilityService::filterServicesForUser($this->db, $user, 'additional_services', $services);
+
         Response::success([
             'services' => $services,
             'count' => count($services),
@@ -1353,6 +1432,24 @@ class AdditionalServicesController
         if (empty($serviceRow['is_active'])) {
             Response::error('This service is currently paused by administration.', 503);
         }
+        ServiceVisibilityService::assertAllowedOrForbidden(
+            $this->db,
+            $user,
+            'additional_services',
+            (string)($serviceRow['category_code'] ?? 'additional_services'),
+            $serviceKey
+        );
+        $requestedOptKey = trim((string)($body['type'] ?? ($body['slip_type'] ?? ($body['fields']['type'] ?? ($body['fields']['slip_type'] ?? '')))));
+        if ($requestedOptKey !== '') {
+            ServiceVisibilityService::assertAllowedOrForbidden(
+                $this->db,
+                $user,
+                'additional_services',
+                (string)($serviceRow['category_code'] ?? 'additional_services'),
+                $serviceKey,
+                $requestedOptKey
+            );
+        }
 
         // Field validation BEFORE wallet debit
         $rawFields = is_array($body['fields'] ?? null) ? $body['fields'] : $body;
@@ -1444,6 +1541,32 @@ class AdditionalServicesController
                     }
                 }
                 $submittedFields[$fk] = $val;
+            }
+        }
+
+        // Normalize & persist selected slip type strictly for providers that support it (2SureVerify only; default: standard)
+        if (in_array(strtolower(trim($serviceKey)), [
+            'nin_personalization',
+            'personalization',
+            'nin_personalization_2',
+            'personalization_2',
+            'nin_express_personalization',
+            'express_personalization',
+            'expresspersonalization',
+        ], true)) {
+            if ($effectiveSubmitProvider === '2sureverify') {
+                $chosenSlipType = strtolower(trim((string)($submittedFields['type'] ?? $rawFields['type'] ?? $rawFields['slip_type'] ?? 'standard')));
+                if ($chosenSlipType === '') {
+                    $chosenSlipType = 'standard';
+                }
+                if (!in_array($chosenSlipType, ['standard', 'info', 'premium'], true)) {
+                    Response::error('Invalid personalisation slip type selected. Choose Standard, Information, or Premium.', 422);
+                }
+                $submittedFields['type'] = $chosenSlipType;
+                $submittedFields['slip_type'] = $chosenSlipType;
+            } else {
+                // TheGreenDome only has a single fixed response format — never attach a fake slip_type
+                unset($submittedFields['type'], $submittedFields['slip_type']);
             }
         }
 
@@ -1837,6 +1960,11 @@ class AdditionalServicesController
                 ],
             ]);
 
+            try {
+                \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('modification_requests', (string)$requestId);
+            } catch (Throwable) {
+            }
+
             $this->notifyCustomer(
                 (string)$user['id'],
                 "{$serviceRow['name']} Queued",
@@ -2039,10 +2167,24 @@ class AdditionalServicesController
                 ]
             );
 
+            if ($providerId === 'thegreendome' && ExpressSlipChainService::isExpressServiceKey($serviceKey)) {
+                $initOrderRow = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $requestId]);
+                if ($initOrderRow) {
+                    $selectedExpressSlip = ExpressSlipChainService::normalizeSlipType(
+                        (string)($submittedFields['type'] ?? $submittedFields['slip_type'] ?? $rawFields['type'] ?? $rawFields['slip_type'] ?? ExpressSlipChainService::DEFAULT_SLIP_TYPE)
+                    );
+                    $execCtx = \HambakTech\Services\AdminOpsContext::isActive() ? 'ADMIN_INTERNAL' : 'CUSTOMER';
+                    ExpressSlipChainService::registerPendingOrder($this->db, $initOrderRow, $selectedExpressSlip, $execCtx);
+                }
+            }
+
             if ($newStatus === 'completed') {
                 $freshForDoc = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $requestId]);
                 if ($freshForDoc) {
                     ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $providerRes, $adapter->getAuthHeaders());
+                    if ($providerId === 'thegreendome' && ExpressSlipChainService::isExpressServiceKey($serviceKey)) {
+                        ExpressSlipChainService::fulfilAfterPrimaryCompletion($this->db, $freshForDoc, $providerRes, false);
+                    }
                 }
             }
 
@@ -2075,6 +2217,11 @@ class AdditionalServicesController
                     'fulfilment_mode' => $orderMeta['fulfilment_mode'],
                 ],
             ]);
+
+            try {
+                \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('modification_requests', (string)$requestId);
+            } catch (Throwable) {
+            }
 
             $savedRow = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $requestId]);
 
@@ -2484,6 +2631,9 @@ class AdditionalServicesController
                     'id' => $row['id'],
                 ]
             );
+            if ($newStatus === 'refunded' || $newStatus === 'failed') {
+                ExpressSlipChainService::cancelOnPrimaryFailure($this->db, (string)$row['id'], $postRem);
+            }
         } elseif (!$isTerminal) {
             $effectiveRemarks = $remarks;
             if ($effectiveRemarks === '' && $existingRemIsInternal) {
@@ -2529,6 +2679,9 @@ class AdditionalServicesController
         if ($newStatus === 'completed' || $prevStatus === 'completed' || $this->hasSubstantiveProviderResult($res) || $hasPhotoCandidate) {
             $freshForDoc = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $row['id']]) ?: $row;
             ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $res, $adapter->getAuthHeaders());
+            if ($newStatus === 'completed' && strtolower(trim((string)($freshForDoc['provider_id'] ?? ''))) === 'thegreendome' && ExpressSlipChainService::isExpressServiceKey((string)($freshForDoc['service_key'] ?? ''))) {
+                ExpressSlipChainService::fulfilAfterPrimaryCompletion($this->db, $freshForDoc, $res, false);
+            }
         }
 
         $updatedRow = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $row['id']]) ?: $row;
@@ -2585,6 +2738,10 @@ class AdditionalServicesController
                 if (!empty($row['payment_reference'])) {
                     (new AdminOpsWalletService($this->db))->syncParentStatusForReference((string)$row['payment_reference']);
                 }
+            } catch (Throwable) {
+            }
+            try {
+                \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('modification_requests', (string)$row['id']);
             } catch (Throwable) {
             }
         }
@@ -2926,6 +3083,13 @@ class AdditionalServicesController
         if (empty($serviceRow['is_active'])) {
             Response::error('NIN Validation is currently paused by administration.', 503);
         }
+        ServiceVisibilityService::assertAllowedOrForbidden(
+            $this->db,
+            $user,
+            'additional_services',
+            (string)($serviceRow['category_code'] ?? 'additional_services'),
+            $serviceKey
+        );
 
         $userRow = $this->db->fetchOne(
             'SELECT id, email, full_name, status, kyc_level, tier, transaction_pin_hash FROM users WHERE id = :id LIMIT 1',
@@ -3435,6 +3599,10 @@ class AdditionalServicesController
                 if ($savedRow) {
                     $resultRequests[] = $this->formatRequestRow($savedRow, $isAdmin);
                 }
+                try {
+                    \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('modification_requests', (string)$itemId);
+                } catch (Throwable) {
+                }
             }
         }
 
@@ -3507,6 +3675,11 @@ class AdditionalServicesController
 
         $user = Auth::requireVerifiedEmail($request);
         $isAdmin = Auth::isAdmin($user) && (Auth::hasPermission($user, 'services') || Auth::hasPermission($user, 'manual_fulfilment'));
+        ServiceVisibilityService::assertAllowedOrForbidden($this->db, $user, 'additional_services', 'additional_services', $serviceKey);
+        $rawSlipCheck = trim((string)($body['type'] ?? ($body['slip_type'] ?? ($body['fields']['type'] ?? ($body['fields']['slip_type'] ?? '')))));
+        if ($rawSlipCheck !== '') {
+            ServiceVisibilityService::assertAllowedOrForbidden($this->db, $user, 'additional_services', 'additional_services', $serviceKey, $rawSlipCheck);
+        }
 
         $consentRaw = $body['consent'] ?? null;
         if (!filter_var($consentRaw, FILTER_VALIDATE_BOOLEAN)) {
@@ -3519,12 +3692,24 @@ class AdditionalServicesController
             Response::error('Invalid IPE clearance category selected.', 422);
         }
 
-        $slipType = strtolower(trim((string)($body['type'] ?? ($body['fields']['type'] ?? 'info'))));
-        if ($slipType === '') {
-            $slipType = 'info';
-        }
-        if ($serviceKey === 'nin_personalization_2' && !in_array($slipType, ['info', 'standard', 'premium'], true)) {
-            Response::error('Invalid personalisation slip type selected.', 422);
+        $isBatchExpressService = ExpressSlipChainService::isExpressServiceKey($serviceKey);
+        $isBatchPersService = in_array($serviceKey, [
+            'nin_personalization',
+            'personalization',
+            'nin_personalization_2',
+            'personalization_2',
+            'nin_express_personalization',
+            'express_personalization',
+            'expresspersonalization',
+        ], true);
+        $rawSlipInput = trim((string)($body['type'] ?? ($body['slip_type'] ?? ($body['fields']['type'] ?? ($body['fields']['slip_type'] ?? '')))));
+        if ($isBatchExpressService) {
+            $slipType = ExpressSlipChainService::normalizeSlipType($rawSlipInput !== '' ? $rawSlipInput : ExpressSlipChainService::DEFAULT_SLIP_TYPE);
+        } else {
+            $slipType = strtolower($rawSlipInput !== '' ? $rawSlipInput : 'standard');
+            if ($isBatchPersService && !in_array($slipType, ['standard', 'info', 'premium'], true)) {
+                Response::error('Invalid personalisation slip type selected. Choose Standard, Information, or Premium.', 422);
+            }
         }
 
         // Extract tracking IDs from array and/or delimited text
@@ -3748,9 +3933,10 @@ class AdditionalServicesController
                     $itemFields['ticket_id'] = $trkId;
                     $itemFields['sub_type'] = $requestedIpeSubType !== '' ? $requestedIpeSubType : 'normal';
                 }
-            } elseif ($serviceKey === 'nin_personalization_2') {
+            } elseif ($isBatchPersService && $providerId === '2sureverify') {
                 $itemFields['tracking_id'] = $trkId;
                 $itemFields['type'] = $slipType;
+                $itemFields['slip_type'] = $slipType;
             } else {
                 $itemFields['tracking_id'] = $trkId;
             }
@@ -4058,8 +4244,15 @@ class AdditionalServicesController
                     );
 
                     $freshForDoc = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $itemId]);
+                    if ($freshForDoc && $itemProviderId === 'thegreendome' && ExpressSlipChainService::isExpressServiceKey($serviceKey)) {
+                        $execCtx = \HambakTech\Services\AdminOpsContext::isActive() ? 'ADMIN_INTERNAL' : 'CUSTOMER';
+                        ExpressSlipChainService::registerPendingOrder($this->db, $freshForDoc, $slipType, $execCtx);
+                    }
                     if ($freshForDoc && ($newStatus === 'completed' || $this->hasSubstantiveProviderResult($providerRes))) {
                         ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $providerRes, $itemAdapter->getAuthHeaders());
+                        if ($newStatus === 'completed' && $itemProviderId === 'thegreendome' && ExpressSlipChainService::isExpressServiceKey($serviceKey)) {
+                            ExpressSlipChainService::fulfilAfterPrimaryCompletion($this->db, $freshForDoc, $providerRes, false);
+                        }
                     }
 
                     $this->appendStatusHistory(
@@ -4118,6 +4311,10 @@ class AdditionalServicesController
                 $savedRow = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $itemId]);
                 if ($savedRow) {
                     $resultRequests[] = $this->formatRequestRow($savedRow, $isAdmin);
+                }
+                try {
+                    \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('modification_requests', (string)$itemId);
+                } catch (Throwable) {
                 }
             }
         }
@@ -4994,6 +5191,9 @@ class AdditionalServicesController
                     ResultDocumentService::syncFromProviderPayload($this->db, 'modification', $freshForDoc, $polled, $adapter->getAuthHeaders());
                 }
             }
+            if (strtolower(trim((string)($freshForDoc['provider_id'] ?? ''))) === 'thegreendome' && ExpressSlipChainService::isExpressServiceKey((string)($freshForDoc['service_key'] ?? ''))) {
+                ExpressSlipChainService::fulfilAfterPrimaryCompletion($this->db, $freshForDoc, !empty($polled) ? $polled : $body, false);
+            }
         }
 
         $updatedRow = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $row['id']]) ?: $row;
@@ -5050,6 +5250,11 @@ class AdditionalServicesController
                 (new AdminOpsWalletService($this->db))->syncParentStatusForReference((string)$updatedRow['payment_reference']);
             } catch (Throwable) {
             }
+        }
+
+        try {
+            \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('modification_requests', (string)$row['id']);
+        } catch (Throwable) {
         }
 
         return ['matched' => true, 'processed' => true, 'status' => $newStatus, 'record_id' => $row['id']];
@@ -5853,6 +6058,11 @@ class AdditionalServicesController
             }
         }
 
+        try {
+            \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('modification_requests', (string)$id);
+        } catch (Throwable) {
+        }
+
         $this->recordAudit($admin, 'ADMIN_ADDITIONAL_SERVICE_UPDATED', [
             'request_id' => $id,
             'request_number' => $row['request_number'],
@@ -6613,5 +6823,59 @@ class AdditionalServicesController
             'updated_2sureverify' => $twoSureUpdated,
             'updated_thegreendome' => $tgdUpdated,
         ], "Synchronized additional services catalog ({$updated} wholesale updates: 2SureVerify {$twoSureUpdated}, TheGreenDome {$tgdUpdated}).");
+    }
+
+    /**
+     * POST /api/additional-services/:id/retry-express-slip
+     * Safe, idempotent retry to generate the genuine 2SureVerify nin_v1.php PDF slip
+     * for a completed Express Personalization order whose slip generation previously failed.
+     * Refuses historical orders (no express_slip_fulfilments row) and prevents duplicate ₦85 charges.
+     */
+    public function retryExpressSlip(Request $request, array $params): void
+    {
+        $user = Auth::requireAuth($request);
+        $isStaff = Auth::isAdmin($user) && (Auth::hasPermission($user, 'services') || Auth::hasPermission($user, 'manual_fulfilment'));
+        $id = trim((string)($params['id'] ?? ''));
+
+        $row = $this->db->fetchOne(
+            'SELECT * FROM modification_requests WHERE identity_type = "ADDITIONAL" AND (id = :id1 OR request_number = :id2) LIMIT 1',
+            ['id1' => $id, 'id2' => $id]
+        );
+        if (!$row) {
+            Response::notFound('Service request not found.');
+            return;
+        }
+        $isOwner = ((string)($row['user_id'] ?? '') === (string)($user['id'] ?? ''));
+        $canStaffAccess = $isStaff && Auth::canAccessManualRecord($user, $row);
+        if (!$isOwner && !$canStaffAccess) {
+            Response::forbidden('Unauthorized access to service request.');
+            return;
+        }
+        ServiceVisibilityService::assertAllowedOrForbidden(
+            $this->db,
+            $user,
+            'additional_services',
+            'additional_services',
+            (string)($row['service_key'] ?? '')
+        );
+        if (strtolower(trim((string)($row['status'] ?? ''))) !== 'completed') {
+            Response::error('Express slip generation can only be retried after the primary Express order is completed.', 422);
+            return;
+        }
+
+        $res = ExpressSlipChainService::fulfilAfterPrimaryCompletion($this->db, $row, [], true);
+        if (($res['status'] ?? '') === 'skipped_historical') {
+            Response::error('This historical Express order predates the official slip chain and is not eligible for automatic slip generation.', 422);
+            return;
+        }
+
+        $freshRow = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $row['id']]) ?: $row;
+        Response::success([
+            'slip_result' => $res,
+            'request' => $this->formatRequestRow($freshRow, $canStaffAccess),
+        ], !empty($res['ok'])
+            ? (!empty($res['already_completed']) ? 'Official provider slip is already generated and ready.' : 'Official provider slip generated successfully.')
+            : (string)($res['error'] ?? 'Could not generate official provider slip right now. Please try again shortly.')
+        );
     }
 }

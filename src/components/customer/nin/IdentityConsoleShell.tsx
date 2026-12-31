@@ -37,6 +37,13 @@ interface IdentityConsoleShellProps {
   demoVerificationAvailable: boolean;
   vninAvailable: boolean;
   bvnRetrievalAvailable: boolean;
+  allowedAdditionalKeys?: Set<string> | null;
+  allowedEnrolmentKeys?: Set<string> | null;
+  hasNinVerify?: boolean;
+  hasPhoneVerify?: boolean;
+  hasBvnVerify?: boolean;
+  hasNinMod?: boolean;
+  hasBvnMod?: boolean;
   pendingQueryCount: number;
   totalHistoryCount: number;
   onNavigate: (selection: IdentityNavSelection) => void;
@@ -73,11 +80,21 @@ export const IdentityConsoleShell: React.FC<IdentityConsoleShellProps> = ({
   demoVerificationAvailable,
   vninAvailable,
   bvnRetrievalAvailable,
+  allowedAdditionalKeys = null,
+  allowedEnrolmentKeys = null,
+  hasNinVerify = true,
+  hasPhoneVerify = true,
+  hasBvnVerify = true,
+  hasNinMod = true,
+  hasBvnMod = true,
   pendingQueryCount,
   totalHistoryCount,
   onNavigate,
   children,
 }) => {
+  const isAddAllowed = (key: string) => allowedAdditionalKeys === null || allowedAdditionalKeys.has(key);
+  const isEnrolAllowed = (key: string) => allowedEnrolmentKeys === null || allowedEnrolmentKeys.has(key);
+  const hasAnyEnrolment = allowedEnrolmentKeys === null || allowedEnrolmentKeys.size > 0;
   const [serviceMenuOpen, setServiceMenuOpen] = useState<boolean>(false);
 
   // Close drawer cleanly on Android/browser Back without leaving the current page
@@ -171,12 +188,14 @@ export const IdentityConsoleShell: React.FC<IdentityConsoleShellProps> = ({
           label: 'NIN Verification',
           icon: Fingerprint,
           selection: { category: 'nin_verify', ninSearchType: 'nin_v1', dedicatedService: null },
+          show: hasNinVerify,
         },
         {
           id: 'phone_verify',
           label: 'Phone Verify (NIN)',
           icon: Phone,
           selection: { category: 'nin_verify', ninSearchType: 'phone_v1', dedicatedService: null },
+          show: hasPhoneVerify,
         },
         {
           id: 'demo_verify',
@@ -204,6 +223,7 @@ export const IdentityConsoleShell: React.FC<IdentityConsoleShellProps> = ({
           label: 'BVN Verification',
           icon: CreditCard,
           selection: { category: 'bvn_verify', bvnSearchMode: 'bvn_number', dedicatedService: null },
+          show: hasBvnVerify,
         },
         {
           id: 'bvn_retrieval',
@@ -237,30 +257,35 @@ export const IdentityConsoleShell: React.FC<IdentityConsoleShellProps> = ({
           label: 'NIN Modification',
           icon: Edit3,
           selection: { category: 'nin_mod', dedicatedService: null },
+          show: hasNinMod,
         },
         {
           id: 'bvn_mod',
           label: 'BVN Modification',
           icon: Landmark,
           selection: { category: 'bvn_mod', dedicatedService: null },
+          show: hasBvnMod,
         },
         {
           id: 'enrolment',
           label: 'NIN Enrolment Hub',
           icon: GraduationCap,
           selection: { category: 'enrolment', dedicatedService: null },
+          show: hasAnyEnrolment,
         },
         {
           id: 'bvn_enroll_adult',
           label: 'Adult NIN Enrolment',
           icon: GraduationCap,
           selection: { dedicatedService: 'bvn_enroll_adult' },
+          show: isEnrolAllowed('bvn_enroll_adult'),
         },
         {
           id: 'bvn_enroll_child',
           label: 'Child NIN Enrolment',
           icon: GraduationCap,
           selection: { dedicatedService: 'bvn_enroll_child' },
+          show: isEnrolAllowed('bvn_enroll_child'),
         },
       ],
     },
@@ -274,42 +299,49 @@ export const IdentityConsoleShell: React.FC<IdentityConsoleShellProps> = ({
           label: 'IPE Clearance',
           icon: Award,
           selection: { dedicatedService: 'ipe_clearance' },
+          show: isAddAllowed('ipe_clearance'),
         },
         {
           id: 'nin_validation',
           label: 'NIN Validation',
           icon: CheckCircle2,
           selection: { dedicatedService: 'nin_validation' },
+          show: isAddAllowed('nin_validation'),
         },
         {
           id: 'nin_personalization',
           label: 'NIN Personalisation',
           icon: UserCheck,
           selection: { dedicatedService: 'nin_personalization' },
+          show: isAddAllowed('nin_personalization') || isAddAllowed('nin_personalization_2'),
         },
         {
           id: 'nin_express_personalization',
           label: 'Express Personalisation',
           icon: UserCheck,
           selection: { dedicatedService: 'nin_express_personalization' },
+          show: isAddAllowed('nin_express_personalization'),
         },
         {
           id: 'modification_clearance',
           label: 'Self-MOD IPE Clearance',
           icon: FileCheck2,
           selection: { dedicatedService: 'modification_clearance' },
+          show: isAddAllowed('modification_clearance'),
         },
         {
           id: 'npc_attestation',
           label: 'NPC Birth Attestation',
           icon: FileText,
           selection: { dedicatedService: 'npc_attestation' },
+          show: isAddAllowed('npc_attestation'),
         },
         {
           id: 'nin_delinking',
           label: 'NIN Delinking',
           icon: Link2Off,
           selection: { dedicatedService: 'nin_delinking' },
+          show: isAddAllowed('nin_delinking'),
         },
         {
           id: 'additional_info',

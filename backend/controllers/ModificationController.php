@@ -33,6 +33,7 @@ use HambakTech\Services\ProviderResponseSanitizer;
 use HambakTech\Services\AdminAuditService;
 use HambakTech\Services\AdminOpsWalletService;
 use HambakTech\Services\ManualCostAndAuditService;
+use HambakTech\Services\ServiceVisibilityService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Verification\VeripineAdapter;
 use HambakTech\Adapters\Verification\TheGreenDomeAdapter;
@@ -1038,6 +1039,9 @@ class ModificationController
             }
         }
 
+        ServiceVisibilityService::sendNoCacheHeaders();
+        $ninMods = ServiceVisibilityService::filterServicesForUser($this->db, $user, 'modification', $ninMods);
+        $bvnMods = ServiceVisibilityService::filterServicesForUser($this->db, $user, 'modification', $bvnMods);
         Response::success([
             'nin_modification' => $ninMods,
             'bvn_modification' => $bvnMods,
@@ -1097,6 +1101,17 @@ class ModificationController
             $items[] = $row;
         }
 
+        ServiceVisibilityService::sendNoCacheHeaders();
+        $bvnModCheck = ServiceVisibilityService::isAllowed($this->db, $user, 'modification', 'bvn_modification', 'bvn_modification');
+        if (empty($bvnModCheck['allowed'])) {
+            $items = [];
+        } else {
+            $items = array_values(array_filter($items, function ($it) use ($user) {
+                $opt = (string)($it['enrollment_type'] ?? $it['id'] ?? '');
+                $chk = ServiceVisibilityService::isAllowed($this->db, $user, 'modification', 'bvn_modification', 'bvn_modification', $opt !== '' ? $opt : null);
+                return !empty($chk['allowed']);
+            }));
+        }
         $syncNote = ($isAdmin || $isOpsMode)
             ? $syncRes['message']
             : (!empty($syncRes['message']) ? $this->sanitizeCustomerError((string)$syncRes['message']) : '');
@@ -1349,6 +1364,13 @@ class ModificationController
         if (empty($serviceRow['is_active'])) {
             Response::error('This modification service is currently paused by administration.', 503);
         }
+        ServiceVisibilityService::assertAllowedOrForbidden(
+            $this->db,
+            $user,
+            'modification',
+            (string)($serviceRow['category_code'] ?? 'modification'),
+            $serviceKey
+        );
 
         $serviceDomain = ($serviceRow['category_code'] === 'bvn_modification') ? 'BVN' : 'NIN';
         $requestedIdentityType = strtoupper(trim((string)($body['identity_type'] ?? $serviceDomain)));
@@ -3287,6 +3309,11 @@ class ModificationController
             }
         }
 
+        try {
+            \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('modification_requests', (string)$row['id']);
+        } catch (Throwable) {
+        }
+
         Response::success(['processed' => true, 'status' => $newStatus]);
     }
 
@@ -3658,6 +3685,11 @@ class ModificationController
                 (new AdminOpsWalletService($this->db))->syncParentStatusForReference((string)($fresh['payment_reference'] ?? $row['payment_reference']));
             } catch (Throwable) {
             }
+        }
+
+        try {
+            \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('modification_requests', (string)$id);
+        } catch (Throwable) {
         }
 
         FootprintService::record([
@@ -4960,6 +4992,11 @@ class ModificationController
                 (new AdminOpsWalletService($this->db))->syncParentStatusForReference((string)$row['payment_reference']);
             } catch (Throwable) {
             }
+        }
+
+        try {
+            \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('modification_requests', (string)$row['id']);
+        } catch (Throwable) {
         }
 
         $this->recordAudit($admin, 'ADMIN_CLARIFICATION_REVIEWED', [

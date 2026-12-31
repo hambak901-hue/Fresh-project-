@@ -36,6 +36,7 @@ use HambakTech\Services\ProviderCostExtractor;
 use HambakTech\Services\ProviderResponseSanitizer;
 use HambakTech\Services\AdminAuditService;
 use HambakTech\Services\AdminOpsWalletService;
+use HambakTech\Services\ServiceVisibilityService;
 use HambakTech\Adapters\Verification\TwoSureVerifyAdapter;
 use HambakTech\Adapters\Verification\TheGreenDomeAdapter;
 
@@ -708,6 +709,8 @@ class EnrolmentController
             $services[] = $this->formatServiceRow($row, $isAdmin, $samplesByService[$sk] ?? []);
         }
 
+        ServiceVisibilityService::sendNoCacheHeaders();
+        $services = ServiceVisibilityService::filterServicesForUser($this->db, $user, 'enrolment', $services);
         Response::success([
             'services' => $services,
             'count' => count($services),
@@ -972,6 +975,13 @@ class EnrolmentController
         if (empty($serviceRow['is_active'])) {
             Response::error('This NIN Enrolment service is currently disabled by administration.', 503);
         }
+        ServiceVisibilityService::assertAllowedOrForbidden(
+            $this->db,
+            $user,
+            'enrolment',
+            (string)($serviceRow['category_code'] ?? 'enrolment'),
+            $serviceKey
+        );
 
         // 3. Validate all fields against service schema
         $rawFields = is_array($body['fields'] ?? null) ? $body['fields'] : $body;
@@ -1421,6 +1431,11 @@ class EnrolmentController
                 ],
             ]);
 
+            try {
+                \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('enrolment_orders', (string)$orderId);
+            } catch (Throwable) {
+            }
+
             $this->notifyCustomer(
                 (string)$user['id'],
                 "{$displayServiceName} Order Queued",
@@ -1608,6 +1623,11 @@ class EnrolmentController
                 ],
             ]);
 
+            try {
+                \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('enrolment_orders', (string)$orderId);
+            } catch (Throwable) {
+            }
+
             $this->notifyCustomer(
                 (string)$user['id'],
                 "{$displayServiceName} Order Submitted",
@@ -1669,6 +1689,11 @@ class EnrolmentController
                 'refund_confirmed' => $refundConfirmed,
             ],
         ]);
+
+        try {
+            \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('enrolment_orders', (string)$orderId);
+        } catch (Throwable) {
+        }
 
         $this->notifyCustomer(
             (string)$user['id'],
@@ -2013,6 +2038,11 @@ class EnrolmentController
                 (new AdminOpsWalletService($this->db))->syncParentStatusForReference((string)($updatedRow['payment_reference'] ?? $row['payment_reference']));
             } catch (Throwable) {
             }
+        }
+
+        try {
+            \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('enrolment_orders', (string)$row['id']);
+        } catch (Throwable) {
         }
 
         return [
@@ -2621,6 +2651,11 @@ class EnrolmentController
             }
         }
 
+        try {
+            \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('enrolment_orders', (string)$row['id']);
+        } catch (Throwable) {
+        }
+
         return ['matched' => true, 'processed' => true, 'record_id' => $row['id'], 'status' => $newStatus];
     }
 
@@ -3066,6 +3101,11 @@ class EnrolmentController
                 (new AdminOpsWalletService($this->db))->syncParentStatusForReference((string)($fresh['payment_reference'] ?? $row['payment_reference']));
             } catch (Throwable) {
             }
+        }
+
+        try {
+            \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('enrolment_orders', (string)$id);
+        } catch (Throwable) {
         }
 
         Response::success([

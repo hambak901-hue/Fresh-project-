@@ -650,47 +650,47 @@ export const IdentityOverviewView: React.FC<IdentityOverviewViewProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => onNavigate({ dedicatedService: 'ipe_clearance' })}
-            className={cardBase}
-          >
-            <div className={iconBox}>
-              <Award className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
-                IPE Clearance
+          {ipeItem && (
+            <button
+              type="button"
+              onClick={() => onNavigate({ dedicatedService: 'ipe_clearance' })}
+              className={cardBase}
+            >
+              <div className={iconBox}>
+                <Award className="w-5 h-5" />
               </div>
-              <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Clearance audit</div>
-            </div>
-            {ipeItem && (
+              <div>
+                <div className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
+                  IPE Clearance
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Clearance audit</div>
+              </div>
               <div className="text-sm font-extrabold font-mono tabular-nums text-blue-700 dark:text-blue-400">
                 ₦{Number(ipeItem.price ?? ipeItem.selling_price ?? 0).toLocaleString('en-NG')}
               </div>
-            )}
-          </button>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => onNavigate({ dedicatedService: 'nin_personalization' })}
-            className={cardBase}
-          >
-            <div className={iconBox}>
-              <UserCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
-                Personalization
+          {personalItem && (
+            <button
+              type="button"
+              onClick={() => onNavigate({ dedicatedService: 'nin_personalization' })}
+              className={cardBase}
+            >
+              <div className={iconBox}>
+                <UserCheck className="w-5 h-5" />
               </div>
-              <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Registry alignment</div>
-            </div>
-            {personalItem && (
+              <div>
+                <div className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
+                  Personalization
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Registry alignment</div>
+              </div>
               <div className="text-sm font-extrabold font-mono tabular-nums text-blue-700 dark:text-blue-400">
                 ₦{Number(personalItem.price ?? personalItem.selling_price ?? 0).toLocaleString('en-NG')}
               </div>
-            )}
-          </button>
+            </button>
+          )}
 
           {expressPersonalItem && (
             <button
@@ -713,26 +713,26 @@ export const IdentityOverviewView: React.FC<IdentityOverviewViewProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => onNavigate({ dedicatedService: 'nin_validation' })}
-            className={cardBase}
-          >
-            <div className={iconBox}>
-              <CheckCircle2 className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
-                Record Validation
+          {validationItem && (
+            <button
+              type="button"
+              onClick={() => onNavigate({ dedicatedService: 'nin_validation' })}
+              className={cardBase}
+            >
+              <div className={iconBox}>
+                <CheckCircle2 className="w-5 h-5" />
               </div>
-              <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Integrity verify</div>
-            </div>
-            {validationItem && (
+              <div>
+                <div className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
+                  Record Validation
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Integrity verify</div>
+              </div>
               <div className="text-sm font-extrabold font-mono tabular-nums text-blue-700 dark:text-blue-400">
                 ₦{Number(validationItem.price ?? validationItem.selling_price ?? 0).toLocaleString('en-NG')}
               </div>
-            )}
-          </button>
+            </button>
+          )}
 
           <button
             type="button"

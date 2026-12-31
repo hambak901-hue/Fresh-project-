@@ -656,11 +656,16 @@ class GlobalServiceActivityService
             return true;
         }
         $patterns = [
-            '/balance', '/api/user', 'data_plans', '/get-recharge-pins', '/get-cable-plan',
-            '/get-exam', '/get-disco', '/service-variations', '/services/', 'services.php',
-            '/ping', '/health', 'ipe-webhook.php', 'validation/check.php',
-            'personalization_check.php', '/status', '/requery', '/query', '/merchant-verify',
-            'check_status', '/banks', '/verify_account', '/resolve',
+            '/balance', '/api/user', '/user/', 'data_plans', '/get-recharge-pins', '/get-cable',
+            '/get-bill', '/get-exam', '/get-disco', '/get-networks', '/get-data-card', '/get-pin-networks',
+            '/get-data-pins', '/get-datapin-plans', '/get-data-card-plans', '/cable-validation',
+            '/bill-validation', '/api/transaction/', '/service-variations', '/services/', 'services.php',
+            '/dedicated_account/available_providers', '/ping', '/health', 'ipe-webhook.php',
+            'val-webhook.php', 'webhook.php', 'validation/check.php', 'validation_status.php',
+            'ipe_status.php', 'nin_modification_status.php', 'personalization_check.php',
+            'bvn_modification_banks.php', 'bvn_enrollment_banks.php', 'api_docs.php',
+            '/status', '/requery', '/query', '/merchant-verify', 'check_status',
+            '/banks', '/bank', '/verify_account', '/resolve',
         ];
         foreach ($patterns as $p) {
             if (str_contains($ep, $p)) {
@@ -670,6 +675,74 @@ class GlobalServiceActivityService
         return false;
     }
 
+    private function buildProviderLogSqlExclusion(): string
+    {
+        $excluded = [
+            '%/validation/check.php%',
+            '%/val-webhook.php%',
+            '%/webhook.php%',
+            '%/personalization_check.php%',
+            '%/ipe-webhook.php%',
+            '%/validation_status.php%',
+            '%/ipe_status.php%',
+            '%/nin_modification_status.php%',
+            '%bvn_modification_banks.php%',
+            '%bvn_enrollment_banks.php%',
+            '%api_docs.php%',
+            '%/balance%',
+            '%/api/user%',
+            '%/user/%',
+            '%/api/transaction/%',
+            '%data_plans%',
+            '%/get-recharge-pins%',
+            '%/get-networks%',
+            '%/get-data-card%',
+            '%/get-pin-networks%',
+            '%/get-data-pins%',
+            '%/get-datapin-plans%',
+            '%/get-data-card-plans%',
+            '%/get-cable%',
+            '%/get-bill%',
+            '%/get-exam%',
+            '%/get-disco%',
+            '%/cable-validation%',
+            '%/bill-validation%',
+            '%/service-variations%',
+            '%/dedicated_account/available_providers%',
+            '%/banks%',
+            '%/verify_account%',
+            '%/resolve%',
+            '%/merchant-verify%',
+            '%check_status%',
+            '%/ping%',
+            '%/health%',
+        ];
+        $clauses = [];
+        foreach ($excluded as $like) {
+            $clauses[] = "LOWER(COALESCE(endpoint, '')) NOT LIKE '{$like}'";
+        }
+        $clauses[] = "LOWER(COALESCE(endpoint, '')) <> '/bank'";
+        return implode(' AND ', $clauses);
+    }
+
+    private function sanitizeProviderLogEndpoint(string $endpoint): string
+    {
+        $ep = trim($endpoint);
+        if ($ep === '') {
+            return '';
+        }
+        $epShort = (string)preg_replace('#^https?://[^/]+#i', '', $ep);
+        $path = parse_url($epShort, PHP_URL_PATH);
+        if (is_string($path) && trim($path) !== '') {
+            return trim($path);
+        }
+        $qPos = strpos($epShort, '?');
+        if ($qPos !== false) {
+            $epShort = substr($epShort, 0, $qPos);
+        }
+        return trim($epShort) !== '' ? trim($epShort) : '/';
+    }
+
     private function appendLogRowToIndex(array &$index, array $r): void
     {
         $rawRef = trim((string)($r['reference'] ?? ''));
@@ -677,13 +750,15 @@ class GlobalServiceActivityService
         if ($rawRef === '' || $pid === '') {
             return;
         }
+        $rawEndpoint = (string)($r['endpoint'] ?? '');
+        $isUtil = $this->isUtilityProviderLogEndpoint($rawEndpoint);
         $keys = array_unique(array_filter([$rawRef, $this->normalizeProviderRef($rawRef)]));
         foreach ($keys as $ref) {
             if (!isset($index[$ref])) {
                 $index[$ref] = [
                     'first_provider' => $pid,
                     'last_provider' => $pid,
-                    'last_endpoint' => (string)($r['endpoint'] ?? ''),
+                    'last_endpoint' => $rawEndpoint,
                     'providers_seen' => [$pid],
                     'last_status_code' => (int)($r['status_code'] ?? 0),
                     'first_at' => (string)($r['created_at'] ?? ''),
@@ -692,8 +767,8 @@ class GlobalServiceActivityService
                 ];
             } else {
                 $index[$ref]['last_provider'] = $pid;
-                if (!empty($r['endpoint'])) {
-                    $index[$ref]['last_endpoint'] = (string)$r['endpoint'];
+                if ($rawEndpoint !== '' && (!$isUtil || empty($index[$ref]['last_endpoint']) || $this->isUtilityProviderLogEndpoint((string)$index[$ref]['last_endpoint']))) {
+                    $index[$ref]['last_endpoint'] = $rawEndpoint;
                 }
                 if (!in_array($pid, $index[$ref]['providers_seen'], true)) {
                     $index[$ref]['providers_seen'][] = $pid;
@@ -746,12 +821,13 @@ class GlobalServiceActivityService
             return $index;
         }
         try {
-            // Pull lightweight routing summary per reference (ordered chronologically)
+            $sqlExcl = $this->buildProviderLogSqlExclusion();
+            // Pull lightweight routing summary per reference (excluding high-volume polling/utility rows)
             $rows = $this->db->fetchAll(
-                'SELECT provider_id, endpoint, reference, status_code, created_at
+                "SELECT provider_id, endpoint, reference, status_code, created_at
                  FROM provider_logs
-                 WHERE reference IS NOT NULL AND reference <> ""
-                 ORDER BY created_at ASC'
+                 WHERE reference IS NOT NULL AND reference <> \"\" AND {$sqlExcl}
+                 ORDER BY created_at ASC"
             );
             foreach ($rows as $r) {
                 $this->appendLogRowToIndex($index, $r);
@@ -1833,70 +1909,83 @@ class GlobalServiceActivityService
             }
         }
 
-        // Sync unmatched service-execution API calls from provider_logs (e.g., Veripine, VTpass, unlinked attempts)
+        // Sync unmatched service-execution API calls from provider_logs PER PROVIDER
+        // so high-volume providers (e.g. thegreendome polling) never starve Veripine, 2SureVerify, UlamaData, Paystack, Flutterwave, or VTpass.
         if ($this->tableExists('provider_logs')) {
             try {
-                $where = 'WHERE provider_id IS NOT NULL AND provider_id <> ""';
-                $params = [];
+                $baseWhere = 'WHERE provider_id IS NOT NULL AND provider_id <> ""';
+                $baseParams = [];
                 if ($monthFilter !== null) {
-                    $where .= " AND DATE_FORMAT(created_at, '%Y-%m') = :ym";
-                    $params['ym'] = $monthFilter;
+                    $baseWhere .= " AND DATE_FORMAT(created_at, '%Y-%m') = :ym";
+                    $baseParams['ym'] = $monthFilter;
                 }
-                $plRows = $this->db->fetchAll(
-                    "SELECT id, provider_id, endpoint, method, status_code, reference, created_at
-                     FROM provider_logs {$where}
-                     ORDER BY created_at DESC
-                     LIMIT 3000",
-                    $params
+                $sqlExcl = $this->buildProviderLogSqlExclusion();
+                $providerIds = $this->db->fetchAll(
+                    "SELECT DISTINCT provider_id FROM provider_logs {$baseWhere}",
+                    $baseParams
                 );
-                foreach ($plRows as $pr) {
-                    $ep = trim((string)($pr['endpoint'] ?? ''));
-                    if ($this->isUtilityProviderLogEndpoint($ep)) {
+                foreach ($providerIds as $pRow) {
+                    $pidQuery = trim((string)($pRow['provider_id'] ?? ''));
+                    if ($pidQuery === '') {
                         continue;
                     }
-                    $pRef = trim((string)($pr['reference'] ?? ''));
-                    $pBase = $this->normalizeProviderRef($pRef);
-                    if ($pRef !== '' && (isset($allCoveredRefs[$pRef]) || ($pBase !== '' && isset($allCoveredRefs[$pBase])))) {
-                        continue;
+                    $pParams = $baseParams;
+                    $pParams['pid'] = $pidQuery;
+                    $plRows = $this->db->fetchAll(
+                        "SELECT id, provider_id, endpoint, method, status_code, reference, created_at
+                         FROM provider_logs {$baseWhere} AND provider_id = :pid AND {$sqlExcl}
+                         ORDER BY created_at DESC
+                         LIMIT 500",
+                        $pParams
+                    );
+                    foreach ($plRows as $pr) {
+                        $ep = trim((string)($pr['endpoint'] ?? ''));
+                        if ($this->isUtilityProviderLogEndpoint($ep)) {
+                            continue;
+                        }
+                        $pRef = trim((string)($pr['reference'] ?? ''));
+                        $pBase = $this->normalizeProviderRef($pRef);
+                        if ($pRef !== '' && (isset($allCoveredRefs[$pRef]) || ($pBase !== '' && isset($allCoveredRefs[$pBase])))) {
+                            continue;
+                        }
+                        $pid = strtolower(trim((string)($pr['provider_id'] ?? '')));
+                        if ($pid === '') {
+                            continue;
+                        }
+                        $httpCode = (int)($pr['status_code'] ?? 0);
+                        $status = ($httpCode >= 200 && $httpCode < 300) ? 'completed' : 'failed';
+                        $epShort = $this->sanitizeProviderLogEndpoint($ep);
+                        $ev = [
+                            'source_table' => 'provider_logs',
+                            'source_id' => (string)$pr['id'],
+                            'occurred_at' => (string)($pr['created_at'] ?? ''),
+                            'user_id' => null,
+                            'user_name' => 'Provider API / Unlinked',
+                            'user_email' => null,
+                            'user_role' => 'admin',
+                            'category' => 'Provider API Calls',
+                            'service_name' => strtoupper((string)($pr['method'] ?? 'POST')) . ' ' . substr($epShort, 0, 140),
+                            'assigned_provider' => $pid,
+                            'execution_provider' => $pid,
+                            'provider_name' => $this->resolveProviderDisplayName($pid, 'EXTERNAL_PROVIDER', $providerNames),
+                            'execution_method' => 'EXTERNAL_PROVIDER',
+                            'provider_service_code' => $epShort,
+                            'provider_reference' => $pRef,
+                            'provider_transaction_id' => (string)$pr['id'],
+                            'reference' => $pRef !== '' ? $pRef : (string)$pr['id'],
+                            'status' => $status,
+                            'customer_price' => 0.00,
+                            'wholesale_cost' => 0.00,
+                            'counts_in_pnl' => 0,
+                            'metadata' => [
+                                'http_status' => $httpCode,
+                                'method' => $pr['method'] ?? 'POST',
+                                'endpoint' => $epShort,
+                                'unlinked_api_call' => true,
+                            ],
+                        ];
+                        $ingest($ev);
                     }
-                    $pid = strtolower(trim((string)($pr['provider_id'] ?? '')));
-                    if ($pid === '') {
-                        continue;
-                    }
-                    $httpCode = (int)($pr['status_code'] ?? 0);
-                    $status = ($httpCode >= 200 && $httpCode < 300) ? 'completed' : 'failed';
-                    $epShort = (string)preg_replace('#^https?://[^/]+#i', '', $ep);
-                    $epShort = trim($epShort) !== '' ? trim($epShort) : $ep;
-                    $ev = [
-                        'source_table' => 'provider_logs',
-                        'source_id' => (string)$pr['id'],
-                        'occurred_at' => (string)($pr['created_at'] ?? ''),
-                        'user_id' => null,
-                        'user_name' => 'Provider API / Unlinked',
-                        'user_email' => null,
-                        'user_role' => 'admin',
-                        'category' => 'Provider API Calls',
-                        'service_name' => strtoupper((string)($pr['method'] ?? 'POST')) . ' ' . substr($epShort, 0, 140),
-                        'assigned_provider' => $pid,
-                        'execution_provider' => $pid,
-                        'provider_name' => $this->resolveProviderDisplayName($pid, 'EXTERNAL_PROVIDER', $providerNames),
-                        'execution_method' => 'EXTERNAL_PROVIDER',
-                        'provider_service_code' => $epShort,
-                        'provider_reference' => $pRef,
-                        'provider_transaction_id' => (string)$pr['id'],
-                        'reference' => $pRef !== '' ? $pRef : (string)$pr['id'],
-                        'status' => $status,
-                        'customer_price' => 0.00,
-                        'wholesale_cost' => 0.00,
-                        'counts_in_pnl' => 0,
-                        'metadata' => [
-                            'http_status' => $httpCode,
-                            'method' => $pr['method'] ?? 'POST',
-                            'endpoint' => $epShort,
-                            'unlinked_api_call' => true,
-                        ],
-                    ];
-                    $ingest($ev);
                 }
             } catch (Throwable $e) {
                 error_log('[GlobalServiceActivityService::sync] provider_logs: ' . $e->getMessage());

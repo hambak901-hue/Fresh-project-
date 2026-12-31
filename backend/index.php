@@ -69,6 +69,7 @@ use HambakTech\Controllers\PrivateAiStudioController;
 use HambakTech\Controllers\NodeQueueController;
 use HambakTech\Controllers\GlobalServiceActivityController;
 use HambakTech\Controllers\CeoActionRegisterController;
+use HambakTech\Controllers\ServiceVisibilityController;
 
 $request = new Request();
 RateLimitMiddleware::handle($request);
@@ -253,6 +254,7 @@ $router->post('/api/additional-services/check-tracking', [AdditionalServicesCont
 $router->get('/api/additional-services/history', [AdditionalServicesController::class, 'history']);
 $router->get('/api/additional-services/:id/status', [AdditionalServicesController::class, 'requestStatus']);
 $router->post('/api/additional-services/:id/poll', [AdditionalServicesController::class, 'pollStatus']);
+$router->post('/api/additional-services/:id/retry-express-slip', [AdditionalServicesController::class, 'retryExpressSlip']);
 $router->post('/api/additional-services/:id/submit-info', [AdditionalServicesController::class, 'submitAdditionalInfo']);
 $router->post('/api/additional-services/webhook', [AdditionalServicesController::class, 'webhook']);
 $router->get('/api/webhooks/thegreendome', [AdditionalServicesController::class, 'theGreenDomeWebhookHealth']);
@@ -1549,6 +1551,16 @@ $router->get('/api/superadmin/global-service-activity/archives', [GlobalServiceA
 $router->post('/api/superadmin/global-service-activity/archives/generate', [GlobalServiceActivityController::class, 'generateArchive']);
 $router->get('/api/superadmin/global-service-activity/archives/:id/download/:format', [GlobalServiceActivityController::class, 'downloadArchive']);
 $router->put('/api/superadmin/global-service-activity/settings', [GlobalServiceActivityController::class, 'updateSettings']);
+
+// -----------------------------------------------------------------------------
+// SUPER ADMIN SERVICE VISIBILITY CONTROL & REVENUE ALLOCATIONS (SUPERADMIN ONLY)
+// -----------------------------------------------------------------------------
+$router->get('/api/me/service-visibility', [ServiceVisibilityController::class, 'myRestrictions']);
+$router->get('/api/superadmin/service-visibility/rules', [ServiceVisibilityController::class, 'listRules']);
+$router->get('/api/superadmin/service-visibility/options', [ServiceVisibilityController::class, 'options']);
+$router->post('/api/superadmin/service-visibility/rules', [ServiceVisibilityController::class, 'upsertRule']);
+$router->delete('/api/superadmin/service-visibility/rules/:id', [ServiceVisibilityController::class, 'deleteRule']);
+$router->get('/api/superadmin/revenue-allocations', [ServiceVisibilityController::class, 'revenueAllocations']);
 
 // Dispatch Request
 $router->dispatch($request);

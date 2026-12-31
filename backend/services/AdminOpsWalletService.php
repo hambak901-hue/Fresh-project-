@@ -253,10 +253,15 @@ class AdminOpsWalletService
 
         // TheGreenDome direct-wallet policy inside Admin Ops: billed strictly at merchant wholesale tariff
         // directly from the live TheGreenDome account wallet (never from HAMBAK Ops Wallet, zero internal markup).
+        // For Express Personalization, add the secondary 2SureVerify nin_v1.php slip fee (₦85.00) ONCE
+        // as a separate allocation — never combined into TheGreenDome's ₦295.00 charge.
         $isTgdDirect = ($providerId === 'thegreendome');
+        $isTgdExpressChain = ($isTgdDirect && ExpressSlipChainService::isExpressServiceKey($cleanKey));
+        $slipAddonCost = $isTgdExpressChain ? ExpressSlipChainService::SLIP_COST : 0.00;
         $markup = $isTgdDirect
-            ? ['markup_type' => 'none', 'markup_rate' => 0.0, 'markup_amount' => 0.0, 'total_charge' => $mappingCost]
+            ? ['markup_type' => 'none', 'markup_rate' => 0.0, 'markup_amount' => 0.0, 'total_charge' => round($mappingCost + $slipAddonCost, 2)]
             : $this->computeMarkupForCost($cleanKey, $mappingCost);
+        $combinedTotal = round((float)$markup['total_charge'], 2);
         return [
             'service_key' => $cleanKey,
             'service_name' => (string)($cat['name'] ?? $route['name'] ?? $route['service_name'] ?? $cleanKey),
@@ -264,12 +269,16 @@ class AdminOpsWalletService
             'provider_name' => (string)($mapping['provider_name'] ?? $route['provider_name'] ?? $providerId),
             'provider_service_id' => (string)($mapping['provider_endpoint'] ?? $route['endpoint'] ?? $cleanKey),
             'provider_endpoint' => (string)($mapping['provider_endpoint'] ?? $route['endpoint'] ?? ''),
-            'unit_cost' => $mappingCost,
+            'unit_cost' => $isTgdExpressChain ? $combinedTotal : $mappingCost,
             'base_provider_cost' => $mappingCost,
+            'slip_addon_applied' => $isTgdExpressChain,
+            'slip_addon_cost' => $slipAddonCost,
+            'slip_addon_provider_id' => $isTgdExpressChain ? ExpressSlipChainService::SLIP_PROVIDER_ID : null,
+            'slip_addon_endpoint' => $isTgdExpressChain ? ExpressSlipChainService::SLIP_ENDPOINT : null,
             'markup_type' => $markup['markup_type'],
             'markup_rate' => $markup['markup_rate'],
             'markup_amount' => $markup['markup_amount'],
-            'total_charge' => $markup['total_charge'],
+            'total_charge' => $combinedTotal,
             'currency' => 'NGN',
             'cost_source' => $isTgdDirect ? 'thegreendome_direct_wallet' : $costSource,
             'funding_source' => $isTgdDirect ? 'thegreendome_wallet' : 'admin_ops_wallet',
@@ -533,9 +542,12 @@ class AdminOpsWalletService
                 $candRoute = $router->resolveRoute($cleanKey, $pid);
                 $canRun = $candRoute ? $router->canDispatchExternal($candRoute) : ['allowed' => false, 'reason' => 'Route unavailable'];
                 $isTgdDirect = ($pid === 'thegreendome');
+                $isTgdExpressChain = ($isTgdDirect && ExpressSlipChainService::isExpressServiceKey($cleanKey));
+                $slipAddonCost = $isTgdExpressChain ? ExpressSlipChainService::SLIP_COST : 0.00;
                 $markup = $isTgdDirect
-                    ? ['markup_type' => 'none', 'markup_rate' => 0.0, 'markup_amount' => 0.0, 'total_charge' => $baseCost]
+                    ? ['markup_type' => 'none', 'markup_rate' => 0.0, 'markup_amount' => 0.0, 'total_charge' => round($baseCost + $slipAddonCost, 2)]
                     : $this->computeMarkupForCost($cleanKey, $baseCost);
+                $optTotalCharge = round((float)$markup['total_charge'], 2);
 
                 $opt = [
                     'provider_id' => $pid,
@@ -545,19 +557,38 @@ class AdminOpsWalletService
                     'cost_source' => $isTgdDirect ? 'thegreendome_direct_wallet' : 'provider_service_mapping',
                     'funding_source' => $isTgdDirect ? 'thegreendome_wallet' : 'admin_ops_wallet',
                     'direct_provider_wallet' => $isTgdDirect,
-                    'provider_cost' => $isTgdDirect ? $baseCost : ($isSuperAdmin ? $baseCost : $markup['total_charge']),
-                    'price' => $markup['total_charge'],
+                    'base_provider_cost' => $baseCost,
+                    'slip_addon_applied' => $isTgdExpressChain,
+                    'slip_addon_cost' => $slipAddonCost,
+                    'slip_addon_provider_id' => $isTgdExpressChain ? ExpressSlipChainService::SLIP_PROVIDER_ID : null,
+                    'provider_cost' => $isTgdExpressChain ? $optTotalCharge : ($isTgdDirect ? $baseCost : ($isSuperAdmin ? $baseCost : $optTotalCharge)),
+                    'price' => $optTotalCharge,
+                    'total_charge' => $optTotalCharge,
                     'currency' => 'NGN',
                     'is_default' => ($pid === $defaultPidLower),
                     'executable' => !empty($canRun['allowed']),
                     'unavailable_reason' => !empty($canRun['allowed']) ? null : (string)($canRun['reason'] ?? 'Provider unavailable'),
                 ];
                 if ($isSuperAdmin) {
-                    $opt['base_provider_cost'] = $baseCost;
                     $opt['markup_type'] = $markup['markup_type'];
                     $opt['markup_rate'] = $markup['markup_rate'];
                     $opt['markup_amount'] = $markup['markup_amount'];
-                    $opt['total_charge'] = $markup['total_charge'];
+                }
+                if ($isTgdExpressChain) {
+                    $opt['supports_subtypes'] = true;
+                    $opt['default_slip_type'] = ExpressSlipChainService::DEFAULT_SLIP_TYPE;
+                    $opt['subtypes'] = array_map(static function (array $st) use ($baseCost, $slipAddonCost, $optTotalCharge): array {
+                        return [
+                            'key' => $st['key'],
+                            'label' => $st['label'],
+                            'description' => $st['description'],
+                            'base_provider_cost' => $baseCost,
+                            'slip_addon_cost' => $slipAddonCost,
+                            'provider_cost' => $optTotalCharge,
+                            'price' => $optTotalCharge,
+                            'total_charge' => $optTotalCharge,
+                        ];
+                    }, ExpressSlipChainService::getSlipOptions());
                 }
                 if (in_array($cleanKey, ['nin_validation', 'validation', 'ipe_clearance', 'ipe', 'nin_personalization_2', 'personalization_2', 'modification_clearance', 'nin_delinking', 'delinking'], true)) {
                     $optSupportsSub = ($pid === '2sureverify');
@@ -928,13 +959,20 @@ class AdminOpsWalletService
         if ($providerId === 'thegreendome') {
             $unitBase = round((float)($costSpec['base_provider_cost'] ?? $costSpec['unit_cost'] ?? $amount), 2);
             $unitMarkup = round((float)($costSpec['markup_amount'] ?? 0.0), 2);
-            $unitTotal = round($unitBase + $unitMarkup, 2);
+            $unitSlipAddon = round((float)($costSpec['slip_addon_cost'] ?? 0.0), 2);
+            $unitTotal = round($unitBase + $unitMarkup + $unitSlipAddon, 2);
             if ($unitTotal > 0 && abs($amount - $unitTotal) > 0.01) {
                 $qty = $amount / $unitTotal;
                 $directCost = round($unitBase * $qty, 2);
             } else {
                 $directCost = $unitBase > 0 ? $unitBase : $amount;
             }
+            $directSlipAddonMeta = $unitSlipAddon > 0 ? [
+                'slip_addon_applied' => true,
+                'slip_addon_cost' => $unitSlipAddon,
+                'slip_addon_provider_id' => (string)($costSpec['slip_addon_provider_id'] ?? ExpressSlipChainService::SLIP_PROVIDER_ID),
+                'combined_total_charge' => $amount,
+            ] : [];
 
             // Pre-flight live balance check (throws 503 if unreachable or 402 if insufficient — never debits HAMBAK Ops Wallet!)
             $tgdSnap = $this->preflightTheGreenDomeBalance($directCost, false);
@@ -942,7 +980,7 @@ class AdminOpsWalletService
             $tgdAfter = round(max(0.0, $tgdBefore - $directCost), 2);
 
             return $this->db->withTransaction(function (Database $db) use (
-                $userId, $directCost, $reference, $normKey, $metadata,
+                $userId, $directCost, $reference, $normKey, $metadata, $directSlipAddonMeta,
                 $serviceKey, $serviceName, $providerId, $providerServiceId, $domain, $maskedId,
                 $tgdSnap, $tgdBefore, $tgdAfter
             ) {
@@ -1004,7 +1042,7 @@ class AdminOpsWalletService
                 $opsBalance = round((float)($opsWallet['balance'] ?? 0), 2);
                 $opsTxId = Security::generateUuid();
 
-                $metaPayload = array_merge($metadata ?? [], [
+                $metaPayload = array_merge($metadata ?? [], $directSlipAddonMeta, [
                     'execution_context' => 'ADMIN_INTERNAL',
                     'funding_source' => 'thegreendome_wallet',
                     'ops_wallet_debited' => false,

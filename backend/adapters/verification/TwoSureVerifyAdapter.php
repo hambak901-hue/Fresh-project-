@@ -2341,6 +2341,7 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                 'is_refundable' => false,
                 'fields' => [
                     'tracking_id' => 'tracking_id',
+                    'type' => 'type',
                 ],
                 'files' => [],
             ],
@@ -2678,9 +2679,17 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
                 $mappedFields['sub_type'] = 'normal';
             }
         }
-        if ($skLower === 'nin_personalization_2' && empty($mappedFields['type'])) {
-            // Per 2SureVerify api_docs.php, default slip style for personalization_2.php is 'info'
-            $mappedFields['type'] = 'info';
+        if (in_array($skLower, ['nin_personalization', 'personalization', 'nin_personalization_2', 'personalization_2'], true)) {
+            $requestedSlipType = strtolower(trim((string)($mappedFields['type'] ?? $fields['slip_type'] ?? '')));
+            if (!in_array($requestedSlipType, ['standard', 'info', 'premium'], true)) {
+                $requestedSlipType = 'standard';
+            }
+            $mappedFields['type'] = $requestedSlipType;
+            // Per 2SureVerify live /services.php, /api/v1/personalization_2.php is the verified endpoint that accepts slip `type`
+            if (in_array($skLower, ['nin_personalization', 'personalization'], true) && str_ends_with(strtolower($epNorm), '/personalization.php')) {
+                $epNorm = '/api/v1/personalization_2.php';
+                $url = $this->baseUrl . $epNorm;
+            }
         }
         // 2SureVerify API endpoints accept strictly one identifier per POST request (no native batch field)
         foreach (['tracking_id', 'ticket_id', 'nin'] as $singleKey) {

@@ -23,6 +23,7 @@ use HambakTech\Services\SmsService;
 use HambakTech\Services\AcademyService;
 use HambakTech\Services\DashboardConfigService;
 use HambakTech\Services\AdminAuditService;
+use HambakTech\Services\ServiceVisibilityService;
 use RuntimeException;
 use Throwable;
 
@@ -705,12 +706,14 @@ class AuthController
             (string)($user['assigned_dashboard'] ?? $user['role'] ?? 'customer'),
             'published'
         );
+        ServiceVisibilityService::sendNoCacheHeaders();
         $pinService = new PinSecurityService($this->db);
         Response::success([
             'user' => $user,
             'dashboard_config' => $user['dashboard_config'],
             'pin_policy' => $pinService->getPublicPolicy(),
             'session_policy' => Auth::getSessionPolicyForUser($user, Auth::currentPayload($request), $request->getBearerToken()),
+            'service_visibility' => ServiceVisibilityService::getUserRestrictions($this->db, $user),
         ]);
     }
 

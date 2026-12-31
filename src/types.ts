@@ -556,6 +556,10 @@ export interface AdminOpsProviderOption {
   executable?: boolean;
   unavailable_reason?: string | null;
   supports_subtypes?: boolean;
+  default_slip_type?: string | null;
+  slip_addon_applied?: boolean;
+  slip_addon_cost?: number;
+  slip_addon_provider_id?: string | null;
   subtypes?: ProviderSubtypeOption[];
 }
 
@@ -2349,6 +2353,20 @@ export interface ModificationRequestItem {
   completion_approved_at?: string | null;
   internal_fulfilment_cost?: number;
   routing_snapshot?: Record<string, any> | null;
+  express_slip?: ExpressSlipStatus | null;
+}
+
+export interface ExpressSlipStatus {
+  slip_type: string;
+  slip_label: string;
+  slip_status: 'awaiting_primary' | 'pending' | 'processing' | 'completed' | 'failed_retryable' | 'cancelled_primary_failed' | string;
+  slip_provider_id: string;
+  slip_cost: number;
+  has_slip_document: boolean;
+  can_retry_slip: boolean;
+  attempts: number;
+  last_error?: string | null;
+  completed_at?: string | null;
 }
 
 export interface ModificationStatusHistoryItem {
@@ -2433,7 +2451,12 @@ export interface AdditionalServiceCatalogItem {
   is_refundable: boolean;
   no_record_charge?: number;
   supports_slip_type?: boolean;
+  default_slip_type?: string | null;
   supports_pdf_slip?: boolean;
+  slip_addon_applied?: boolean;
+  slip_addon_cost?: number;
+  slip_addon_provider_id?: string | null;
+  slip_addon_endpoint?: string | null;
   tracking_id_min_length?: number;
   tracking_id_max_length?: number;
   processing_type: 'manual' | string;

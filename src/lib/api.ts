@@ -250,9 +250,17 @@ async function request<T>(endpoint: string, options: ApiRequestOptions = {}): Pr
   let response: Response;
   let rawText = '';
 
+  const shouldBypassCache =
+    fetchOptions.cache !== undefined
+      ? false
+      : /\/api\/(additional-services\/catalog|admin\/ops\/(pricing|additional-services|verification|modifications|enrolments)|verification\/services|modifications\/(services|bvn-types)|enrolments\/services|telecom\/plans|me\/service-visibility|superadmin\/service-visibility|auth\/me)/.test(
+          endpoint
+        );
+
   try {
     response = await fetch(endpoint, {
       ...fetchOptions,
+      ...(shouldBypassCache ? { cache: 'no-store' as RequestCache } : {}),
       headers,
       signal: controller.signal,
     });
@@ -9499,6 +9507,79 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload),
     });
+  },
+  async retryExpressSlip(id: string): Promise<{
+    slip_result: {
+      ok: boolean;
+      status: string;
+      already_completed?: boolean;
+      document_id?: string;
+      slip_type?: string;
+      slip_label?: string;
+      error?: string;
+    };
+    request: any;
+    message?: string;
+  }> {
+    return request(`/api/additional-services/${encodeURIComponent(id)}/retry-express-slip`, {
+      method: 'POST',
+    });
+  },
+  async getMyServiceVisibility(): Promise<{
+    is_superadmin: boolean;
+    disabled_domains: string[];
+    disabled_categories: string[];
+    disabled_services: string[];
+    disabled_options: Array<{ service_domain: string; service_key: string | null; option_key: string }>;
+    active_rules_count: number;
+  }> {
+    return request('/api/me/service-visibility', { cache: 'no-store' });
+  },
+  async getServiceVisibilityRules(): Promise<{ rules: any[]; count: number }> {
+    return request('/api/superadmin/service-visibility/rules', { cache: 'no-store' });
+  },
+  async getServiceVisibilityOptions(): Promise<{
+    staff_users: Array<{ id: string; full_name: string; email: string; role: string; status: string }>;
+    services: Array<{ service_key: string; name: string; provider_id: string; selling_price: number; is_active: number; category_code: string; category_name: string }>;
+    categories: Array<{ code: string; name: string }>;
+    domains: string[];
+    scopes: string[];
+    express_slip_options: Array<{ key: string; label: string; description: string }>;
+  }> {
+    return request('/api/superadmin/service-visibility/options');
+  },
+  async upsertServiceVisibilityRule(payload: {
+    id?: string;
+    scope_type: 'global' | 'group' | 'staff';
+    target_user_id?: string | null;
+    target_group?: string | null;
+    service_domain: string;
+    category_key?: string | null;
+    service_key?: string | null;
+    option_key?: string | null;
+    is_enabled: boolean;
+    reason?: string;
+  }): Promise<{ rule: any; message?: string }> {
+    return request('/api/superadmin/service-visibility/rules', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  async deleteServiceVisibilityRule(id: string): Promise<{ deleted: boolean; id: string }> {
+    return request(`/api/superadmin/service-visibility/rules/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  },
+  async getRevenueAllocations(params?: { limit?: number; provider_id?: string; status?: string }): Promise<{
+    allocations: any[];
+    summary: Array<{ provider_id: string; allocation_role: string; status: string; entry_count: number; total_amount: number }>;
+  }> {
+    const q = new URLSearchParams();
+    if (params?.limit) q.set('limit', String(params.limit));
+    if (params?.provider_id) q.set('provider_id', params.provider_id);
+    if (params?.status) q.set('status', params.status);
+    const qs = q.toString();
+    return request(`/api/superadmin/revenue-allocations${qs ? `?${qs}` : ''}`);
   },
 };
 

@@ -1827,6 +1827,13 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         demoVerificationAvailable={demoVerificationAvailable}
         vninAvailable={vninAvailable}
         bvnRetrievalAvailable={bvnRetrievalAvailable}
+        allowedAdditionalKeys={loadingModServices ? null : new Set(additionalCatalog.map(s => s.service_key))}
+        allowedEnrolmentKeys={loadingModServices ? null : new Set(enrolmentServices.map(s => s.service_key))}
+        hasNinVerify={loadingServices ? true : services.some(s => String(s.key || '').startsWith('nin_v'))}
+        hasPhoneVerify={loadingServices ? true : services.some(s => String(s.key || '').startsWith('phone_v'))}
+        hasBvnVerify={loadingServices ? true : services.some(s => String(s.key || '').startsWith('bvn_v'))}
+        hasNinMod={loadingModServices ? true : ninModServices.length > 0}
+        hasBvnMod={loadingModServices ? true : bvnModServices.length > 0}
         pendingQueryCount={pendingQueryCount}
         totalHistoryCount={
           history.length + modHistory.length + enrolmentHistory.length + additionalHistory.length

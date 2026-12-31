@@ -15,11 +15,13 @@ namespace HambakTech\Controllers;
 
 use Throwable;
 use HambakTech\Core\Auth;
+use HambakTech\Core\Database;
 use HambakTech\Core\Request;
 use HambakTech\Core\Response;
 use HambakTech\Services\AdminOpsContext;
 use HambakTech\Services\AdminOpsDailyReportService;
 use HambakTech\Services\AdminOpsWalletService;
+use HambakTech\Services\ServiceVisibilityService;
 
 class AdminOpsController
 {
@@ -60,8 +62,13 @@ class AdminOpsController
     {
         $user = $this->requireOpsActor($request);
         $isSuperAdmin = AdminOpsWalletService::isSuperAdmin($user);
+        ServiceVisibilityService::sendNoCacheHeaders();
         try {
             $items = $this->opsService->listCostCatalog($isSuperAdmin);
+            if (!$isSuperAdmin) {
+                $db = Database::getInstance();
+                $items = ServiceVisibilityService::filterServicesForUser($db, $user, '*', $items);
+            }
             Response::success([
                 'execution_context' => AdminOpsContext::CONTEXT_ADMIN_INTERNAL,
                 'pricing_mode' => $isSuperAdmin ? 'provider_api_cost_with_markup' : 'operations_rate',
@@ -473,6 +480,9 @@ class AdminOpsController
     public function executeVerification(Request $request): void
     {
         $user = $this->requireOpsActor($request);
+        $body = $request->getBody();
+        $reqSk = strtolower(trim((string)($body['service_key'] ?? $body['serviceKey'] ?? $body['search_type'] ?? '')));
+        ServiceVisibilityService::assertAllowedOrForbidden(Database::getInstance(), $user, 'verification', null, $reqSk !== '' ? $reqSk : null);
         $this->opsService->getOrCreateWallet((string)$user['id'], false);
         $requestedProviderId = $this->extractRequestedProviderId($request);
         AdminOpsContext::enter($user, 'verification', null, null, $requestedProviderId);
@@ -493,8 +503,15 @@ class AdminOpsController
     public function executeAdditional(Request $request): void
     {
         $user = $this->requireOpsActor($request);
+        $body = $request->getBody();
+        $sk = trim((string)($body['service_key'] ?? ''));
+        $optKey = trim((string)($body['type'] ?? ($body['slip_type'] ?? ($body['fields']['type'] ?? ($body['fields']['slip_type'] ?? '')))));
+        $db = Database::getInstance();
+        ServiceVisibilityService::assertAllowedOrForbidden($db, $user, 'additional_services', null, $sk !== '' ? $sk : null);
+        if ($optKey !== '') {
+            ServiceVisibilityService::assertAllowedOrForbidden($db, $user, 'additional_services', null, $sk !== '' ? $sk : null, $optKey);
+        }
         $this->opsService->getOrCreateWallet((string)$user['id'], false);
-        $sk = trim((string)($request->getBody()['service_key'] ?? ''));
         $requestedProviderId = $this->extractRequestedProviderId($request);
         try {
             $costSpec = $sk !== '' ? $this->opsService->resolveStrictProviderCost($sk, $requestedProviderId) : null;
@@ -527,6 +544,7 @@ class AdminOpsController
     public function executeBatchValidation(Request $request): void
     {
         $user = $this->requireOpsActor($request);
+        ServiceVisibilityService::assertAllowedOrForbidden(Database::getInstance(), $user, 'additional_services', 'additional_services', 'nin_validation');
         $this->opsService->getOrCreateWallet((string)$user['id'], false);
         $body = $request->getBody();
         $requestedProviderId = $this->extractRequestedProviderId($request);
@@ -554,9 +572,15 @@ class AdminOpsController
     public function executeBatchTracking(Request $request): void
     {
         $user = $this->requireOpsActor($request);
-        $this->opsService->getOrCreateWallet((string)$user['id'], false);
         $body = $request->getBody();
         $sk = strtolower(trim((string)($body['service_key'] ?? '')));
+        $optKey = trim((string)($body['type'] ?? ($body['slip_type'] ?? ($body['fields']['type'] ?? ($body['fields']['slip_type'] ?? '')))));
+        $db = Database::getInstance();
+        ServiceVisibilityService::assertAllowedOrForbidden($db, $user, 'additional_services', null, $sk !== '' ? $sk : null);
+        if ($optKey !== '') {
+            ServiceVisibilityService::assertAllowedOrForbidden($db, $user, 'additional_services', null, $sk !== '' ? $sk : null, $optKey);
+        }
+        $this->opsService->getOrCreateWallet((string)$user['id'], false);
         $requestedProviderId = $this->extractRequestedProviderId($request);
         try {
             $costSpec = $sk !== '' ? $this->opsService->resolveStrictProviderCost($sk, $requestedProviderId) : null;
@@ -582,8 +606,9 @@ class AdminOpsController
     public function executeModification(Request $request): void
     {
         $user = $this->requireOpsActor($request);
-        $this->opsService->getOrCreateWallet((string)$user['id'], false);
         $sk = trim((string)($request->getBody()['service_key'] ?? ''));
+        ServiceVisibilityService::assertAllowedOrForbidden(Database::getInstance(), $user, 'modification', null, $sk !== '' ? $sk : null);
+        $this->opsService->getOrCreateWallet((string)$user['id'], false);
         $requestedProviderId = $this->extractRequestedProviderId($request);
         try {
             $costSpec = $sk !== '' ? $this->opsService->resolveStrictProviderCost($sk, $requestedProviderId) : null;
@@ -616,8 +641,9 @@ class AdminOpsController
     public function executeEnrolment(Request $request): void
     {
         $user = $this->requireOpsActor($request);
-        $this->opsService->getOrCreateWallet((string)$user['id'], false);
         $sk = trim((string)($request->getBody()['service_key'] ?? ''));
+        ServiceVisibilityService::assertAllowedOrForbidden(Database::getInstance(), $user, 'enrolment', 'enrolment', $sk !== '' ? $sk : null);
+        $this->opsService->getOrCreateWallet((string)$user['id'], false);
         $requestedProviderId = $this->extractRequestedProviderId($request);
         try {
             $costSpec = $sk !== '' ? $this->opsService->resolveStrictProviderCost($sk, $requestedProviderId) : null;

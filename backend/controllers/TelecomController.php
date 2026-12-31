@@ -27,6 +27,7 @@ use HambakTech\Services\ProviderCostExtractor;
 use HambakTech\Services\ProviderResponseSanitizer;
 use HambakTech\Services\AdminAuditService;
 use HambakTech\Services\PricingSafeguardService;
+use HambakTech\Services\ServiceVisibilityService;
 use HambakTech\Adapters\Telecom\TelecomAdapterInterface;
 use HambakTech\Adapters\Telecom\UlamaDataAdapter;
 use HambakTech\Adapters\Telecom\VtpassAdapter;
@@ -1390,6 +1391,26 @@ class TelecomController
             }
         }
 
+        ServiceVisibilityService::sendNoCacheHeaders();
+        $visRole = strtolower(trim((string)($user['role'] ?? 'customer')));
+        if ($visRole !== 'superadmin') {
+            if (empty(ServiceVisibilityService::isAllowed($this->db, $user, 'telecom', 'data', 'data')['allowed'])) {
+                $dataPlans = [];
+                $categoriesByNetwork = [];
+            }
+            if (empty(ServiceVisibilityService::isAllowed($this->db, $user, 'telecom', 'cable', 'cable')['allowed'])) {
+                $cablePackages = [];
+            }
+            if (empty(ServiceVisibilityService::isAllowed($this->db, $user, 'telecom', 'electricity', 'electricity')['allowed'])) {
+                $electricityDiscos = [];
+            }
+            if (empty(ServiceVisibilityService::isAllowed($this->db, $user, 'telecom', 'exam', 'exam')['allowed'])) {
+                $examPackages = [];
+            }
+            if (empty(ServiceVisibilityService::isAllowed($this->db, $user, 'telecom', 'airtime_swap', 'airtime_swap')['allowed'])) {
+                $airtimeSwap = [];
+            }
+        }
         Response::success([
             'activeProvider' => $isAdmin ? $this->activeProviderId : 'sovereign',
             'active_provider' => $isAdmin ? $this->activeProviderId : 'sovereign',
@@ -1463,6 +1484,7 @@ class TelecomController
     {
         $this->ensureDataSchema();
         $user = Auth::requireVerifiedEmail($request);
+        ServiceVisibilityService::assertAllowedOrForbidden($this->db, $user, 'telecom', 'data', 'data');
         $planId = trim((string)($request->input('planId') ?? $request->input('plan_id', '')));
         $rawPhone = trim((string)$request->input('phone', ''));
         $selectedNetwork = strtoupper(trim((string)$request->input('network', '')));
@@ -1743,6 +1765,7 @@ class TelecomController
     {
         $this->ensureDataSchema();
         $user = Auth::requireVerifiedEmail($request);
+        ServiceVisibilityService::assertAllowedOrForbidden($this->db, $user, 'telecom', 'airtime', 'airtime');
         $network = strtoupper(trim((string)$request->input('network', '')));
         if ($network === 'ETISALAT') {
             $network = '9MOBILE';
@@ -2128,6 +2151,7 @@ class TelecomController
     {
         $this->ensureDataSchema();
         $user = Auth::requireVerifiedEmail($request);
+        ServiceVisibilityService::assertAllowedOrForbidden($this->db, $user, 'telecom', 'airtime_pin', 'airtime_pin');
         if (!$this->verifyTransactionPinOrFail($user, $request, 'telecom_pins', 'airtime_pin')) {
             return;
         }
@@ -2572,6 +2596,7 @@ class TelecomController
     {
         $this->ensureDataSchema();
         $user = Auth::requireVerifiedEmail($request);
+        ServiceVisibilityService::assertAllowedOrForbidden($this->db, $user, 'telecom', 'data_pin', 'data_pin');
         if (!$this->verifyTransactionPinOrFail($user, $request, 'telecom_pins', 'data_pin')) {
             return;
         }
@@ -2950,6 +2975,7 @@ class TelecomController
     {
         $this->ensureDataSchema();
         $user = Auth::requireVerifiedEmail($request);
+        ServiceVisibilityService::assertAllowedOrForbidden($this->db, $user, 'telecom', 'airtime_swap', 'airtime_swap');
         if (!self::readAirtimeSwapEnabled($this->db)) {
             Response::error('Airtime to Cash service is currently disabled by administrator.', 403);
             return;
@@ -3192,6 +3218,7 @@ class TelecomController
     {
         $this->ensureDataSchema();
         $user = Auth::requireVerifiedEmail($request);
+        ServiceVisibilityService::assertAllowedOrForbidden($this->db, $user, 'telecom', 'cable', 'cable');
         $provider = strtolower(trim((string)$request->input('provider', 'gotv')));
         $smartcard = trim((string)($request->input('smartcardNumber') ?? $request->input('smartcard', '')));
         $packageCode = trim((string)($request->input('packageId') ?? $request->input('package_code', '')));
@@ -3456,6 +3483,7 @@ class TelecomController
     {
         $this->ensureDataSchema();
         $user = Auth::requireVerifiedEmail($request);
+        ServiceVisibilityService::assertAllowedOrForbidden($this->db, $user, 'telecom', 'electricity', 'electricity');
         $discoCode = trim((string)($request->input('discoId') ?? $request->input('disco', 'ikeja-electric')));
         $meterNumber = trim((string)($request->input('meterNumber') ?? $request->input('meter_number', '')));
         $meterType = trim((string)($request->input('meterType') ?? $request->input('meter_type', 'prepaid')));
@@ -3694,6 +3722,7 @@ class TelecomController
     {
         $this->ensureDataSchema();
         $user = Auth::requireVerifiedEmail($request);
+        ServiceVisibilityService::assertAllowedOrForbidden($this->db, $user, 'telecom', 'exam', 'exam');
         $examName = strtoupper(trim((string)($request->input('examId') ?? $request->input('exam_name', 'WAEC'))));
         $quantity = max(1, min(10, (int)$request->input('quantity', 1)));
         $idempotencyKey = $this->extractIdempotencyKey($request);
@@ -3910,6 +3939,7 @@ class TelecomController
     {
         $this->ensureDataSchema();
         $user = Auth::requireVerifiedEmail($request);
+        ServiceVisibilityService::assertAllowedOrForbidden($this->db, $user, 'telecom', 'bulksms', 'bulksms');
         $smsCfg = self::readBulkSmsSettings($this->db);
         if (!$smsCfg['enabled']) {
             Response::error('Bulk SMS service is currently disabled by administrator.', 403);
