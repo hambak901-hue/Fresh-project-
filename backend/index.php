@@ -1474,13 +1474,18 @@ $router->get('/api/admin/ai/models/hub/files', [PrivateAiStudioController::class
 $router->get('/api/admin/ai/models/downloads', [PrivateAiStudioController::class, 'listDownloadJobs']);
 $router->post('/api/admin/ai/models/download', [PrivateAiStudioController::class, 'startModelDownload']);
 $router->post('/api/admin/ai/models/downloads/:job_id/cancel', [PrivateAiStudioController::class, 'cancelModelDownload']);
+$router->get('/api/admin/ai/models/storage', [PrivateAiStudioController::class, 'storageAudit']);
 $router->get('/api/admin/ai/models', [PrivateAiStudioController::class, 'listModels']);
 $router->get('/api/admin/ai/uploads', [PrivateAiStudioController::class, 'listUploads']);
 $router->delete('/api/admin/ai/uploads/:upload_id', [PrivateAiStudioController::class, 'cancelUpload']);
+$router->get('/api/admin/ai/models/:id/download', [PrivateAiStudioController::class, 'downloadModelFile']);
+$router->post('/api/admin/ai/models/:id/verify-integrity', [PrivateAiStudioController::class, 'verifyModelIntegrity']);
 $router->get('/api/admin/ai/models/:id', [PrivateAiStudioController::class, 'getModel']);
 $router->post('/api/admin/ai/models/:id/validate', [PrivateAiStudioController::class, 'validateModel']);
 $router->delete('/api/admin/ai/models/:id', [PrivateAiStudioController::class, 'deleteModel']);
 $router->post('/api/admin/ai/import/github', [PrivateAiStudioController::class, 'importGithub']);
+$router->get('/api/admin/ai/devices', [PrivateAiStudioController::class, 'listDevices']);
+$router->post('/api/admin/ai/runtime/select', [PrivateAiStudioController::class, 'routePreview']);
 $router->get('/api/admin/ai/runtime/nodes', [PrivateAiStudioController::class, 'listNodes']);
 $router->post('/api/admin/ai/runtime/nodes/register', [PrivateAiStudioController::class, 'registerNode']);
 $router->get('/api/admin/ai/runtime/health', [PrivateAiStudioController::class, 'runtimeHealth']);
@@ -1531,6 +1536,7 @@ $router->post('/api/node/v1/jobs/:id/chunk', [NodeQueueController::class, 'pushC
 $router->post('/api/node/v1/jobs/:id/complete', [NodeQueueController::class, 'completeJob']);
 $router->post('/api/node/v1/jobs/:id/fail', [NodeQueueController::class, 'failJob']);
 $router->get('/api/node/v1/models', [NodeQueueController::class, 'listRegisteredModels']);
+$router->get('/api/node/v1/models/:id/download', [NodeQueueController::class, 'downloadModel']);
 
 // -----------------------------------------------------------------------------
 // SUPER ADMIN GLOBAL SERVICE ACTIVITY & MONTHLY REPORTING (SUPERADMIN ONLY)

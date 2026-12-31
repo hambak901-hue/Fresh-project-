@@ -10,6 +10,8 @@ import type {
   BrowserRuntimeCatalogEntry,
   CompatibilityReport,
   DeployReadiness,
+  DeviceClass,
+  DevicesOverviewResponse,
   DownloadJob,
   EnvKeyEntry,
   HacosBridgeStatus,
@@ -17,6 +19,10 @@ import type {
   HardwareCompatibilityReport,
   HubModelFile,
   HubModelSummary,
+  ModelIntegrityReport,
+  ModelStorageAudit,
+  RoutingInfo,
+  RuntimeRoutePreview,
   StagedWorkspaceFile,
   StudioAuditLog,
   StudioConversationSummary,
@@ -33,6 +39,7 @@ import type {
   StudioToolRun,
   StudioUploadSession,
   StudioUsageLogsResponse,
+  UnregisteredNodeModel,
 } from '../components/private-ai/types';
 
 const BASE = '/api/admin/ai';
@@ -78,7 +85,12 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
 export const privateAiStudioApi = {
   getOverview: () => requestJson<StudioOverviewResponse>('/overview'),
 
-  listModels: () => requestJson<{ success: boolean; models: StudioModel[] }>('/models'),
+  listModels: () =>
+    requestJson<{
+      success: boolean;
+      models: StudioModel[];
+      node_detected_models?: UnregisteredNodeModel[];
+    }>('/models'),
 
   validateModel: (id: string) =>
     requestJson<{
@@ -230,12 +242,26 @@ export const privateAiStudioApi = {
 
   listNodes: () => requestJson<{ success: boolean; nodes: StudioNode[] }>('/runtime/nodes'),
 
+  listDevices: () => requestJson<DevicesOverviewResponse>('/devices'),
+
+  previewRuntimeSelection: (body: {
+    model_id?: string | null;
+    node_id?: string | null;
+    task_type?: string;
+  }) =>
+    requestJson<RuntimeRoutePreview>('/runtime/select', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
   registerNode: (body: {
     name: string;
     runtime_type: StudioNode['runtime_type'];
     mode: StudioNode['mode'];
     endpoint_url?: string;
     is_external_api?: boolean;
+    device_class?: DeviceClass;
+    is_always_on?: boolean;
   }) =>
     requestJson<{ success: boolean; node: StudioNode; one_time_credential: string }>(
       '/runtime/nodes/register',
@@ -286,8 +312,12 @@ export const privateAiStudioApi = {
     requestJson<{
       success: boolean;
       queued?: boolean;
+      unavailable?: boolean;
       job_id?: string;
       node_name?: string;
+      device_class?: DeviceClass | null;
+      fallback_used?: boolean;
+      routing?: RoutingInfo;
       citations?: StudioKnowledgeHit[];
       conversation_id: string;
       user_message: StudioMessage;
@@ -635,8 +665,161 @@ export const privateAiStudioApi = {
       job_id?: string;
       node_name?: string;
       message?: string;
+      routing?: RoutingInfo;
       citations?: StudioKnowledgeHit[];
     }>('/workspace/ask', { method: 'POST', body: JSON.stringify(body) }),
+
+  getModelStorageAudit: () => requestJson<ModelStorageAudit>('/models/storage'),
+
+  verifyModelIntegrity: (modelId: string) =>
+    requestJson<ModelIntegrityReport>(`/models/${encodeURIComponent(modelId)}/verify-integrity`, {
+      method: 'POST',
+    }),
+
+  downloadModelToDevice: async (
+    modelId: string,
+    fallbackFilename: string,
+    opts?: {
+      signal?: AbortSignal;
+      onProgress?: (p: {
+        loadedBytes: number;
+        totalBytes: number;
+        percent: number;
+        speedBps: number;
+        status: string;
+      }) => void;
+    }
+  ): Promise<{
+    filename: string;
+    sizeBytes: number;
+    expectedSha256: string | null;
+    computedSha256: string | null;
+    checksumVerified: boolean | null;
+  }> => {
+    const res = await fetch(`${BASE}/models/${encodeURIComponent(modelId)}/download`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: authHeaders(),
+      signal: opts?.signal,
+    });
+    if (!res.ok) {
+      let msg = `Download failed (${res.status})`;
+      try {
+        const err = await res.json();
+        msg = err?.error || err?.message || msg;
+      } catch {
+        // ignore non-JSON error
+      }
+      throw new Error(msg);
+    }
+
+    const totalHeader = Number(res.headers.get('Content-Length') || res.headers.get('X-Model-Size-Bytes') || 0);
+    const totalBytes = Number.isFinite(totalHeader) && totalHeader > 0 ? totalHeader : 0;
+    const expectedShaRaw = (res.headers.get('X-Checksum-SHA256') || '').trim().toLowerCase();
+    const expectedSha256 = /^[a-f0-9]{64}$/.test(expectedShaRaw) ? expectedShaRaw : null;
+
+    let filename = (res.headers.get('X-Model-Filename') || '').trim();
+    if (!filename) {
+      const disp = res.headers.get('Content-Disposition') || '';
+      const utf8Match = disp.match(/filename\*=UTF-8''([^;]+)/i);
+      const plainMatch = disp.match(/filename="([^"]+)"/i);
+      if (utf8Match?.[1]) {
+        try {
+          filename = decodeURIComponent(utf8Match[1]);
+        } catch {
+          filename = utf8Match[1];
+        }
+      } else if (plainMatch?.[1]) {
+        filename = plainMatch[1];
+      }
+    }
+    if (!filename) filename = fallbackFilename || 'model.gguf';
+
+    const startedAt = Date.now();
+    let loadedBytes = 0;
+    const chunks: BlobPart[] = [];
+
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      let lastReport = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          loadedBytes += value.byteLength;
+          const now = Date.now();
+          if (now - lastReport >= 120) {
+            lastReport = now;
+            const elapsedSec = Math.max(0.15, (now - startedAt) / 1000);
+            opts?.onProgress?.({
+              loadedBytes,
+              totalBytes,
+              percent: totalBytes > 0 ? Math.min(99, Math.round((loadedBytes / totalBytes) * 100)) : 0,
+              speedBps: loadedBytes / elapsedSec,
+              status: 'downloading',
+            });
+          }
+        }
+      }
+    } else {
+      const buf = new Uint8Array(await res.arrayBuffer());
+      chunks.push(buf);
+      loadedBytes = buf.byteLength;
+    }
+
+    const blob = new Blob(chunks, { type: 'application/octet-stream' });
+    let computedSha256: string | null = null;
+    let checksumVerified: boolean | null = null;
+
+    // Verify SHA-256 directly in browser when size fits comfortably in memory (<= 256 MB)
+    if (window.crypto?.subtle && blob.size > 0 && blob.size <= 256 * 1024 * 1024) {
+      opts?.onProgress?.({
+        loadedBytes,
+        totalBytes: totalBytes || loadedBytes,
+        percent: 99,
+        speedBps: loadedBytes / Math.max(0.15, (Date.now() - startedAt) / 1000),
+        status: 'verifying',
+      });
+      const digest = await window.crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+      computedSha256 = Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+      if (expectedSha256) {
+        checksumVerified = computedSha256 === expectedSha256;
+        if (!checksumVerified) {
+          throw new Error(
+            `Checksum mismatch! Expected ${expectedSha256.slice(0, 16)}…, got ${computedSha256.slice(0, 16)}…. Download was aborted for safety.`
+          );
+        }
+      }
+    }
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+
+    opts?.onProgress?.({
+      loadedBytes,
+      totalBytes: totalBytes || loadedBytes,
+      percent: 100,
+      speedBps: loadedBytes / Math.max(0.15, (Date.now() - startedAt) / 1000),
+      status: 'completed',
+    });
+
+    return {
+      filename,
+      sizeBytes: blob.size,
+      expectedSha256,
+      computedSha256,
+      checksumVerified,
+    };
+  },
 
   downloadNodeKit: async () => {
     const res = await fetch(`${BASE}/node-kit/download`, {

@@ -63,6 +63,32 @@ const methodLabel = (method?: string): string => {
   return 'EXTERNAL PROVIDER';
 };
 
+const sourceLabel = (sourceTable?: string): string => {
+  switch (sourceTable) {
+    case 'verification_records': return 'Verification Order';
+    case 'modification_requests': return 'Modification Order';
+    case 'enrolment_orders': return 'Enrolment Order';
+    case 'telecom_orders': return 'VTU / Telecom Order';
+    case 'printing_orders': return 'Printing Order';
+    case 'kyc_submissions': return 'KYC Submission';
+    case 'payment_records': return 'Payment Gateway';
+    case 'admin_ops_transactions': return 'Admin Ops';
+    case 'wallet_ledger': return 'Wallet Ledger';
+    case 'transactions': return 'Wallet Transaction';
+    case 'activity_footprints': return 'Customer Action';
+    case 'provider_logs': return 'Provider API Call';
+    case 'provider_routing_decisions': return 'Routing Audit';
+    case 'neco_batch_payments': return 'NECO Batch';
+    case 'academy_payments': return 'Academy Payment';
+    case 'accounting_physical_sales': return 'Counter POS';
+    case 'referrals': return 'Referral';
+    case 'referral_rewards': return 'Referral Reward';
+    case 'ProductOrder': return 'Store Order';
+    case 'PaymentTransaction': return 'Store Payment';
+    default: return sourceTable || 'Activity';
+  }
+};
+
 export const GlobalServiceActivityTab: React.FC = () => {
   const { user } = useAuth();
   const [subTab, setSubTab] = useState<SubTab>('overview');
@@ -367,6 +393,18 @@ export const GlobalServiceActivityTab: React.FC = () => {
             className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 dark:bg-slate-700 text-white hover:bg-slate-700"
           >
             Apply Range
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const todayWat = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' }).format(new Date());
+              setDateFrom(todayWat);
+              setDateTo(todayWat);
+              void loadDashboard({ df: todayWat, dt: todayWat, sync: true });
+            }}
+            className="px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            Today
           </button>
           {(dateFrom || dateTo) && (
             <button
@@ -746,7 +784,9 @@ export const GlobalServiceActivityTab: React.FC = () => {
                             </td>
                             <td className="py-2.5 px-3">
                               <div className="font-semibold text-slate-900 dark:text-white">{r.service_name}</div>
-                              <div className="text-[11px] text-slate-500">{r.user_name} &bull; {r.category}</div>
+                              <div className="text-[11px] text-slate-500">
+                                {r.user_name} &bull; {r.category} &bull; <span className="font-medium text-indigo-600 dark:text-indigo-400">{sourceLabel(r.source_table)}</span>
+                              </div>
                             </td>
                             <td className="py-2.5 px-3">
                               <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1">

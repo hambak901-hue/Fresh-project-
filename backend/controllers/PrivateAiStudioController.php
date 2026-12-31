@@ -19,6 +19,7 @@ use HambakTech\Services\PrivateAiStudio\NodePullQueueService;
 use HambakTech\Services\PrivateAiStudio\OpenAiCompatibleRuntimeAdapter;
 use HambakTech\Services\PrivateAiStudio\PrivateAiKnowledgeService;
 use HambakTech\Services\PrivateAiStudio\PrivateAiStudioService;
+use HambakTech\Services\PrivateAiStudio\RuntimeRouterService;
 use Throwable;
 use ZipArchive;
 
@@ -55,12 +56,12 @@ class PrivateAiStudioController
             'SELECT id, name, mode, endpoint_url, credential_hint, (outbound_bearer_encrypted IS NOT NULL AND outbound_bearer_encrypted <> "") AS has_outbound_bearer, runtime_type, runtime_version, hardware_json, loaded_models_json, queue_depth, is_external_api, status, last_heartbeat_at, revoked_at, created_at
              FROM ai_runtime_nodes ORDER BY created_at DESC'
         );
-        $models = $this->db->fetchAll('SELECT * FROM ai_models ORDER BY created_at DESC');
+        $models = $this->enrichModelsForLibrary($this->db->fetchAll('SELECT * FROM ai_models ORDER BY created_at DESC'), $nodes);
         $settings = PrivateAiStudioService::getSettings($this->db);
         $hosting = PrivateAiStudioService::getHostingCapabilities();
         $usedStorageBytes = 0;
         foreach ($models as $m) {
-            $usedStorageBytes += max(0, (int)($m['size_bytes'] ?? 0));
+            $usedStorageBytes += max(0, (int)(!empty($m['file_exists']) ? ($m['actual_size_bytes'] ?? 0) : ($m['size_bytes'] ?? 0)));
         }
         $quotaMb = max(0, (int)($settings['storage_quota_mb'] ?? 0));
         $hosting['used_storage_bytes'] = $usedStorageBytes;
@@ -160,8 +161,16 @@ class PrivateAiStudioController
     public function listModels(Request $request): void
     {
         $this->requireSuperAdmin($request);
-        $models = $this->db->fetchAll('SELECT * FROM ai_models ORDER BY created_at DESC');
-        Response::success(['models' => $models]);
+        NodePullQueueService::markStaleNodesOffline($this->db);
+        $nodes = $this->db->fetchAll(
+            'SELECT id, name, runtime_type, status, hardware_json, loaded_models_json, last_heartbeat_at FROM ai_runtime_nodes WHERE status <> "revoked"'
+        );
+        $rawModels = $this->db->fetchAll('SELECT * FROM ai_models ORDER BY created_at DESC');
+        $models = $this->enrichModelsForLibrary($rawModels, $nodes);
+        Response::success([
+            'models' => $models,
+            'node_detected_models' => $this->collectUnregisteredNodeModels($models, $nodes),
+        ]);
     }
 
     public function getModel(Request $request, array $params = []): void
@@ -208,16 +217,36 @@ class PrivateAiStudioController
         if (!$model) {
             Response::notFound('Model not found.');
         }
-        if (!empty($model['storage_key'])) {
-            $storage = PrivateAiStudioService::resolvePrivateStorageRoot();
-            $path = $storage['path'] . '/' . basename((string)$model['storage_key']);
-            if (is_file($path)) {
-                @unlink($path);
-            }
+
+        // Protect models currently loaded on an online node or referenced by queued/running inference jobs
+        $inUseReasons = $this->checkModelInUse($model);
+        if (!empty($inUseReasons)) {
+            Response::error(
+                'Cannot remove server copy while model is in use: ' . implode('; ', $inUseReasons),
+                409,
+                ['in_use_reasons' => $inUseReasons],
+                'MODEL_IN_USE'
+            );
+        }
+
+        $fileRemoved = false;
+        $freedBytes = 0;
+        $resolved = self::resolveVerifiedModelPath($model);
+        if (!empty($resolved['ok']) && !empty($resolved['path']) && is_file($resolved['path'])) {
+            $freedBytes = (int)(@filesize($resolved['path']) ?: 0);
+            $fileRemoved = @unlink($resolved['path']);
+        }
+
+        try {
+            $this->db->execute('DELETE FROM ai_model_files WHERE model_id = :id', ['id' => $id]);
+        } catch (Throwable) {
         }
         $this->db->execute('DELETE FROM ai_models WHERE id = :id', ['id' => $id]);
-        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'model_deleted', 'model', $id, ['name' => $model['name']], null, $request);
-        Response::success(['deleted' => true, 'id' => $id]);
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'model_deleted', 'model', $id, ['name' => $model['name'], 'storage_key' => $model['storage_key'] ?? null], [
+            'file_removed' => $fileRemoved,
+            'freed_bytes' => $freedBytes,
+        ], $request);
+        Response::success(['deleted' => true, 'id' => $id, 'file_removed' => $fileRemoved, 'freed_bytes' => $freedBytes]);
     }
 
     public function listNodes(Request $request): void
@@ -229,7 +258,97 @@ class PrivateAiStudioController
             'SELECT id, name, mode, endpoint_url, credential_hint, (outbound_bearer_encrypted IS NOT NULL AND outbound_bearer_encrypted <> "") AS has_outbound_bearer, runtime_type, runtime_version, hardware_json, loaded_models_json, queue_depth, is_external_api, status, last_heartbeat_at, revoked_at, created_at
              FROM ai_runtime_nodes ORDER BY created_at DESC'
         );
-        Response::success(['nodes' => $nodes]);
+        $enriched = array_map(static fn(array $n): array => array_merge($n, RuntimeRouterService::enrichNode($n)), $nodes);
+        Response::success(['nodes' => $enriched]);
+    }
+
+    /**
+     * GET /api/admin/ai/devices
+     * Unified device & runtime management overview (always-on server, HP, Toshiba, optional Android).
+     */
+    public function listDevices(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        PrivateAiStudioService::ensureRuntimeNodeBearerColumn($this->db);
+        NodePullQueueService::markStaleNodesOffline($this->db);
+        $rows = $this->db->fetchAll(
+            'SELECT id, name, mode, endpoint_url, credential_hint, (outbound_bearer_encrypted IS NOT NULL AND outbound_bearer_encrypted <> "") AS has_outbound_bearer, runtime_type, runtime_version, hardware_json, loaded_models_json, queue_depth, is_external_api, status, last_heartbeat_at, revoked_at, created_at
+             FROM ai_runtime_nodes
+             ORDER BY created_at DESC'
+        );
+        $devices = array_map(static fn(array $n): array => RuntimeRouterService::enrichNode($n), $rows);
+        $infra = RuntimeRouterService::buildInfrastructureStatus($devices);
+
+        $recentJobs = [];
+        try {
+            $recentJobs = $this->db->fetchAll(
+                'SELECT id, request_source, conversation_id, node_id, model_id, model_name, runtime_type,
+                        status, prompt_tokens, completion_tokens, total_tokens, tokens_per_sec, latency_ms,
+                        error_message, created_at, completed_at
+                 FROM ai_inference_jobs
+                 ORDER BY created_at DESC
+                 LIMIT 20'
+            );
+        } catch (Throwable) {
+        }
+
+        $activeDecision = RuntimeRouterService::selectBestRuntime(
+            $this->db,
+            null,
+            null,
+            'chat',
+            !empty(PrivateAiStudioService::getSettings($this->db)['private_local_models_only'])
+        );
+
+        Response::success([
+            'devices' => $devices,
+            'infrastructure' => $infra,
+            'recommended_node' => $activeDecision['selected_enriched'],
+            'routing_summary' => $activeDecision['explanation'],
+            'recent_jobs' => $recentJobs,
+            'android_runtime_assessment' => [
+                'windows_kit_supported_on_android' => false,
+                'recommended_mobile_mode' => 'PWA / Mobile Web connected to Always-On HAMBAK Server',
+                'optional_local_options' => [
+                    'Termux + llama.cpp (ARM64) running hambak_node.py with device_class="android_local" (advanced users; 6–8+ GB RAM recommended for SmolLM2 135M / 0.5B–1B Q4).',
+                    'Browser WebLLM (WebGPU) on compatible flagship Android Chrome devices only (memory-capped and optional).',
+                ],
+                'storage_note' => 'Android scoped storage restricts arbitrary background disk access; keep models inside Termux home or approved app storage.',
+            ],
+            'checked_at_utc' => gmdate('c'),
+        ]);
+    }
+
+    /**
+     * POST /api/admin/ai/runtime/select
+     * Transparent preview of intelligent runtime selection for a given model/node/task.
+     */
+    public function routePreview(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        $body = $request->getBody() ?: [];
+        $modelRow = !empty($body['model_id'])
+            ? $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => (string)$body['model_id']])
+            : null;
+        if ($modelRow && $this->isVisionProjectorModel($modelRow)) {
+            Response::error('Vision projector (mmproj/CLIP) is NOT a standalone text LLM.', 422, null, 'MODEL_NOT_STANDALONE_LLM');
+        }
+        $settings = PrivateAiStudioService::getSettings($this->db);
+        $decision = RuntimeRouterService::selectBestRuntime(
+            $this->db,
+            $modelRow ?: null,
+            isset($body['node_id']) ? (string)$body['node_id'] : null,
+            (string)($body['task_type'] ?? 'chat'),
+            !empty($settings['private_local_models_only'])
+        );
+        Response::success([
+            'selected_device' => $decision['selected_enriched'],
+            'fallback_used' => $decision['fallback_used'],
+            'fallback_reason' => $decision['fallback_reason'],
+            'requested_node_status' => $decision['requested_node_status'],
+            'explanation' => $decision['explanation'],
+            'alternatives' => $decision['alternatives'],
+        ]);
     }
 
     public function registerNode(Request $request): void
@@ -266,11 +385,19 @@ class PrivateAiStudioController
         $outboundEnc = ($needsEndpoint && $outboundBearer !== '')
             ? PrivateAiStudioService::encryptNodeBearer($outboundBearer)
             : null;
+        $deviceClassRaw = strtolower(trim((string)($body['device_class'] ?? '')));
+        $initialHw = null;
+        if ($deviceClassRaw !== '' && in_array($deviceClassRaw, RuntimeRouterService::VALID_DEVICE_CLASSES, true)) {
+            $initialHw = json_encode([
+                'device_class' => $deviceClassRaw,
+                'is_always_on' => $deviceClassRaw === 'always_on_server' || !empty($body['is_always_on']),
+            ], JSON_UNESCAPED_SLASHES);
+        }
         $nodeId = 'nod_' . bin2hex(random_bytes(8));
         $this->db->execute(
             'INSERT INTO ai_runtime_nodes
-             (id, name, mode, endpoint_url, credential_hash, credential_hint, outbound_bearer_encrypted, runtime_type, is_external_api, status, created_by_user_id)
-             VALUES (:id, :name, :mode, :ep, :ch, :hint, :ob, :rt, :ext, :st, :uid)',
+             (id, name, mode, endpoint_url, credential_hash, credential_hint, outbound_bearer_encrypted, runtime_type, hardware_json, is_external_api, status, created_by_user_id)
+             VALUES (:id, :name, :mode, :ep, :ch, :hint, :ob, :rt, :hw, :ext, :st, :uid)',
             [
                 'id' => $nodeId, 'name' => $name,
                 'mode' => in_array($mode, ['shared_hosting_management', 'local_runtime', 'vps_cpu', 'gpu'], true) ? $mode : 'local_runtime',
@@ -279,14 +406,15 @@ class PrivateAiStudioController
                 'hint' => substr($rawToken, 0, 12) . '…',
                 'ob' => $outboundEnc,
                 'rt' => $runtimeType,
+                'hw' => $initialHw,
                 'ext' => in_array($runtimeType, ['browser_webllm', 'llama_cpp_pull'], true) ? 0 : $isExternal,
                 'st' => in_array($runtimeType, ['mock_test', 'browser_webllm'], true) ? 'online' : 'offline',
                 'uid' => (string)$user['id'],
             ]
         );
-        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'runtime_node_registered', 'runtime_node', $nodeId, null, ['name' => $name, 'runtime_type' => $runtimeType, 'has_outbound_bearer' => $outboundEnc !== null], $request);
-        $node = $this->db->fetchOne('SELECT id, name, mode, endpoint_url, credential_hint, (outbound_bearer_encrypted IS NOT NULL AND outbound_bearer_encrypted <> "") AS has_outbound_bearer, runtime_type, is_external_api, status, created_at FROM ai_runtime_nodes WHERE id = :id', ['id' => $nodeId]);
-        Response::success(['node' => $node, 'one_time_credential' => $rawToken], 'Runtime node registered. Store this credential now; it will not be shown again.', 201);
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'runtime_node_registered', 'runtime_node', $nodeId, null, ['name' => $name, 'runtime_type' => $runtimeType, 'device_class' => $deviceClassRaw ?: null, 'has_outbound_bearer' => $outboundEnc !== null], $request);
+        $node = $this->db->fetchOne('SELECT id, name, mode, endpoint_url, credential_hint, (outbound_bearer_encrypted IS NOT NULL AND outbound_bearer_encrypted <> "") AS has_outbound_bearer, runtime_type, hardware_json, is_external_api, status, created_at FROM ai_runtime_nodes WHERE id = :id', ['id' => $nodeId]);
+        Response::success(['node' => $node ? array_merge($node, RuntimeRouterService::enrichNode($node)) : $node, 'one_time_credential' => $rawToken], 'Runtime node registered. Store this credential now; it will not be shown again.', 201);
     }
 
     public function updateNodeBearer(Request $request, array $params = []): void
@@ -493,16 +621,7 @@ class PrivateAiStudioController
         );
 
         $settings = PrivateAiStudioService::getSettings($this->db);
-        NodePullQueueService::markStaleNodesOffline($this->db);
         $nodeId = trim((string)($body['node_id'] ?? ''));
-        $node = $nodeId !== ''
-            ? $this->db->fetchOne('SELECT * FROM ai_runtime_nodes WHERE id = :id AND status <> "revoked" LIMIT 1', ['id' => $nodeId])
-            : (NodePullQueueService::findOnlinePullNode($this->db)
-                ?: $this->db->fetchOne('SELECT * FROM ai_runtime_nodes WHERE status = "online" ORDER BY last_heartbeat_at DESC LIMIT 1'));
-
-        if ($node && !empty($node['is_external_api']) && !empty($settings['private_local_models_only'])) {
-            Response::error('Blocked by Private Local Models Only policy.', 403, null, 'PRIVATE_LOCAL_ONLY');
-        }
 
         // Automatically retrieve relevant approved HAMBAK Knowledge Base chunks (zero paid embeddings)
         $kbHits = !empty($body['use_knowledge_base'] ?? true)
@@ -512,17 +631,34 @@ class PrivateAiStudioController
 
         $history = $this->db->fetchAll('SELECT role, content FROM ai_messages WHERE conversation_id = :cid ORDER BY created_at ASC LIMIT 24', ['cid' => $convId]);
         $modelRow = !empty($body['model_id']) ? $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => (string)$body['model_id']]) : null;
+        if ($modelRow && $this->isVisionProjectorModel($modelRow)) {
+            Response::error('Selected file is a multimodal vision projector (mmproj/CLIP), NOT a standalone text LLM. Select a standalone language model such as SmolLM2 or Qwen2.5.', 422, null, 'MODEL_NOT_STANDALONE_LLM');
+        }
 
-        // If selected/active node is an online outbound-pull Windows CPU node, enqueue async job (works for BOTH laptop & Android phone!)
+        $routing = RuntimeRouterService::selectBestRuntime(
+            $this->db,
+            $modelRow ?: null,
+            $nodeId !== '' ? $nodeId : null,
+            strtolower(trim((string)($body['mode'] ?? 'chat'))),
+            !empty($settings['private_local_models_only'])
+        );
+        $node = $routing['selected'];
+
+        if ($node && !empty($node['is_external_api']) && !empty($settings['private_local_models_only'])) {
+            Response::error('Blocked by Private Local Models Only policy.', 403, null, 'PRIVATE_LOCAL_ONLY');
+        }
+
+        // If selected/routed node is an online outbound-pull runtime (always-on server, HP/Toshiba laptop, or optional Android), enqueue async job
         if ($node && ($node['runtime_type'] ?? '') === 'llama_cpp_pull' && NodePullQueueService::isNodeFreshlyOnline($node)) {
             $sysLines = [];
             $modeRaw = strtolower(trim((string)($body['mode'] ?? 'chat')));
+            $runtimeMode = RuntimeRouterService::resolveRuntimeMode($node);
             if (!empty($body['system_prompt'])) {
                 $sysLines[] = trim((string)$body['system_prompt']);
             } elseif ($modeRaw === 'coding') {
-                $sysLines[] = 'You are HAMBAK Coding Assistant running on the CEO private local CPU node (llama.cpp). Never request or fabricate production passwords or .env secrets.';
+                $sysLines[] = 'You are HAMBAK Coding Assistant running on a private self-hosted llama.cpp runtime. Never request or fabricate production passwords or .env secrets.';
             } else {
-                $sysLines[] = 'You are HAMBAK Private AI Studio assistant running strictly on the private local CPU node (zero third-party APIs).';
+                $sysLines[] = 'You are HAMBAK Private AI Studio assistant running strictly on a private self-hosted runtime (zero third-party APIs).';
             }
             if ($kbContext !== '') {
                 $sysLines[] = $kbContext;
@@ -533,11 +669,11 @@ class PrivateAiStudioController
             }
 
             $astMsgId = 'msg_' . bin2hex(random_bytes(8));
-            $modelLabel = (string)($modelRow['name'] ?? 'Windows Local GGUF');
+            $modelLabel = (string)($modelRow['name'] ?? 'Private Local GGUF');
             $this->db->execute(
                 'INSERT INTO ai_messages (id, conversation_id, role, content, model_name, runtime_mode, is_mock, token_count, latency_ms, status)
-                 VALUES (:id, :cid, "assistant", "", :mn, "llama_cpp_pull_windows", 0, 0, 0, "completed")',
-                ['id' => $astMsgId, 'cid' => $convId, 'mn' => $modelLabel]
+                 VALUES (:id, :cid, "assistant", "", :mn, :rm, 0, 0, 0, "completed")',
+                ['id' => $astMsgId, 'cid' => $convId, 'mn' => $modelLabel, 'rm' => $runtimeMode]
             );
 
             $job = NodePullQueueService::enqueueJob($this->db, [
@@ -553,17 +689,59 @@ class PrivateAiStudioController
                 'created_by_user_id' => (string)$user['id'],
             ]);
 
-            PrivateAiStudioService::audit($this->db, (string)$user['id'], 'chat_job_queued', 'inference_job', (string)$job['id'], null, ['node_id' => $node['id'], 'model' => $modelLabel, 'kb_citations' => count($kbHits)], $request);
+            PrivateAiStudioService::audit($this->db, (string)$user['id'], 'chat_job_queued', 'inference_job', (string)$job['id'], null, [
+                'node_id' => $node['id'],
+                'device_class' => $routing['selected_enriched']['device_class'] ?? null,
+                'fallback_used' => $routing['fallback_used'],
+                'model' => $modelLabel,
+                'kb_citations' => count($kbHits),
+            ], $request);
             Response::success([
                 'queued' => true,
                 'job_id' => (string)$job['id'],
                 'conversation_id' => $convId,
                 'node_id' => (string)$node['id'],
                 'node_name' => (string)$node['name'],
+                'routing' => [
+                    'device_class' => $routing['selected_enriched']['device_class'] ?? null,
+                    'device_label' => $routing['selected_enriched']['device_label'] ?? null,
+                    'fallback_used' => $routing['fallback_used'],
+                    'fallback_reason' => $routing['fallback_reason'],
+                    'explanation' => $routing['explanation'],
+                    'alternatives' => $routing['alternatives'],
+                ],
                 'citations' => $kbHits,
                 'user_message' => $this->db->fetchOne('SELECT * FROM ai_messages WHERE id = :id', ['id' => $userMsgId]),
                 'assistant_message' => $this->db->fetchOne('SELECT * FROM ai_messages WHERE id = :id', ['id' => $astMsgId]),
-            ], 'Inference job queued for HAMBAK Private AI Node.', 202);
+            ], $routing['fallback_used'] ? (string)$routing['fallback_reason'] : 'Inference job queued for private HAMBAK runtime.', 202);
+        }
+
+        // If no compatible private runtime is online, return honest explanation without queuing to offline laptops or calling external APIs
+        if (!$node) {
+            $astMsgId = 'msg_' . bin2hex(random_bytes(8));
+            $offlineText = (string)$routing['explanation'];
+            $this->db->execute(
+                'INSERT INTO ai_messages (id, conversation_id, role, content, model_name, runtime_mode, is_mock, token_count, latency_ms, status)
+                 VALUES (:id, :cid, "assistant", :c, :mn, "shared_hosting_management", 0, 0, 0, "unavailable")',
+                ['id' => $astMsgId, 'cid' => $convId, 'c' => $offlineText, 'mn' => $modelRow['name'] ?? 'No online runtime']
+            );
+            $this->db->execute('UPDATE ai_conversations SET updated_at = NOW() WHERE id = :id', ['id' => $convId]);
+            Response::success([
+                'queued' => false,
+                'unavailable' => true,
+                'conversation_id' => $convId,
+                'routing' => [
+                    'device_class' => null,
+                    'fallback_used' => false,
+                    'fallback_reason' => null,
+                    'requested_node_status' => $routing['requested_node_status'],
+                    'explanation' => $offlineText,
+                    'alternatives' => [],
+                ],
+                'citations' => $kbHits,
+                'user_message' => $this->db->fetchOne('SELECT * FROM ai_messages WHERE id = :id', ['id' => $userMsgId]),
+                'assistant_message' => $this->db->fetchOne('SELECT * FROM ai_messages WHERE id = :id', ['id' => $astMsgId]),
+            ]);
         }
 
         $adapter = PrivateAiStudioService::resolveAdapterForNode($node, null, !empty($settings['private_local_models_only']));
@@ -1736,39 +1914,92 @@ class PrivateAiStudioController
         $sys = ($rolePrompts[$module] ?? 'You are HAMBAK Private AI Studio workspace assistant.') . ($kbBlock !== '' ? "\n\n{$kbBlock}" : '');
         $userMsg = $safeContext !== '' ? "Context:\n```\n{$safeContext}\n```\n\nTask:\n{$prompt}" : $prompt;
 
-        $pullNode = NodePullQueueService::findOnlinePullNode($this->db, isset($body['node_id']) ? (string)$body['node_id'] : null);
-        if (!$pullNode) {
+        $settings = PrivateAiStudioService::getSettings($this->db);
+        $modelRow = !empty($body['model_id']) ? $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => (string)$body['model_id']]) : null;
+        if ($modelRow && $this->isVisionProjectorModel($modelRow)) {
+            Response::error('Selected file is a multimodal vision projector (mmproj/CLIP), NOT a standalone text LLM.', 422, null, 'MODEL_NOT_STANDALONE_LLM');
+        }
+
+        $routing = RuntimeRouterService::selectBestRuntime(
+            $this->db,
+            $modelRow ?: null,
+            isset($body['node_id']) ? (string)$body['node_id'] : null,
+            $module,
+            !empty($settings['private_local_models_only'])
+        );
+        $selectedNode = $routing['selected'];
+        if (!$selectedNode) {
             Response::success([
                 'status' => 'offline',
                 'queued' => false,
-                'message' => 'No online HAMBAK Private AI Node detected (heartbeat > 60s). Start start_hambak_node.bat on your Windows PC, or use Browser WebLLM if your device supports WebGPU.',
+                'message' => (string)$routing['explanation'],
+                'routing' => [
+                    'fallback_used' => false,
+                    'alternatives' => [],
+                ],
                 'citations' => $kbHits,
             ]);
         }
 
-        $modelRow = !empty($body['model_id']) ? $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => (string)$body['model_id']]) : null;
-        $job = NodePullQueueService::enqueueJob($this->db, [
-            'request_source' => $module === 'file_analysis' ? 'file_analysis' : 'workspace_tool',
-            'node_id' => (string)$pullNode['id'],
-            'model_id' => $modelRow['id'] ?? null,
-            'model_name' => (string)($modelRow['name'] ?? 'Windows Local GGUF'),
+        if (($selectedNode['runtime_type'] ?? '') === 'llama_cpp_pull') {
+            $job = NodePullQueueService::enqueueJob($this->db, [
+                'request_source' => $module === 'file_analysis' ? 'file_analysis' : 'workspace_tool',
+                'node_id' => (string)$selectedNode['id'],
+                'model_id' => $modelRow['id'] ?? null,
+                'model_name' => (string)($modelRow['name'] ?? 'Private Local GGUF'),
+                'messages' => [
+                    ['role' => 'system', 'content' => $sys],
+                    ['role' => 'user', 'content' => $userMsg],
+                ],
+                'options' => is_array($body['options'] ?? null) ? $body['options'] : ['max_tokens' => 768, 'temperature' => 0.25],
+                'citations' => $kbHits,
+                'created_by_user_id' => (string)$user['id'],
+            ]);
+
+            Response::success([
+                'status' => 'queued',
+                'queued' => true,
+                'job_id' => (string)$job['id'],
+                'node_id' => (string)$selectedNode['id'],
+                'node_name' => (string)$selectedNode['name'],
+                'routing' => [
+                    'device_class' => $routing['selected_enriched']['device_class'] ?? null,
+                    'fallback_used' => $routing['fallback_used'],
+                    'fallback_reason' => $routing['fallback_reason'],
+                    'explanation' => $routing['explanation'],
+                ],
+                'citations' => $kbHits,
+            ], $routing['fallback_used'] ? (string)$routing['fallback_reason'] : 'Workspace request queued for private HAMBAK runtime.', 202);
+        }
+
+        // Direct online OpenAI-compatible runtime (e.g. always-on llama.cpp/Ollama/vLLM)
+        $adapter = PrivateAiStudioService::resolveAdapterForNode($selectedNode, null, !empty($settings['private_local_models_only']));
+        $gen = $adapter->generate([
+            'prompt' => $userMsg,
             'messages' => [
                 ['role' => 'system', 'content' => $sys],
                 ['role' => 'user', 'content' => $userMsg],
             ],
+            'model_name' => $modelRow['name'] ?? 'default',
+            'runtime_model_id' => $modelRow['alias'] ?? $modelRow['name'] ?? 'default',
             'options' => is_array($body['options'] ?? null) ? $body['options'] : ['max_tokens' => 768, 'temperature' => 0.25],
-            'citations' => $kbHits,
-            'created_by_user_id' => (string)$user['id'],
         ]);
-
         Response::success([
-            'status' => 'queued',
-            'queued' => true,
-            'job_id' => (string)$job['id'],
-            'node_id' => (string)$pullNode['id'],
-            'node_name' => (string)$pullNode['name'],
+            'status' => (string)($gen['status'] ?? 'completed'),
+            'queued' => false,
+            'node_id' => (string)$selectedNode['id'],
+            'node_name' => (string)$selectedNode['name'],
+            'content' => (string)($gen['content'] ?? ''),
+            'model_name' => (string)($gen['model_name'] ?? ''),
+            'latency_ms' => (int)($gen['latency_ms'] ?? 0),
+            'routing' => [
+                'device_class' => $routing['selected_enriched']['device_class'] ?? null,
+                'fallback_used' => $routing['fallback_used'],
+                'fallback_reason' => $routing['fallback_reason'],
+                'explanation' => $routing['explanation'],
+            ],
             'citations' => $kbHits,
-        ], 'Workspace request queued for HAMBAK Private AI Node.', 202);
+        ]);
     }
 
     public function downloadNodeKit(Request $request): void
@@ -1817,5 +2048,670 @@ class PrivateAiStudioController
         readfile($tmpZip);
         @unlink($tmpZip);
         exit;
+    }
+
+    // =========================================================================
+    // Model Library Audit, Local Streaming Download, Integrity Verify & Helpers
+    // =========================================================================
+
+    /**
+     * Resolve and strictly verify a model file resides inside the private storage root.
+     * @param array<string, mixed> $model
+     * @return array{ok: bool, path: string, real_root: string, outside_webroot: bool, size_bytes: int, error?: string}
+     */
+    public static function resolveVerifiedModelPath(array $model): array
+    {
+        $storage = PrivateAiStudioService::resolvePrivateStorageRoot();
+        $rootReal = realpath($storage['path']) ?: rtrim($storage['path'], '/');
+        $rootNorm = rtrim(str_replace('\\', '/', $rootReal), '/');
+        $key = basename(trim((string)($model['storage_key'] ?? '')));
+        if ($key === '' || $key === '.' || $key === '..') {
+            return ['ok' => false, 'path' => '', 'real_root' => $rootNorm, 'outside_webroot' => (bool)$storage['outside_webroot'], 'size_bytes' => 0, 'error' => 'Model record has no valid storage_key.'];
+        }
+        $candidate = $rootNorm . '/' . $key;
+        if (!is_file($candidate)) {
+            return ['ok' => false, 'path' => $candidate, 'real_root' => $rootNorm, 'outside_webroot' => (bool)$storage['outside_webroot'], 'size_bytes' => 0, 'error' => 'Model file not found on server disk.'];
+        }
+        $fileReal = realpath($candidate);
+        if ($fileReal === false) {
+            return ['ok' => false, 'path' => $candidate, 'real_root' => $rootNorm, 'outside_webroot' => (bool)$storage['outside_webroot'], 'size_bytes' => 0, 'error' => 'Unable to resolve real file path.'];
+        }
+        $fileNorm = str_replace('\\', '/', $fileReal);
+        if (!str_starts_with($fileNorm, $rootNorm . '/')) {
+            return ['ok' => false, 'path' => '', 'real_root' => $rootNorm, 'outside_webroot' => false, 'size_bytes' => 0, 'error' => 'Blocked unsafe storage path outside private model root.'];
+        }
+        $sz = (int)(@filesize($fileNorm) ?: 0);
+        return ['ok' => true, 'path' => $fileNorm, 'real_root' => $rootNorm, 'outside_webroot' => !str_contains($fileNorm, '/public_html/'), 'size_bytes' => $sz];
+    }
+
+    /**
+     * Sanitize a downloadable filename preserving the real model extension (e.g. .gguf).
+     * @param array<string, mixed> $model
+     */
+    public static function resolveDownloadFilename(array $model, ?array $fileRow = null): string
+    {
+        $fmt = strtolower(trim((string)($model['format'] ?? 'gguf')));
+        if ($fmt === '' || !preg_match('/^[a-z0-9]{1,16}$/', $fmt)) {
+            $fmt = 'gguf';
+        }
+        $candidate = trim((string)($fileRow['relative_name'] ?? ''));
+        if ($candidate === '') {
+            $candidate = trim((string)($model['name'] ?? 'model'));
+        }
+        $candidate = basename(str_replace('\\', '/', $candidate));
+        $candidate = preg_replace('/[^A-Za-z0-9._-]+/', '-', $candidate) ?: 'model';
+        $candidate = trim($candidate, '.-_');
+        if ($candidate === '') {
+            $candidate = (string)($model['id'] ?? 'model');
+        }
+        if ($fmt !== '' && !str_ends_with(strtolower($candidate), '.' . $fmt) && !preg_match('/\.(gguf|safetensors|onnx|json|bin)$/i', $candidate)) {
+            $candidate .= '.' . $fmt;
+        }
+        return $candidate;
+    }
+
+    /**
+     * Stream a verified private model file with HTTP Range resume support and SHA-256 header.
+     * Shared by super-admin browser downloads and authenticated Windows node pulls.
+     * @param array<string, mixed> $model
+     */
+    public static function streamModelFileResponse(Database $db, array $model, ?string $expectedHeaderChecksum = null): void
+    {
+        $resolved = self::resolveVerifiedModelPath($model);
+        if (empty($resolved['ok']) || empty($resolved['path'])) {
+            Response::error((string)($resolved['error'] ?? 'Model file is unavailable on server disk.'), 404, null, 'MODEL_FILE_MISSING');
+        }
+        $filePath = $resolved['path'];
+        $fileSize = (int)$resolved['size_bytes'];
+        if ($fileSize <= 0) {
+            Response::error('Model file on server is empty (0 bytes).', 422, null, 'MODEL_FILE_EMPTY');
+        }
+        $fileRow = null;
+        try {
+            $fileRow = $db->fetchOne('SELECT * FROM ai_model_files WHERE model_id = :id LIMIT 1', ['id' => (string)$model['id']]);
+        } catch (Throwable) {
+        }
+        $downloadName = self::resolveDownloadFilename($model, $fileRow);
+        $sha = strtolower(trim((string)($expectedHeaderChecksum ?? ($model['checksum_sha256'] ?? ''))));
+
+        // Release PHP session lock and clear output buffers so multi-GB files never exhaust RAM
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            @session_write_close();
+        }
+        @set_time_limit(0);
+        @ignore_user_abort(false);
+        while (ob_get_level() > 0) {
+            @ob_end_clean();
+        }
+
+        $start = 0;
+        $end = $fileSize - 1;
+        $isPartial = false;
+        $rangeHeader = (string)($_SERVER['HTTP_RANGE'] ?? '');
+        if ($rangeHeader !== '' && preg_match('/bytes=(\d*)-(\d*)/i', $rangeHeader, $m)) {
+            if ($m[1] !== '') {
+                $start = (int)$m[1];
+                $end = $m[2] !== '' ? min((int)$m[2], $fileSize - 1) : ($fileSize - 1);
+            } elseif ($m[2] !== '') {
+                $suffix = (int)$m[2];
+                $start = max(0, $fileSize - $suffix);
+                $end = $fileSize - 1;
+            }
+            if ($start > $end || $start >= $fileSize || $start < 0) {
+                http_response_code(416);
+                header("Content-Range: bytes */{$fileSize}");
+                exit;
+            }
+            $isPartial = true;
+        }
+
+        $length = ($end - $start) + 1;
+        $fh = @fopen($filePath, 'rb');
+        if ($fh === false) {
+            Response::error('Unable to open model file for reading.', 500, null, 'MODEL_FILE_UNREADABLE');
+        }
+        if ($start > 0 && @fseek($fh, $start) !== 0) {
+            fclose($fh);
+            Response::error('Unable to seek to requested byte range.', 500);
+        }
+
+        http_response_code($isPartial ? 206 : 200);
+        header('Content-Type: application/octet-stream');
+        header("Content-Disposition: attachment; filename=\"{$downloadName}\"; filename*=UTF-8''" . rawurlencode($downloadName));
+        header('Accept-Ranges: bytes');
+        header('Content-Length: ' . (string)$length);
+        if ($isPartial) {
+            header("Content-Range: bytes {$start}-{$end}/{$fileSize}");
+        }
+        header('X-Content-Type-Options: nosniff');
+        header('X-Model-Filename: ' . $downloadName);
+        header('X-Model-Size-Bytes: ' . (string)$fileSize);
+        if ($sha !== '') {
+            header('X-Checksum-SHA256: ' . $sha);
+        }
+        header('Access-Control-Expose-Headers: Content-Disposition, Content-Length, Content-Range, Accept-Ranges, X-Checksum-SHA256, X-Model-Filename, X-Model-Size-Bytes');
+        header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+        header('Pragma: no-cache');
+        if (function_exists('apache_setenv')) {
+            @apache_setenv('no-gzip', '1');
+        }
+
+        $remaining = $length;
+        $chunkSize = 1024 * 1024; // 1 MB streaming chunks
+        while ($remaining > 0 && !feof($fh) && !connection_aborted()) {
+            $toRead = min($chunkSize, $remaining);
+            $buf = @fread($fh, $toRead);
+            if ($buf === false || $buf === '') {
+                break;
+            }
+            echo $buf;
+            $remaining -= strlen($buf);
+            if (ob_get_level() > 0) {
+                @ob_flush();
+            }
+            flush();
+        }
+        fclose($fh);
+        exit;
+    }
+
+    /**
+     * GET /api/admin/ai/models/:id/download
+     */
+    public function downloadModelFile(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $model = $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$model) {
+            Response::notFound('Model not found.');
+        }
+        $resolved = self::resolveVerifiedModelPath($model);
+        if (empty($resolved['ok'])) {
+            Response::error((string)($resolved['error'] ?? 'Model file is missing on server disk.'), 404, null, 'MODEL_FILE_MISSING');
+        }
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'model_file_downloaded', 'model', $id, null, [
+            'name' => $model['name'] ?? null,
+            'storage_key' => $model['storage_key'] ?? null,
+            'size_bytes' => $resolved['size_bytes'],
+            'range' => (string)($_SERVER['HTTP_RANGE'] ?? ''),
+        ], $request);
+        self::streamModelFileResponse($this->db, $model);
+    }
+
+    /**
+     * POST /api/admin/ai/models/:id/verify-integrity
+     * Streams SHA-256 directly from disk and validates GGUF magic header without loading weights into RAM.
+     */
+    public function verifyModelIntegrity(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $model = $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$model) {
+            Response::notFound('Model not found.');
+        }
+        $resolved = self::resolveVerifiedModelPath($model);
+        if (empty($resolved['ok']) || empty($resolved['path'])) {
+            Response::success([
+                'ok' => false,
+                'file_exists' => false,
+                'actual_size_bytes' => 0,
+                'expected_size_bytes' => (int)($model['size_bytes'] ?? 0),
+                'size_matches' => false,
+                'checksum_matches' => false,
+                'magic_valid' => false,
+                'message' => (string)($resolved['error'] ?? 'Model file not found on server disk.'),
+                'verified_at' => gmdate('c'),
+            ]);
+        }
+
+        @set_time_limit(0);
+        $path = $resolved['path'];
+        $actualSize = (int)$resolved['size_bytes'];
+        $expectedSize = (int)($model['size_bytes'] ?? 0);
+        $expectedSha = strtolower(trim((string)($model['checksum_sha256'] ?? '')));
+        $actualSha = strtolower((string)(@hash_file('sha256', $path) ?: ''));
+
+        $fmt = strtolower(trim((string)($model['format'] ?? '')));
+        $magicValid = true;
+        $isGguf = false;
+        if ($fmt === 'gguf' || str_ends_with(strtolower($path), '.gguf')) {
+            $fh = @fopen($path, 'rb');
+            $magic = $fh ? (string)@fread($fh, 4) : '';
+            if ($fh) {
+                fclose($fh);
+            }
+            $isGguf = ($magic === 'GGUF');
+            $magicValid = $isGguf;
+        }
+
+        $sizeMatches = ($expectedSize <= 0) || ($actualSize === $expectedSize);
+        $checksumMatches = ($expectedSha !== '') ? hash_equals($expectedSha, $actualSha) : null;
+        $allOk = $sizeMatches && $magicValid && ($checksumMatches !== false);
+        $verifiedAt = gmdate('c');
+
+        $report = [
+            'ok' => $allOk,
+            'file_exists' => true,
+            'storage_path' => $path,
+            'outside_webroot' => $resolved['outside_webroot'],
+            'actual_size_bytes' => $actualSize,
+            'expected_size_bytes' => $expectedSize,
+            'size_matches' => $sizeMatches,
+            'actual_sha256' => $actualSha,
+            'expected_sha256' => $expectedSha !== '' ? $expectedSha : null,
+            'checksum_matches' => $checksumMatches,
+            'is_gguf' => $isGguf,
+            'magic_valid' => $magicValid,
+            'verified_at' => $verifiedAt,
+            'message' => $allOk
+                ? ($checksumMatches === true
+                    ? 'Integrity PASSED: SHA-256 checksum, file size, and binary header match.'
+                    : 'File exists and binary header is valid (no prior SHA-256 recorded; newly computed checksum returned).')
+                : 'Integrity WARNING: ' . (!$magicValid ? 'invalid GGUF magic header; ' : '') . (!$sizeMatches ? 'file size mismatch; ' : '') . ($checksumMatches === false ? 'SHA-256 mismatch;' : ''),
+        ];
+
+        $meta = [];
+        if (!empty($model['metadata_json'])) {
+            $dec = json_decode((string)$model['metadata_json'], true);
+            if (is_array($dec)) {
+                $meta = $dec;
+            }
+        }
+        $meta['integrity_check'] = $report;
+        $this->db->execute(
+            'UPDATE ai_models SET metadata_json = :meta, updated_at = NOW() WHERE id = :id',
+            ['meta' => json_encode($meta, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), 'id' => $id]
+        );
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'model_integrity_verified', 'model', $id, null, [
+            'ok' => $allOk,
+            'size_bytes' => $actualSize,
+            'checksum_matches' => $checksumMatches,
+        ], $request);
+        Response::success($report);
+    }
+
+    /**
+     * GET /api/admin/ai/models/storage
+     * Real server storage audit: DB records vs actual files on disk, orphans, failed jobs, and node-side models.
+     */
+    public function storageAudit(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        NodePullQueueService::markStaleNodesOffline($this->db);
+        $storage = PrivateAiStudioService::resolvePrivateStorageRoot();
+        $rootReal = realpath($storage['path']) ?: rtrim($storage['path'], '/');
+        $nodes = $this->db->fetchAll(
+            'SELECT id, name, runtime_type, status, hardware_json, loaded_models_json, last_heartbeat_at FROM ai_runtime_nodes WHERE status <> "revoked"'
+        );
+        $rawModels = $this->db->fetchAll('SELECT * FROM ai_models ORDER BY created_at DESC');
+        $models = $this->enrichModelsForLibrary($rawModels, $nodes);
+
+        $linkedKeys = [];
+        $filesPresent = 0;
+        $filesMissing = 0;
+        $totalDbBytes = 0;
+        $totalDiskLinkedBytes = 0;
+        foreach ($models as $m) {
+            if (!empty($m['storage_key'])) {
+                $linkedKeys[basename((string)$m['storage_key'])] = true;
+            }
+            $totalDbBytes += max(0, (int)($m['size_bytes'] ?? 0));
+            if (!empty($m['file_exists'])) {
+                $filesPresent++;
+                $totalDiskLinkedBytes += max(0, (int)($m['actual_size_bytes'] ?? 0));
+            } else {
+                $filesMissing++;
+            }
+        }
+
+        $orphanFiles = [];
+        $totalDiskBytes = $totalDiskLinkedBytes;
+        if (is_dir($rootReal)) {
+            $entries = @scandir($rootReal) ?: [];
+            foreach ($entries as $entry) {
+                if ($entry === '.' || $entry === '..' || str_starts_with($entry, '.')) {
+                    continue;
+                }
+                $fp = $rootReal . '/' . $entry;
+                if (!is_file($fp)) {
+                    continue;
+                }
+                if (!isset($linkedKeys[$entry])) {
+                    $sz = (int)(@filesize($fp) ?: 0);
+                    $totalDiskBytes += $sz;
+                    $orphanFiles[] = [
+                        'filename' => $entry,
+                        'size_bytes' => $sz,
+                        'modified_at' => gmdate('c', (int)(@filemtime($fp) ?: time())),
+                    ];
+                }
+            }
+        }
+
+        $failedJobs = array_values(array_filter(
+            PrivateAiStudioService::loadDownloadJobs(),
+            static fn(array $j): bool => ($j['status'] ?? '') === 'failed'
+        ));
+
+        $diskFree = @disk_free_space($rootReal);
+        $diskTotal = @disk_total_space($rootReal);
+        Response::success([
+            'storage_root' => $rootReal,
+            'outside_webroot' => (bool)$storage['outside_webroot'],
+            'writable' => (bool)$storage['writable'],
+            'disk_free_bytes' => $diskFree !== false ? (int)$diskFree : null,
+            'disk_total_bytes' => $diskTotal !== false ? (int)$diskTotal : null,
+            'total_registered_models' => count($models),
+            'files_present_count' => $filesPresent,
+            'files_missing_count' => $filesMissing,
+            'total_db_bytes' => $totalDbBytes,
+            'total_disk_bytes' => $totalDiskBytes,
+            'orphan_files' => $orphanFiles,
+            'failed_download_jobs' => $failedJobs,
+            'node_detected_models' => $this->collectUnregisteredNodeModels($models, $nodes),
+            'models' => $models,
+            'checked_at_utc' => gmdate('c'),
+        ]);
+    }
+
+    /**
+     * @param array<string, mixed> $model
+     */
+    private function isVisionProjectorModel(array $model): bool
+    {
+        $arch = strtolower(trim((string)($model['architecture'] ?? '')));
+        $name = strtolower(trim((string)($model['name'] ?? '')));
+        if (in_array($arch, ['mmproj_clip', 'clip', 'mmproj', 'vision', 'mllama_vision'], true)) {
+            return true;
+        }
+        if (str_contains($name, 'mmproj') || str_contains($name, 'vision-projector') || str_contains($name, 'vision_projector')) {
+            return true;
+        }
+        if (!empty($model['metadata_json'])) {
+            $meta = json_decode((string)$model['metadata_json'], true);
+            if (!empty($meta['gguf_inspection']['is_mmproj'])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @param array<string, mixed> $model
+     * @return array<int, string>
+     */
+    private function checkModelInUse(array $model): array
+    {
+        $reasons = [];
+        $modelId = (string)($model['id'] ?? '');
+        $modelName = strtolower(trim((string)($model['name'] ?? '')));
+        try {
+            $onlineNodes = $this->db->fetchAll('SELECT id, name, loaded_models_json FROM ai_runtime_nodes WHERE status = "online"');
+            foreach ($onlineNodes as $node) {
+                $loaded = json_decode((string)($node['loaded_models_json'] ?? '[]'), true);
+                if (!is_array($loaded)) {
+                    continue;
+                }
+                foreach ($loaded as $lm) {
+                    $lid = strtolower(trim((string)(is_array($lm) ? ($lm['id'] ?? '') : $lm)));
+                    if ($lid !== '' && ($lid === strtolower($modelId) || ($modelName !== '' && str_contains($lid, $modelName)))) {
+                        $reasons[] = "Currently loaded on online node '{$node['name']}'";
+                    }
+                }
+            }
+        } catch (Throwable) {
+        }
+        try {
+            $activeJob = $this->db->fetchOne(
+                "SELECT id, status FROM ai_inference_jobs WHERE model_id = :mid AND status IN ('queued', 'claimed', 'generating', 'running') LIMIT 1",
+                ['mid' => $modelId]
+            );
+            if ($activeJob) {
+                $reasons[] = "Referenced by active inference job {$activeJob['id']} ({$activeJob['status']})";
+            }
+        } catch (Throwable) {
+        }
+        return $reasons;
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $rawModels
+     * @param array<int, array<string, mixed>> $nodes
+     * @return array<int, array<string, mixed>>
+     */
+    private function enrichModelsForLibrary(array $rawModels, array $nodes): array
+    {
+        $filesByModel = [];
+        try {
+            $rows = $this->db->fetchAll('SELECT * FROM ai_model_files');
+            foreach ($rows as $r) {
+                $filesByModel[(string)$r['model_id']] = $r;
+            }
+        } catch (Throwable) {
+        }
+
+        $jobsByModel = [];
+        foreach (PrivateAiStudioService::loadDownloadJobs() as $j) {
+            $mid = (string)($j['model_id'] ?? '');
+            if ($mid !== '' && !isset($jobsByModel[$mid])) {
+                $jobsByModel[$mid] = $j;
+            }
+        }
+
+        $inUseByModel = [];
+        try {
+            $activeJobs = $this->db->fetchAll("SELECT id, model_id, status FROM ai_inference_jobs WHERE status IN ('queued', 'claimed', 'generating', 'running')");
+            foreach ($activeJobs as $aj) {
+                $mid = (string)($aj['model_id'] ?? '');
+                if ($mid !== '') {
+                    $inUseByModel[$mid][] = "Active inference job {$aj['id']} ({$aj['status']})";
+                }
+            }
+        } catch (Throwable) {
+        }
+
+        $out = [];
+        foreach ($rawModels as $m) {
+            $mid = (string)($m['id'] ?? '');
+            $fileRow = $filesByModel[$mid] ?? null;
+            $resolved = self::resolveVerifiedModelPath($m);
+            $fileExists = !empty($resolved['ok']);
+            $actualSize = (int)($resolved['size_bytes'] ?? 0);
+            $dbSize = (int)($m['size_bytes'] ?? 0);
+            $origName = self::resolveDownloadFilename($m, $fileRow);
+            $fmt = strtolower(trim((string)($m['format'] ?? 'gguf')));
+
+            $meta = [];
+            if (!empty($m['metadata_json'])) {
+                $dec = json_decode((string)$m['metadata_json'], true);
+                if (is_array($dec)) {
+                    $meta = $dec;
+                }
+            }
+            $insp = is_array($meta['gguf_inspection'] ?? null) ? $meta['gguf_inspection'] : null;
+            $integrity = is_array($meta['integrity_check'] ?? null) ? $meta['integrity_check'] : null;
+
+            $isProjector = $this->isVisionProjectorModel($m);
+            $isProbe = ($fmt === 'json') || str_contains(strtolower((string)($m['name'] ?? '')), 'e2e-probe');
+            $modelRole = $isProjector ? 'vision_projector' : ($isProbe ? 'probe_or_config' : 'text_llm');
+
+            $nameLow = strtolower((string)($m['name'] ?? '') . ' ' . $origName . ' ' . (string)($insp['gguf_name'] ?? ''));
+            $effectiveSize = $actualSize > 0 ? $actualSize : $dbSize;
+            $recRamMb = PrivateAiStudioService::estimateModelRamMb(array_merge($m, ['size_bytes' => $effectiveSize]));
+
+            if ($isProjector) {
+                $compat = [
+                    'tier' => 'vision_projector',
+                    'label' => 'Vision projector (NOT standalone LLM)',
+                    'warning' => 'This is a multimodal vision projector (mmproj/CLIP), NOT a standalone language model. Do not load it alone for chat or coding.',
+                    'recommended_ram_mb' => $recRamMb,
+                ];
+            } elseif ($isProbe) {
+                $compat = [
+                    'tier' => 'unsupported_file',
+                    'label' => 'Config / probe file (not a model)',
+                    'warning' => 'This record is a small JSON probe/config file, not loadable LLM weights.',
+                    'recommended_ram_mb' => 0,
+                ];
+            } elseif (str_contains($nameLow, 'cuda') || str_contains($nameLow, 'awq') || str_contains($nameLow, 'gptq') || $effectiveSize > 6 * 1024 * 1024 * 1024) {
+                $compat = [
+                    'tier' => 'gpu_cuda_required',
+                    'label' => str_contains($nameLow, 'qwen2.5-coder-3b') && $fmt === 'gguf'
+                        ? 'GGUF (check header: AWQ/CUDA metadata)'
+                        : 'Requires NVIDIA GPU / CUDA',
+                    'warning' => str_contains($nameLow, 'qwen2.5-coder-3b') && $fmt === 'gguf'
+                        ? 'Header metadata mentions AWQ/Q8_1 while filename says q5_0 (~2.22 GB). Requires compatible GPU/CUDA or 8+ GB RAM CPU with context_size=2048 — test SmolLM2 135M first.'
+                        : 'Requires a compatible NVIDIA GPU/CUDA runtime; not suitable for typical CPU-only laptops.',
+                    'recommended_ram_mb' => $recRamMb,
+                ];
+            } elseif (str_contains($nameLow, 'smollm2') || ($fmt === 'gguf' && $effectiveSize > 0 && $effectiveSize <= 500 * 1024 * 1024)) {
+                $compat = [
+                    'tier' => 'cpu_recommended',
+                    'label' => 'Recommended initial CPU test',
+                    'warning' => null,
+                    'recommended_ram_mb' => $recRamMb,
+                ];
+            } else {
+                $compat = [
+                    'tier' => 'cpu_moderate',
+                    'label' => 'CPU / RAM check recommended',
+                    'warning' => $effectiveSize > 2 * 1024 * 1024 * 1024
+                        ? 'Model exceeds 2 GB. Keep context_size conservative (e.g. 2048) on 8 GB RAM CPU PCs.'
+                        : null,
+                    'recommended_ram_mb' => $recRamMb,
+                ];
+            }
+
+            // Detect model presence on registered Windows nodes (loaded OR present in models\)
+            $nodeLocations = [];
+            $inUseReasons = $inUseByModel[$mid] ?? [];
+            $matchKey = strtolower(pathinfo($origName, PATHINFO_FILENAME));
+            $nameKey = strtolower(trim((string)($m['name'] ?? '')));
+
+            foreach ($nodes as $node) {
+                $hw = is_array($node['hardware_json'] ?? null)
+                    ? $node['hardware_json']
+                    : (json_decode((string)($node['hardware_json'] ?? '{}'), true) ?: []);
+                $loadedList = is_array($node['loaded_models_json'] ?? null)
+                    ? $node['loaded_models_json']
+                    : (json_decode((string)($node['loaded_models_json'] ?? '[]'), true) ?: []);
+
+                $matchedLoaded = false;
+                foreach ($loadedList as $lm) {
+                    $lid = strtolower(trim((string)(is_array($lm) ? ($lm['id'] ?? '') : $lm)));
+                    if ($lid !== '' && ($lid === strtolower($mid) || str_contains($lid, $matchKey) || ($nameKey !== '' && str_contains($lid, $nameKey)))) {
+                        $matchedLoaded = true;
+                        if (($node['status'] ?? '') === 'online') {
+                            $inUseReasons[] = "Loaded on online node '{$node['name']}'";
+                        }
+                        break;
+                    }
+                }
+
+                $localModels = is_array($hw['local_models'] ?? null) ? $hw['local_models'] : [];
+                $matchedLocal = null;
+                $nameAlnum = preg_replace('/[^a-z0-9]+/', '', $nameKey) ?: '';
+                $matchAlnum = preg_replace('/[^a-z0-9]+/', '', $matchKey) ?: '';
+                foreach ($localModels as $loc) {
+                    $lfn = strtolower(trim((string)($loc['filename'] ?? '')));
+                    $lbase = pathinfo($lfn, PATHINFO_FILENAME);
+                    $lbaseAlnum = preg_replace('/[^a-z0-9]+/', '', $lbase) ?: '';
+                    $alnumMatch = ($lbaseAlnum !== '' && (($matchAlnum !== '' && $lbaseAlnum === $matchAlnum) || ($nameAlnum !== '' && strlen($nameAlnum) >= 6 && str_contains($lbaseAlnum, $nameAlnum))));
+                    if ($lfn !== '' && ($lfn === strtolower($origName) || $lbase === $matchKey || $alnumMatch)) {
+                        $matchedLocal = $loc;
+                        break;
+                    }
+                }
+
+                if ($matchedLoaded || $matchedLocal !== null) {
+                    $nodeLocations[] = [
+                        'node_id' => (string)$node['id'],
+                        'node_name' => (string)$node['name'],
+                        'node_status' => (string)$node['status'],
+                        'filename' => (string)($matchedLocal['filename'] ?? $origName),
+                        'size_mb' => isset($matchedLocal['size_mb']) ? (float)$matchedLocal['size_mb'] : null,
+                        'is_loaded' => $matchedLoaded,
+                        'is_local_detected' => $matchedLocal !== null,
+                    ];
+                }
+            }
+
+            $dlJob = $jobsByModel[$mid] ?? null;
+            $m['file_exists'] = $fileExists;
+            $m['actual_size_bytes'] = $actualSize;
+            $m['size_matches'] = $fileExists && ($dbSize <= 0 || $actualSize === $dbSize);
+            $m['download_ready'] = $fileExists && $actualSize > 0;
+            $m['storage_root'] = $resolved['real_root'];
+            $m['storage_path'] = $fileExists ? $resolved['path'] : null;
+            $m['outside_webroot'] = (bool)$resolved['outside_webroot'];
+            $m['original_filename'] = $origName;
+            $m['model_role'] = $modelRole;
+            $m['is_standalone_llm'] = ($modelRole === 'text_llm');
+            $m['compatibility'] = $compat;
+            $m['gguf_inspection'] = $insp;
+            $m['integrity_check'] = $integrity;
+            $m['download_job'] = $dlJob ? [
+                'id' => $dlJob['id'] ?? null,
+                'status' => $dlJob['status'] ?? null,
+                'percent' => $dlJob['percent'] ?? null,
+                'downloaded_bytes' => $dlJob['downloaded_bytes'] ?? null,
+                'total_bytes' => $dlJob['total_bytes'] ?? null,
+                'updated_at' => $dlJob['updated_at'] ?? null,
+            ] : null;
+            $m['in_use'] = !empty($inUseReasons);
+            $m['in_use_reasons'] = array_values(array_unique($inUseReasons));
+            $m['node_locations'] = $nodeLocations;
+            $m['windows_node_dir'] = 'hambak-private-ai-node\\models\\';
+            $m['node_download_endpoint'] = '/api/node/v1/models/' . rawurlencode($mid) . '/download';
+            $out[] = $m;
+        }
+        return $out;
+    }
+
+    /**
+     * Collect .gguf files reported by Windows nodes that are not yet matched to an ai_models row.
+     * @param array<int, array<string, mixed>> $enrichedModels
+     * @param array<int, array<string, mixed>> $nodes
+     * @return array<int, array<string, mixed>>
+     */
+    private function collectUnregisteredNodeModels(array $enrichedModels, array $nodes): array
+    {
+        $matched = [];
+        foreach ($enrichedModels as $m) {
+            foreach (($m['node_locations'] ?? []) as $nl) {
+                $matched[strtolower((string)($nl['node_id'] ?? '') . '::' . (string)($nl['filename'] ?? ''))] = true;
+            }
+        }
+        $unreg = [];
+        foreach ($nodes as $node) {
+            $hw = is_array($node['hardware_json'] ?? null)
+                ? $node['hardware_json']
+                : (json_decode((string)($node['hardware_json'] ?? '{}'), true) ?: []);
+            $localModels = is_array($hw['local_models'] ?? null) ? $hw['local_models'] : [];
+            foreach ($localModels as $loc) {
+                $fn = trim((string)($loc['filename'] ?? ''));
+                if ($fn === '') {
+                    continue;
+                }
+                $key = strtolower((string)$node['id'] . '::' . $fn);
+                if (isset($matched[$key])) {
+                    continue;
+                }
+                $unreg[] = [
+                    'node_id' => (string)$node['id'],
+                    'node_name' => (string)$node['name'],
+                    'node_status' => (string)$node['status'],
+                    'filename' => $fn,
+                    'size_mb' => isset($loc['size_mb']) ? (float)$loc['size_mb'] : null,
+                    'architecture' => $loc['architecture'] ?? null,
+                    'quantization' => $loc['quantization'] ?? null,
+                    'is_mmproj' => !empty($loc['is_mmproj']),
+                    'standalone_llm' => !empty($loc['standalone_llm']),
+                ];
+            }
+        }
+        return $unreg;
     }
 }

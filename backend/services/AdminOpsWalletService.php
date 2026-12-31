@@ -1568,6 +1568,10 @@ class AdminOpsWalletService
             $params['oi'] = $orderId;
         }
         $this->db->execute('UPDATE admin_ops_transactions SET ' . implode(', ', $sets) . ' WHERE id = :id', $params);
+        try {
+            GlobalServiceActivityService::recordOrderSnapshot('admin_ops_transactions', $opsTxId);
+        } catch (Throwable) {
+        }
     }
 
     /**

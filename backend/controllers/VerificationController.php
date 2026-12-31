@@ -2453,6 +2453,10 @@ class VerificationController
                         'cost_source' => $costExtractionPending['cost_source'],
                     ],
                 ]);
+                try {
+                    \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('verification_records', (string)$recordId);
+                } catch (Throwable) {
+                }
 
                 CustomerNotificationDispatcher::dispatch($this->db, [
                     'user_id' => (string)$user['id'],
@@ -2699,6 +2703,10 @@ class VerificationController
                     'result_retrieval_status' => $storedVerifDoc !== null ? 'ready' : $pdfRetrievalStatus,
                 ],
             ]);
+            try {
+                \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('verification_records', (string)$recordId);
+            } catch (Throwable) {
+            }
 
             // Trigger referral & loyalty points reward if user was referred
             try {
@@ -2929,6 +2937,10 @@ class VerificationController
                     'refund_confirmed' => $refundConfirmed,
                 ],
             ]);
+            try {
+                \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('verification_records', (string)$recordId);
+            } catch (Throwable) {
+            }
 
             $rawFailureMsg = trim((string)$e->getMessage());
             $rawFailureLower = strtolower($rawFailureMsg);

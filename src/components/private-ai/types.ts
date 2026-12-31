@@ -14,6 +14,7 @@ export type StudioViewSection =
   | 'debugging'
   | 'terminal'
   | 'models'
+  | 'devices'
   | 'knowledge'
   | 'logs'
   | 'settings'
@@ -66,6 +67,70 @@ export interface StudioSettings {
   default_deploy_target?: string;
 }
 
+export interface ModelCompatibilityBadge {
+  tier: 'cpu_recommended' | 'cpu_moderate' | 'gpu_cuda_required' | 'vision_projector' | 'unsupported_file';
+  label: string;
+  warning: string | null;
+  recommended_ram_mb: number;
+}
+
+export interface ModelNodeLocation {
+  node_id: string;
+  node_name: string;
+  node_status: string;
+  filename: string;
+  size_mb: number | null;
+  is_loaded: boolean;
+  is_local_detected: boolean;
+}
+
+export interface ModelIntegrityReport {
+  ok: boolean;
+  file_exists: boolean;
+  storage_path?: string;
+  outside_webroot?: boolean;
+  actual_size_bytes: number;
+  expected_size_bytes: number;
+  size_matches: boolean;
+  actual_sha256?: string;
+  expected_sha256?: string | null;
+  checksum_matches: boolean | null;
+  is_gguf?: boolean;
+  magic_valid: boolean;
+  verified_at: string;
+  message: string;
+}
+
+export interface UnregisteredNodeModel {
+  node_id: string;
+  node_name: string;
+  node_status: string;
+  filename: string;
+  size_mb: number | null;
+  architecture?: string | null;
+  quantization?: string | null;
+  is_mmproj: boolean;
+  standalone_llm: boolean;
+}
+
+export interface ModelStorageAudit {
+  storage_root: string;
+  outside_webroot: boolean;
+  writable: boolean;
+  disk_free_bytes: number | null;
+  disk_total_bytes: number | null;
+  total_registered_models: number;
+  files_present_count: number;
+  files_missing_count: number;
+  total_db_bytes: number;
+  total_disk_bytes: number;
+  orphan_files: Array<{ filename: string; size_bytes: number; modified_at: string }>;
+  failed_download_jobs: DownloadJob[];
+  node_detected_models: UnregisteredNodeModel[];
+  models: StudioModel[];
+  checked_at_utc: string;
+}
+
 export interface StudioModel {
   id: string;
   name: string;
@@ -86,6 +151,33 @@ export interface StudioModel {
   validation_notes?: string | null;
   created_at: string;
   updated_at: string;
+  // Enriched Model Library & storage verification fields
+  file_exists?: boolean;
+  actual_size_bytes?: number;
+  size_matches?: boolean;
+  download_ready?: boolean;
+  storage_root?: string;
+  storage_path?: string | null;
+  outside_webroot?: boolean;
+  original_filename?: string;
+  model_role?: 'text_llm' | 'vision_projector' | 'probe_or_config';
+  is_standalone_llm?: boolean;
+  compatibility?: ModelCompatibilityBadge;
+  gguf_inspection?: Record<string, unknown> | null;
+  integrity_check?: ModelIntegrityReport | null;
+  download_job?: {
+    id?: string | null;
+    status?: string | null;
+    percent?: number | null;
+    downloaded_bytes?: number | null;
+    total_bytes?: number | null;
+    updated_at?: string | null;
+  } | null;
+  in_use?: boolean;
+  in_use_reasons?: string[];
+  node_locations?: ModelNodeLocation[];
+  windows_node_dir?: string;
+  node_download_endpoint?: string;
 }
 
 export interface StudioNode {
@@ -105,6 +197,23 @@ export interface StudioNode {
   last_heartbeat_at: string | null;
   revoked_at: string | null;
   created_at: string;
+  // Enriched unified device telemetry (optional for backward compatibility)
+  device_class?: DeviceClass;
+  device_label?: string;
+  is_always_on?: boolean;
+  freshly_online?: boolean;
+  heartbeat_age_sec?: number | null;
+  ram_total_gb?: number | null;
+  ram_free_gb?: number | null;
+  disk_free_gb?: number | null;
+  storage_total_gb?: number | null;
+  gpu_name?: string | null;
+  cpu_cores?: number | null;
+  cpu_load_pct?: number | null;
+  workload_label?: string;
+  accepts_tasks?: boolean;
+  accepts_tasks_reason?: string;
+  loaded_models?: string[];
 }
 
 export interface StudioRuntimeHealth {
@@ -537,3 +646,119 @@ export interface StudioUsageLogsResponse {
   nodes: StudioNode[];
   audit_logs: StudioAuditLog[];
 }
+
+export type DeviceClass =
+  | 'always_on_server'
+  | 'laptop_hp'
+  | 'laptop_toshiba'
+  | 'desktop_or_laptop'
+  | 'android_local'
+  | 'browser_local'
+  | 'mock_test';
+
+export interface UnifiedDeviceModel {
+  filename: string;
+  size_mb: number | null;
+  architecture?: string | null;
+  quantization?: string | null;
+  is_mmproj?: boolean;
+  standalone_llm?: boolean;
+}
+
+export interface UnifiedDevice {
+  id: string;
+  name: string;
+  mode: string;
+  runtime_type: string;
+  runtime_version: string | null;
+  status: 'online' | 'offline' | 'revoked';
+  raw_status: string;
+  is_external_api: boolean;
+  credential_hint: string | null;
+  has_outbound_bearer: boolean;
+  endpoint_url: string | null;
+  last_heartbeat_at: string | null;
+  heartbeat_age_sec: number | null;
+  freshly_online: boolean;
+  device_class: DeviceClass;
+  device_label: string;
+  is_always_on: boolean;
+  os_platform: string | null;
+  cpu_cores: number | null;
+  cpu_features: string[];
+  cpu_load_pct: number | null;
+  ram_total_gb: number | null;
+  ram_free_gb: number | null;
+  disk_free_gb: number | null;
+  storage_total_gb: number | null;
+  gpu_name: string | null;
+  gpu_vram_total_gb: number | null;
+  gpu_vram_free_gb: number | null;
+  queue_depth: number;
+  max_concurrent: number;
+  workload_label: string;
+  loaded_models: string[];
+  available_models: UnifiedDeviceModel[];
+  accepts_tasks: boolean;
+  accepts_tasks_reason: string;
+  created_at: string | null;
+}
+
+export interface InfrastructureCostTier {
+  tier: string;
+  specs: string;
+  models: string;
+  est_monthly_usd: string;
+}
+
+export interface InfrastructureStatus {
+  cpanel_control_plane: string;
+  always_on_registered_count: number;
+  always_on_online_count: number;
+  always_on_ready: boolean;
+  laptops_online_count: number;
+  android_online_count: number;
+  ready_runtimes_count: number;
+  laptop_independent: boolean;
+  recommendation: string;
+  cost_tiers: InfrastructureCostTier[];
+}
+
+export interface AndroidRuntimeAssessment {
+  windows_kit_supported_on_android: boolean;
+  recommended_mobile_mode: string;
+  optional_local_options: string[];
+  storage_note: string;
+}
+
+export interface DevicesOverviewResponse {
+  success: boolean;
+  devices: UnifiedDevice[];
+  infrastructure: InfrastructureStatus;
+  recommended_node: UnifiedDevice | null;
+  routing_summary: string;
+  recent_jobs: StudioInferenceJob[];
+  android_runtime_assessment: AndroidRuntimeAssessment;
+  checked_at_utc: string;
+}
+
+export interface RoutingInfo {
+  device_class: DeviceClass | null;
+  device_label?: string | null;
+  fallback_used: boolean;
+  fallback_reason: string | null;
+  requested_node_status?: string | null;
+  explanation: string;
+  alternatives?: UnifiedDevice[];
+}
+
+export interface RuntimeRoutePreview {
+  success: boolean;
+  selected_device: UnifiedDevice | null;
+  fallback_used: boolean;
+  fallback_reason: string | null;
+  requested_node_status: string | null;
+  explanation: string;
+  alternatives: UnifiedDevice[];
+}
+

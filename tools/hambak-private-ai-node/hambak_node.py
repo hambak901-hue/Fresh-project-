@@ -29,12 +29,16 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-VERSION = "hambak-node-1.0.0"
+VERSION = "hambak-node-1.1.0"
 CONFIG_PATH = Path(__file__).resolve().parent / "config.json"
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "server_url": "https://hambaktech.com.ng",
     "node_token": "",
+    "device_class": "",
+    "is_always_on": False,
+    "max_concurrent": 1,
+    "accepts_tasks": True,
     "llama_server_path": "",
     "models_dir": str(Path(__file__).resolve().parent / "models"),
     "active_model_file": "",
@@ -88,10 +92,31 @@ def load_config() -> Dict[str, Any]:
             print(f"[WARN] Failed reading config.json: {exc}")
     env_url = os.environ.get("HAMBAK_SERVER_URL")
     env_tok = os.environ.get("HAMBAK_NODE_TOKEN")
+    env_cls = os.environ.get("HAMBAK_DEVICE_CLASS")
+    env_always = os.environ.get("HAMBAK_IS_ALWAYS_ON")
+    env_conc = os.environ.get("HAMBAK_MAX_CONCURRENT")
+    env_models = os.environ.get("HAMBAK_MODELS_DIR")
+    env_llama = os.environ.get("HAMBAK_LLAMA_SERVER_PATH")
+    env_active = os.environ.get("HAMBAK_ACTIVE_MODEL")
+    env_ctx = os.environ.get("HAMBAK_CONTEXT_SIZE")
     if env_url:
         cfg["server_url"] = env_url.strip()
     if env_tok:
         cfg["node_token"] = env_tok.strip()
+    if env_cls:
+        cfg["device_class"] = env_cls.strip().lower()
+    if env_always is not None and env_always.strip() != "":
+        cfg["is_always_on"] = env_always.strip().lower() in ("1", "true", "yes", "on")
+    if env_conc and env_conc.strip().isdigit():
+        cfg["max_concurrent"] = max(1, min(32, int(env_conc.strip())))
+    if env_models:
+        cfg["models_dir"] = env_models.strip()
+    if env_llama:
+        cfg["llama_server_path"] = env_llama.strip()
+    if env_active:
+        cfg["active_model_file"] = env_active.strip()
+    if env_ctx and env_ctx.strip().isdigit():
+        cfg["context_size"] = max(512, min(32768, int(env_ctx.strip())))
     return cfg
 
 
@@ -154,22 +179,94 @@ def detect_cpu_features() -> List[str]:
     return feats
 
 
-def probe_hardware(models_dir: Path) -> Dict[str, Any]:
-    ram_total, ram_free = get_windows_memory_gb()
+def detect_device_class(cfg: Dict[str, Any]) -> str:
+    explicit = str(cfg.get("device_class") or "").strip().lower()
+    if explicit in ("always_on_server", "laptop_hp", "laptop_toshiba", "desktop_or_laptop", "android_local"):
+        return explicit
+    if bool(cfg.get("is_always_on")):
+        return "always_on_server"
+    prefix = os.environ.get("PREFIX", "").lower()
+    if "com.termux" in prefix or os.environ.get("ANDROID_ROOT") or "android" in platform.platform().lower():
+        return "android_local"
+    host = (platform.node() or "").lower()
+    if "toshiba" in host:
+        return "laptop_toshiba"
+    if "hp" in host or "hewlett" in host:
+        return "laptop_hp"
+    return "desktop_or_laptop"
+
+
+def detect_gpu_info() -> Dict[str, Any]:
+    smi = shutil.which("nvidia-smi")
+    if not smi:
+        return {"gpu_name": None, "gpu_vram_total_gb": None, "gpu_vram_free_gb": None}
     try:
-        disk_free_gb = round(shutil.disk_usage(str(models_dir if models_dir.exists() else Path.cwd())).free / (1024**3), 2)
+        out = subprocess.check_output(
+            [smi, "--query-gpu=name,memory.total,memory.free", "--format=csv,noheader,nounits"],
+            stderr=subprocess.DEVNULL,
+            timeout=4,
+        ).decode("utf-8", errors="ignore").strip().splitlines()
+        if not out:
+            return {"gpu_name": None, "gpu_vram_total_gb": None, "gpu_vram_free_gb": None}
+        parts = [p.strip() for p in out[0].split(",")]
+        name = parts[0][:120] if parts else None
+        total_gb = round(float(parts[1]) / 1024.0, 2) if len(parts) > 1 and parts[1].replace(".", "", 1).isdigit() else None
+        free_gb = round(float(parts[2]) / 1024.0, 2) if len(parts) > 2 and parts[2].replace(".", "", 1).isdigit() else None
+        return {"gpu_name": name, "gpu_vram_total_gb": total_gb, "gpu_vram_free_gb": free_gb}
     except Exception:
-        disk_free_gb = None
+        return {"gpu_name": None, "gpu_vram_total_gb": None, "gpu_vram_free_gb": None}
+
+
+def detect_cpu_load_pct() -> Optional[float]:
+    try:
+        if hasattr(os, "getloadavg"):
+            load1 = os.getloadavg()[0]
+            cores = max(1, os.cpu_count() or 1)
+            return round(min(100.0, max(0.0, (load1 / cores) * 100.0)), 1)
+    except Exception:
+        pass
+    return None
+
+
+def probe_hardware(models_dir: Path, cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    ram_total, ram_free = get_windows_memory_gb()
+    disk_free_gb: Optional[float] = None
+    storage_total_gb: Optional[float] = None
+    try:
+        usage = shutil.disk_usage(str(models_dir if models_dir.exists() else Path.cwd()))
+        disk_free_gb = round(usage.free / (1024**3), 2)
+        storage_total_gb = round(usage.total / (1024**3), 2)
+    except Exception:
+        pass
+    gpu = detect_gpu_info()
     ollama_path = shutil.which("ollama")
+    device_class = detect_device_class(cfg or {})
+    is_always_on = bool((cfg or {}).get("is_always_on")) or device_class == "always_on_server"
+    runtime_label = (
+        "llama.cpp_gpu" if gpu.get("gpu_name") else (
+            "llama.cpp_arm64" if device_class == "android_local" else "llama.cpp_cpu"
+        )
+    )
+    os_platform = platform.platform()
+    if device_class == "android_local" and "android" not in os_platform.lower():
+        os_platform = f"Android Termux ({os_platform})"
     return {
-        "os": platform.platform(),
+        "os": os_platform,
+        "os_platform": os_platform,
         "machine": platform.machine(),
+        "device_class": device_class,
+        "is_always_on": is_always_on,
         "cpu_cores": os.cpu_count() or 1,
         "cpu_features": detect_cpu_features(),
+        "cpu_load_pct": detect_cpu_load_pct(),
         "ram_total_gb": ram_total,
         "ram_free_gb": ram_free,
         "disk_free_gb": disk_free_gb,
-        "runtime": "llama.cpp_cpu",
+        "storage_total_gb": storage_total_gb,
+        "gpu_name": gpu.get("gpu_name"),
+        "gpu_vram_total_gb": gpu.get("gpu_vram_total_gb"),
+        "gpu_vram_free_gb": gpu.get("gpu_vram_free_gb"),
+        "runtime": runtime_label,
         "ollama_installed": bool(ollama_path),
         "vllm_note": "vLLM is Linux/CUDA-only and not supported on CPU-only Windows PCs.",
     }
@@ -301,6 +398,7 @@ def start_llama_server(cfg: Dict[str, Any], model_path: Path) -> bool:
         print(f"[ERROR] {STATE.last_error}")
         return False
     stop_llama_server()
+    parallel_slots = max(1, min(8, int(cfg.get("max_concurrent", 1))))
     cmd = [
         str(exe),
         "-m", str(model_path),
@@ -308,7 +406,7 @@ def start_llama_server(cfg: Dict[str, Any], model_path: Path) -> bool:
         "--port", str(cfg["llama_port"]),
         "-c", str(cfg.get("context_size", 2048)),
         "-t", str(cfg.get("cpu_threads", 2)),
-        "--parallel", "1",
+        "--parallel", str(parallel_slots),
     ]
     print(f"[LLAMA] Starting local CPU server: {' '.join(cmd)}")
     try:
@@ -491,15 +589,52 @@ def execute_job(cfg: Dict[str, Any], job: Dict[str, Any]) -> None:
 def heartbeat_loop(cfg: Dict[str, Any]) -> None:
     interval = max(5, int(cfg.get("heartbeat_interval_sec", 10)))
     models_dir = Path(cfg["models_dir"])
+    last_scan = 0.0
     while True:
-        STATE.hardware = probe_hardware(models_dir)
+        now = time.time()
+        if (now - last_scan) >= 30.0 or not STATE.models_found:
+            try:
+                STATE.models_found = scan_models(models_dir)
+                last_scan = now
+            except Exception:
+                pass
+        STATE.hardware = probe_hardware(models_dir, cfg)
         loaded = [{"id": STATE.active_model}] if (STATE.llama_running and STATE.active_model) else []
-        res = api_post(cfg, "/api/node/v1/heartbeat", {
+        local_models = [
+            {
+                "filename": m.get("filename"),
+                "size_mb": m.get("size_mb"),
+                "architecture": m.get("architecture"),
+                "quantization": m.get("quantization"),
+                "is_mmproj": bool(m.get("is_mmproj")),
+                "standalone_llm": bool(m.get("standalone_llm")),
+            }
+            for m in STATE.models_found[:50]
+        ]
+        device_class = str(STATE.hardware.get("device_class") or detect_device_class(cfg))
+        is_always_on = bool(STATE.hardware.get("is_always_on")) or device_class == "always_on_server"
+        accepts_tasks = bool(cfg.get("accepts_tasks", True)) and STATE.llama_running and bool(STATE.active_model)
+        payload: Dict[str, Any] = {
             "runtime_version": VERSION,
+            "device_class": device_class,
+            "is_always_on": is_always_on,
+            "accepts_tasks": accepts_tasks,
+            "max_concurrent": max(1, min(32, int(cfg.get("max_concurrent", 1)))),
+            "os_platform": STATE.hardware.get("os_platform"),
+            "storage_total_gb": STATE.hardware.get("storage_total_gb"),
+            "cpu_load_pct": STATE.hardware.get("cpu_load_pct"),
             "hardware": STATE.hardware,
             "loaded_models": loaded,
+            "local_models": local_models,
             "active_requests": STATE.active_requests,
-        }, timeout=15)
+        }
+        if STATE.hardware.get("gpu_name"):
+            payload["gpu_name"] = STATE.hardware.get("gpu_name")
+            if STATE.hardware.get("gpu_vram_total_gb") is not None:
+                payload["gpu_vram_total_gb"] = STATE.hardware.get("gpu_vram_total_gb")
+            if STATE.hardware.get("gpu_vram_free_gb") is not None:
+                payload["gpu_vram_free_gb"] = STATE.hardware.get("gpu_vram_free_gb")
+        res = api_post(cfg, "/api/node/v1/heartbeat", payload, timeout=15)
         if res and res.get("success"):
             STATE.connected = True
             STATE.last_heartbeat = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -564,7 +699,7 @@ def main() -> None:
         sys.exit(1)
 
     models_dir = Path(cfg["models_dir"])
-    STATE.hardware = probe_hardware(models_dir)
+    STATE.hardware = probe_hardware(models_dir, cfg)
     STATE.models_found = scan_models(models_dir)
 
     chosen: Optional[Path] = None

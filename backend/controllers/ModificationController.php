@@ -2156,6 +2156,10 @@ class ModificationController
                     'id' => $requestId,
                 ]
             );
+            try {
+                \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('modification_requests', (string)$requestId);
+            } catch (Throwable) {
+            }
 
             $this->appendStatusHistory(
                 $requestId,

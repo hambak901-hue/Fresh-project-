@@ -1,0 +1,539 @@
+/**
+ * @file src/components/private-ai/types.ts
+ * Shared TypeScript types for HAMBAK Private AI & LLM Development Studio.
+ */
+
+export type StudioViewSection =
+  | 'chat'
+  | 'coding'
+  | 'explorer'
+  | 'editor'
+  | 'file_analysis'
+  | 'database'
+  | 'api_dev'
+  | 'debugging'
+  | 'terminal'
+  | 'models'
+  | 'knowledge'
+  | 'logs'
+  | 'settings'
+  | 'env_deploy'
+  | 'hacos_bridge';
+
+export type StudioModelStatus =
+  | 'uploaded'
+  | 'integrity_checked'
+  | 'metadata_inspected'
+  | 'compatibility_checked'
+  | 'ready_to_configure'
+  | 'loaded'
+  | 'running'
+  | 'stopped'
+  | 'error';
+
+export interface StudioHostingInfo {
+  mode: string;
+  php_version: string;
+  upload_max_filesize: string;
+  post_max_size: string;
+  max_execution_time: number;
+  max_input_time?: number;
+  recommended_chunk_mb?: number;
+  disk_free_bytes?: number | null;
+  memory_limit: string;
+  private_storage: {
+    path: string;
+    outside_webroot: boolean;
+    writable: boolean;
+  };
+  used_storage_bytes: number;
+  quota_bytes: number;
+  accepted_formats: string[];
+  accepted_extensions: string[];
+  note: string;
+}
+
+export interface StudioSettings {
+  private_local_models_only: boolean;
+  storage_quota_mb: number; // 0 = unlimited (bounded only by real disk space)
+  chunk_size_mb: number;
+  retention_days_conversations: number;
+  retention_days_uploads: number;
+  allow_mock_test_adapter: boolean;
+  hacos_bridge_enabled?: boolean;
+  hacos_bridge_require_approval?: boolean;
+  hacos_browser_bridge_enabled?: boolean;
+  default_deploy_target?: string;
+}
+
+export interface StudioModel {
+  id: string;
+  name: string;
+  alias?: string | null;
+  publisher?: string | null;
+  architecture?: string | null;
+  parameter_count?: string | null;
+  format: string;
+  quantization?: string | null;
+  context_length?: number | null;
+  licence?: string | null;
+  checksum_sha256: string;
+  storage_key: string;
+  size_bytes: number;
+  file_count: number;
+  upload_owner_id?: string | null;
+  status: StudioModelStatus;
+  validation_notes?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StudioNode {
+  id: string;
+  name: string;
+  mode: 'shared_hosting_management' | 'local_runtime' | 'vps_cpu' | 'gpu';
+  endpoint_url: string | null;
+  credential_hint: string | null;
+  has_outbound_bearer?: boolean | number;
+  runtime_type: 'llama_cpp' | 'llama_cpp_pull' | 'ollama' | 'vllm' | 'browser_webllm' | 'mock_test';
+  runtime_version: string | null;
+  hardware_json?: string | Record<string, unknown> | null;
+  loaded_models_json?: string | Array<{ id?: string }> | null;
+  queue_depth?: number;
+  is_external_api: boolean;
+  status: 'online' | 'offline' | 'degraded' | 'revoked';
+  last_heartbeat_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+}
+
+export interface StudioRuntimeHealth {
+  status: string;
+  mode: string;
+  runtime_type: string;
+  runtime_version?: string | null;
+  node_name?: string;
+  message: string;
+  checked_at_utc: string;
+}
+
+export interface StudioMessage {
+  id: string;
+  conversation_id: string;
+  role: 'user' | 'assistant' | 'system' | 'tool';
+  content: string;
+  model_name?: string | null;
+  runtime_mode?: string | null;
+  is_mock: boolean;
+  token_count: number;
+  latency_ms: number;
+  status: 'completed' | 'stopped' | 'unavailable' | 'error';
+  created_at: string;
+}
+
+export interface StudioConversationSummary {
+  id: string;
+  title: string;
+  mode: string;
+  model_id: string | null;
+  system_prompt?: string | null;
+  message_count?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface StudioFileEntry {
+  name: string;
+  path: string;
+  type: 'directory' | 'file';
+  size_bytes?: number | null;
+}
+
+export interface StudioToolRun {
+  id: string;
+  conversation_id: string | null;
+  tool_name: string;
+  arguments_redacted: Record<string, unknown>;
+  result_summary: string;
+  diff_payload?: string | null;
+  approval_status: 'not_required' | 'pending_approval' | 'approved' | 'rejected' | 'executed';
+  actor_user_id: string;
+  approved_by_user_id?: string | null;
+  approved_at?: string | null;
+  created_at: string;
+}
+
+export interface StudioKnowledgeSource {
+  id: string;
+  source_type: 'doc' | 'backend_php' | 'frontend_ts' | 'db_schema' | 'api_spec';
+  source_key: string;
+  title: string;
+  version_hash: string;
+  chunk_count: number;
+  approval_status: 'pending' | 'approved' | 'rejected';
+  indexed_at: string | null;
+  updated_at: string;
+}
+
+export interface StudioAuditLog {
+  id: string;
+  actor_user_id: string;
+  action: string;
+  target_type: string;
+  target_id: string;
+  details?: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface StudioUploadSession {
+  id: string;
+  target_name: string;
+  model_name: string;
+  format: string;
+  expected_size_bytes: number;
+  uploaded_bytes: number;
+  chunk_size_bytes: number;
+  chunk_count: number;
+  received_chunks: number[];
+  expected_sha256: string | null;
+  storage_key: string;
+  status: string;
+  created_at: string;
+}
+
+export interface StudioOverviewResponse {
+  success: boolean;
+  hosting: StudioHostingInfo;
+  hardware?: HostHardwareProbe;
+  scaling_matrix?: ScalingTierSpec[];
+  settings: StudioSettings;
+  models: StudioModel[];
+  nodes: StudioNode[];
+  online_nodes: number;
+  conversations_count: number;
+  pending_tool_approvals: number;
+}
+
+export interface CompatibilityReport {
+  compatibility_status: 'compatible' | 'incompatible' | 'inspection_required' | 'no_node_connected';
+  reason: string;
+  estimated_ram_mb: number;
+}
+
+export interface EnvKeyEntry {
+  key: string;
+  category: string;
+  configured: boolean;
+  source: string;
+}
+
+export interface DeployReadiness {
+  cpanel_api_configured: boolean;
+  ftp_configured: boolean;
+  sftp_configured: boolean;
+  any_method_ready: boolean;
+  missing_keys: string[];
+  secret_values_exposed: boolean;
+}
+
+export interface StagedWorkspaceFile {
+  path: string;
+  size_bytes: number;
+  updated_at: string;
+}
+
+export interface HacosBridgeStatus {
+  success: boolean;
+  enabled: boolean;
+  require_approval: boolean;
+  browser_bridge_enabled?: boolean;
+  online_nodes: StudioNode[];
+  requests: StudioToolRun[];
+}
+
+export interface HubModelSummary {
+  id: string;
+  downloads: number;
+  likes: number;
+  private: boolean;
+  gated: boolean;
+  last_modified: string | null;
+}
+
+export interface HubModelFile {
+  path: string;
+  size_bytes: number;
+  download_url: string;
+}
+
+export interface DownloadJob {
+  id: string;
+  model_name: string;
+  source_url: string;
+  target_filename: string;
+  format: string;
+  storage_key: string;
+  downloaded_bytes: number;
+  total_bytes: number;
+  percent: number;
+  speed_mbps: number;
+  status: 'queued' | 'downloading' | 'verifying' | 'completed' | 'cancelled' | 'failed';
+  error_message: string | null;
+  model_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  mime_type: string;
+  size_bytes: number;
+  source: 'local' | 'camera' | 'image' | 'video' | 'github' | 'drive';
+  preview_url?: string;
+  text_excerpt?: string;
+}
+
+export interface ScalingTierSpec {
+  tier: string;
+  params_b: number;
+  label: string;
+  is_next_target: boolean;
+  q4_weights_gb: number;
+  ram_required_gb: number;
+  vram_required_gb: number;
+  fp16_vram_gb: number;
+  recommended_hardware: string;
+  multi_user_profile: string;
+  preferred_runtime: string;
+}
+
+export interface HostHardwareProbe {
+  environment_type: 'shared_cpanel_hosting' | 'dedicated_or_vps' | 'preview_container';
+  php_version?: string;
+  php_memory_limit?: string;
+  php_memory_limit_mb?: number | null;
+  max_execution_time_sec?: number;
+  shell_exec_allowed: boolean;
+  ffi_loaded: boolean;
+  can_execute_gguf_directly_in_php: boolean;
+  cpu_model: string | null;
+  cpu_cores_visible: number | null;
+  host_ram_total_mb: number | null;
+  host_ram_available_mb: number | null;
+  host_ram_note: string;
+  gpu_detected: boolean;
+  gpu_name: string | null;
+  gpu_vram_total_mb: number;
+  gpu_vram_free_mb: number;
+  disk_free_gb: number | null;
+  installed_runtimes: {
+    llama_cpp: boolean;
+    ollama: boolean;
+    vllm: boolean;
+  };
+  any_local_runtime_installed: boolean;
+  studio_management_operational: boolean;
+  probed_at: string;
+}
+
+export interface HardwareCompatibilityReport {
+  model_name: string;
+  parameter_count: string;
+  parameter_billions: number;
+  quantization: string;
+  context_length: number;
+  weights_mb: number;
+  kv_cache_mb: number;
+  required_ram_mb: number;
+  required_ram_gb: number;
+  required_vram_mb: number;
+  required_vram_gb: number;
+  available_ram_mb: number;
+  available_ram_gb: number;
+  available_vram_mb: number;
+  available_vram_gb: number;
+  available_source: string;
+  installed_runtime: string;
+  runtime_compatible: boolean;
+  can_load_and_run: boolean;
+  can_handle_multiple_users: boolean;
+  multi_user_verdict: 'multi_user_ready' | 'single_user_only' | 'not_runnable';
+  estimated_concurrent_users: number;
+  lifecycle_state: 'stored' | 'validated' | 'loaded' | 'running';
+  recommended_tier: string;
+  next_practical_target: string;
+  explanation: string;
+  host: HostHardwareProbe;
+  connected_node: {
+    id: string | null;
+    name: string | null;
+    runtime_type: string | null;
+    status: string | null;
+  } | null;
+  scaling_matrix: ScalingTierSpec[];
+}
+
+export type BrowserModelLifecycleState =
+  | 'stored'
+  | 'validated'
+  | 'prepared'
+  | 'downloading_to_device'
+  | 'loaded_locally'
+  | 'running'
+  | 'unloaded'
+  | 'failed';
+
+export interface BrowserRuntimeCatalogEntry {
+  model_id: string;
+  display_name: string;
+  family: string;
+  parameter_count: string;
+  quantization: string;
+  prepared_format: string;
+  approx_download_mb: number;
+  vram_required_mb: number;
+  recommended_ram_gb: number;
+  low_resource_required: boolean;
+  required_features: string[];
+  purpose: string;
+  is_coding_focused: boolean;
+  recommended_for: string;
+}
+
+export interface BrowserDeviceCapabilities {
+  checked_at: string;
+  device_label: string;
+  browser_name: string;
+  browser_version: string;
+  is_mobile: boolean;
+  webgpu_supported: boolean;
+  webgpu_adapter_available: boolean;
+  has_shader_f16: boolean;
+  max_buffer_size_mb: number | null;
+  max_storage_buffer_binding_mb: number | null;
+  adapter_vendor: string | null;
+  adapter_architecture: string | null;
+  adapter_device: string | null;
+  adapter_description: string | null;
+  webassembly_supported: boolean;
+  worker_supported: boolean;
+  cross_origin_isolated: boolean;
+  cache_storage_supported: boolean;
+  device_memory_gb: number | null;
+  device_memory_note: string;
+  cpu_cores: number | null;
+  storage_quota_mb: number | null;
+  storage_usage_mb: number | null;
+  storage_free_mb: number | null;
+  model_id: string | null;
+  model_fits_memory: boolean | null;
+  model_fits_storage: boolean | null;
+  model_features_met: boolean | null;
+  verdict:
+    | 'compatible'
+    | 'tight_memory'
+    | 'unsupported_no_webgpu'
+    | 'unsupported_browser'
+    | 'unsupported_features'
+    | 'insufficient_storage';
+  verdict_reason: string;
+  warnings: string[];
+}
+
+export interface BrowserModelPrepReport {
+  model_id: string;
+  model_name: string;
+  original_format: string;
+  prepared_format: string;
+  browser_ready: boolean;
+  preparation_status: 'prepared' | 'requires_mlc_conversion' | 'unsupported_format';
+  download_size_mb: number;
+  required_vram_mb: number;
+  recommended_device_ram_gb: number;
+  lifecycle_state: BrowserModelLifecycleState;
+  summary: string;
+  technical_reason: string;
+  conversion_commands: string[];
+  suggested_prebuilt_model_id: string | null;
+  checked_at: string;
+}
+
+export interface BrowserRuntimeMetrics {
+  last_load_ms: number | null;
+  last_ttft_ms: number | null;
+  last_latency_ms: number | null;
+  last_prompt_tokens: number;
+  last_completion_tokens: number;
+  last_tokens_per_sec: number | null;
+  js_heap_used_mb: number | null;
+  js_heap_limit_mb: number | null;
+  estimated_vram_mb: number | null;
+  runtime_stats_text: string | null;
+  total_local_turns: number;
+}
+
+export interface HacosLocalTask {
+  id: string;
+  department: string;
+  prompt: string;
+  approval_status: string;
+  created_at: string;
+}
+
+export interface StudioKnowledgeHit {
+  citation: string;
+  chunk_id: string;
+  source_id: string;
+  source_key: string;
+  source_type: string;
+  title: string;
+  heading: string;
+  chunk_index: number;
+  snippet: string;
+  score: number;
+}
+
+export interface StudioInferenceJob {
+  id: string;
+  request_source: string;
+  conversation_id?: string | null;
+  assistant_message_id?: string | null;
+  node_id?: string | null;
+  model_id?: string | null;
+  model_name?: string | null;
+  runtime_type: string;
+  status: 'queued' | 'claimed' | 'generating' | 'completed' | 'failed' | 'cancelled' | 'expired';
+  streamed_content?: string | null;
+  result_content?: string | null;
+  citations?: StudioKnowledgeHit[];
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  tokens_per_sec?: number | null;
+  latency_ms: number;
+  error_message?: string | null;
+  cancel_requested?: number | boolean;
+  created_at: string;
+  completed_at?: string | null;
+}
+
+export interface StudioUsageLogsResponse {
+  success: boolean;
+  summary: {
+    downloaded_models: number;
+    compatible_llm_models: number;
+    projector_only_models: number;
+    online_nodes: number;
+    offline_nodes: number;
+    revoked_nodes: number;
+    jobs_completed: number;
+    jobs_failed: number;
+    jobs_cancelled: number;
+    jobs_active: number;
+  };
+  jobs: StudioInferenceJob[];
+  models: StudioModel[];
+  nodes: StudioNode[];
+  audit_logs: StudioAuditLog[];
+}

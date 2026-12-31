@@ -1,0 +1,32 @@
+[Unit]
+Description=HAMBAK Always-On Private AI Inference Node (llama.cpp outbound pull worker)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hambak-ai
+Group=hambak-ai
+WorkingDirectory=/opt/hambak-ai
+Environment=PYTHONUNBUFFERED=1
+Environment=HAMBAK_DEVICE_CLASS=always_on_server
+Environment=HAMBAK_IS_ALWAYS_ON=true
+Environment=LD_LIBRARY_PATH=/opt/hambak-ai/bin
+ExecStart=/usr/bin/python3 /opt/hambak-ai/hambak_node.py
+Restart=always
+RestartSec=8
+TimeoutStopSec=25
+
+# Hardening — outbound HTTPS + loopback 127.0.0.1:8089/8090 only
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/hambak-ai
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

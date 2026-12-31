@@ -172,6 +172,27 @@ class FootprintService
                     'brow' => $browserInfo,
                 ]
             );
+            // Non-blocking real-time mirror into Global Service Activity for service/wallet actions
+            if (in_array($normalizedCat, ['service', 'wallet'], true) || !empty($prov) || !empty($stype)) {
+                try {
+                    GlobalServiceActivityService::recordFromFootprint([
+                        'id' => $id,
+                        'user_id' => $userId,
+                        'user_email' => $userEmail,
+                        'user_name' => $userName,
+                        'category' => $normalizedCat,
+                        'action' => $act,
+                        'service_type' => $stype,
+                        'reference' => $ref,
+                        'provider' => $prov,
+                        'status' => in_array($stat, ['pending', 'processing', 'successful', 'failed'], true) ? $stat : 'successful',
+                        'amount' => $amt,
+                        'error_message' => $err,
+                        'created_at' => date('Y-m-d H:i:s'),
+                    ]);
+                } catch (Throwable) {
+                }
+            }
         } catch (Throwable $e) {
             error_log('[FootprintService::record] ' . $e->getMessage());
         }

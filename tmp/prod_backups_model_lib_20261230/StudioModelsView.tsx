@@ -1,0 +1,1626 @@
+/**
+ * @file src/components/private-ai/StudioModelsView.tsx
+ * Model library, chunked resumable upload wizard with SHA-256 integrity checks,
+ * compatibility reports (no hard-coded 7B cap), and runtime node registration.
+ */
+
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Download,
+  KeyRound,
+  Pause,
+  Play,
+  RefreshCw,
+  Search,
+  Server,
+  ShieldCheck,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import { privateAiStudioApi } from '../../lib/privateAiStudioApi';
+import type {
+  CompatibilityReport,
+  DownloadJob,
+  HubModelFile,
+  HubModelSummary,
+  StudioHostingInfo,
+  StudioModel,
+  StudioNode,
+  StudioSettings,
+} from './types';
+import { StudioHardwareChecker } from './StudioHardwareChecker';
+import { StudioBrowserRuntimePanel } from './StudioBrowserRuntimePanel';
+
+interface StudioModelsViewProps {
+  hosting: StudioHostingInfo | null;
+  settings: StudioSettings | null;
+  models: StudioModel[];
+  nodes: StudioNode[];
+  onRefresh: () => Promise<void>;
+  onJumpToChat?: () => void;
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let val = bytes;
+  let i = 0;
+  while (val >= 1024 && i < units.length - 1) {
+    val /= 1024;
+    i++;
+  }
+  return `${val.toFixed(i === 0 ? 0 : 2)} ${units[i]}`;
+}
+
+async function computeSha256(file: File): Promise<string | null> {
+  if (!window.crypto?.subtle || file.size > 150 * 1024 * 1024) return null;
+  const buf = await file.arrayBuffer();
+  const digest = await window.crypto.subtle.digest('SHA-256', buf);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
+  hosting,
+  settings,
+  models,
+  nodes,
+  onRefresh,
+  onJumpToChat,
+}) => {
+  const [tab, setTab] = useState<'library' | 'browser' | 'hardware' | 'download' | 'upload' | 'nodes'>('library');
+  const [hubQuery, setHubQuery] = useState('qwen2.5 coder gguf');
+  const [hubResults, setHubResults] = useState<HubModelSummary[]>([]);
+  const [hubSearching, setHubSearching] = useState(false);
+  const [selectedRepo, setSelectedRepo] = useState<string | null>(null);
+  const [repoFiles, setRepoFiles] = useState<HubModelFile[]>([]);
+  const [directUrl, setDirectUrl] = useState('');
+  const [directName, setDirectName] = useState('');
+  const [downloadJobs, setDownloadJobs] = useState<DownloadJob[]>([]);
+
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [modelName, setModelName] = useState('');
+  const [architecture, setArchitecture] = useState('');
+  const [paramCount, setParamCount] = useState('');
+  const [quantization, setQuantization] = useState('');
+  const [contextLength, setContextLength] = useState('4096');
+  const [licence, setLicence] = useState('');
+
+  const [uploading, setUploading] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [chunkSizeMb, setChunkSizeMb] = useState<number>(2);
+  const [concurrency, setConcurrency] = useState<number>(3);
+  const [uploadSpeedBps, setUploadSpeedBps] = useState<number>(0);
+  const [uploadBytesDone, setUploadBytesDone] = useState<number>(0);
+  const [uploadEtaSec, setUploadEtaSec] = useState<number | null>(null);
+  const [activeChunkCount, setActiveChunkCount] = useState<number>(0);
+  const [completedChunkCount, setCompletedChunkCount] = useState<number>(0);
+  const [totalChunkCount, setTotalChunkCount] = useState<number>(0);
+  const [incompleteUploads, setIncompleteUploads] = useState<
+    Array<{
+      id: string;
+      target_name: string;
+      model_name: string;
+      expected_size_bytes: number;
+      uploaded_bytes: number;
+      chunk_size_bytes: number;
+      chunk_count: number;
+      received_chunks: number[];
+      received_count: number;
+      percent: number;
+      status: string;
+      updated_at?: string;
+    }>
+  >([]);
+  const [resumeTargetId, setResumeTargetId] = useState<string | null>(null);
+  const pausedRef = useRef(false);
+  const cancelledRef = useRef(false);
+  const activeControllersRef = useRef<Set<AbortController>>(new Set());
+
+  const [report, setReport] = useState<{ model: StudioModel; report: CompatibilityReport } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<StudioModel | null>(null);
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [actionErr, setActionErr] = useState<string | null>(null);
+
+  // Node registration form
+  const [nodeName, setNodeName] = useState('');
+  const [nodeType, setNodeType] = useState<StudioNode['runtime_type']>('llama_cpp_pull');
+  const [nodeMode, setNodeMode] = useState<StudioNode['mode']>('local_runtime');
+  const [nodeEndpoint, setNodeEndpoint] = useState('http://127.0.0.1:8080');
+  const [nodeExternal, setNodeExternal] = useState(false);
+  const [oneTimeCred, setOneTimeCred] = useState<string | null>(null);
+  const [copiedCred, setCopiedCred] = useState(false);
+  const [tokenNodeId, setTokenNodeId] = useState<string | null>(null);
+  const [tokenDraft, setTokenDraft] = useState('');
+  const [savingToken, setSavingToken] = useState(false);
+  const seenCompletedJobsRef = useRef<Set<string>>(new Set());
+
+  const loadDownloads = async () => {
+    try {
+      const res = await privateAiStudioApi.listDownloadJobs();
+      const jobs = res.jobs || [];
+      setDownloadJobs(jobs);
+      let newlyCompleted = false;
+      for (const j of jobs) {
+        if (j.status === 'completed' && !seenCompletedJobsRef.current.has(j.id)) {
+          seenCompletedJobsRef.current.add(j.id);
+          newlyCompleted = true;
+        }
+      }
+      if (newlyCompleted) {
+        await onRefresh();
+      }
+    } catch {
+      // ignore transient poll
+    }
+  };
+
+  const loadIncompleteUploads = async () => {
+    try {
+      const res = await privateAiStudioApi.listUploads();
+      setIncompleteUploads(res.uploads || []);
+    } catch {
+      // ignore transient error
+    }
+  };
+
+  useEffect(() => {
+    if (tab !== 'download') return;
+    loadDownloads();
+    const timer = window.setInterval(loadDownloads, 1500);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+
+  useEffect(() => {
+    if (tab !== 'upload') return;
+    loadIncompleteUploads();
+  }, [tab]);
+
+  const handleHubSearch = async (queryOverride?: string) => {
+    const q = (queryOverride ?? hubQuery).trim();
+    if (!q) return;
+    setHubSearching(true);
+    setActionErr(null);
+    setSelectedRepo(null);
+    setRepoFiles([]);
+    try {
+      const res = await privateAiStudioApi.searchHubModels(q);
+      setHubResults(res.results);
+    } catch (err: any) {
+      setActionErr(err?.message || 'Unable to search Hugging Face Hub.');
+    } finally {
+      setHubSearching(false);
+    }
+  };
+
+  const handleOpenRepo = async (repo: string) => {
+    setSelectedRepo(repo);
+    setRepoFiles([]);
+    setActionErr(null);
+    try {
+      const res = await privateAiStudioApi.listHubFiles(repo);
+      setRepoFiles(res.files);
+    } catch (err: any) {
+      setActionErr(err?.message || 'Unable to list files in repository.');
+    }
+  };
+
+  const handleStartLiveDownload = async (url: string, modelName?: string, sizeBytes?: number) => {
+    setActionErr(null);
+    setActionMsg(null);
+    try {
+      const res = await privateAiStudioApi.startModelDownload({
+        url,
+        model_name: modelName,
+        expected_size_bytes: sizeBytes,
+      });
+      setActionMsg(`Started live server download for '${res.job.model_name}'. Streaming straight into private storage.`);
+      setDirectUrl('');
+      setDirectName('');
+      await loadDownloads();
+    } catch (err: any) {
+      setActionErr(err?.message || 'Failed to start live download.');
+    }
+  };
+
+  const handleCancelDownload = async (jobId: string) => {
+    setActionErr(null);
+    try {
+      await privateAiStudioApi.cancelModelDownload(jobId);
+      await loadDownloads();
+    } catch (err: any) {
+      setActionErr(err?.message || 'Failed to cancel download.');
+    }
+  };
+
+  const formatEta = (sec: number | null): string => {
+    if (sec === null || !Number.isFinite(sec) || sec <= 0) return 'estimating…';
+    if (sec < 60) return `${Math.ceil(sec)}s left`;
+    if (sec < 3600) {
+      const m = Math.floor(sec / 60);
+      const s = Math.ceil(sec % 60);
+      return `${m}m ${s}s left`;
+    }
+    const h = Math.floor(sec / 3600);
+    const m = Math.round((sec % 3600) / 60);
+    return `${h}h ${m}m left`;
+  };
+
+  const handleDiscardUpload = async (uploadId: string) => {
+    setUploadError(null);
+    try {
+      await privateAiStudioApi.cancelUpload(uploadId);
+      if (resumeTargetId === uploadId) setResumeTargetId(null);
+      await loadIncompleteUploads();
+    } catch (err: any) {
+      setUploadError(err?.message || 'Unable to cancel upload session.');
+    }
+  };
+
+  const startChunkedUpload = async (resumeSessionId?: string | null) => {
+    if (!selectedFile) return;
+    setUploadError(null);
+    setUploadStatus('Preparing upload session...');
+    setUploading(true);
+    setPaused(false);
+    pausedRef.current = false;
+    cancelledRef.current = false;
+    activeControllersRef.current.clear();
+    setProgress(0);
+    setUploadSpeedBps(0);
+    setUploadBytesDone(0);
+    setUploadEtaSec(null);
+    setCompletedChunkCount(0);
+    setTotalChunkCount(0);
+
+    try {
+      const existingSession = resumeSessionId
+        ? incompleteUploads.find(
+            (u) =>
+              u.id === resumeSessionId &&
+              u.expected_size_bytes === selectedFile.size
+          ) || null
+        : null;
+
+      let sessionId: string;
+      let sessionChunkSize: number;
+      let sessionChunkCount: number;
+      const doneSet = new Set<number>();
+
+      if (existingSession) {
+        sessionId = existingSession.id;
+        sessionChunkSize = existingSession.chunk_size_bytes;
+        sessionChunkCount = existingSession.chunk_count;
+        (existingSession.received_chunks || []).forEach((i) => doneSet.add(i));
+        setUploadStatus(
+          `Resuming session ${sessionId} (${doneSet.size}/${sessionChunkCount} chunks already saved)...`
+        );
+      } else {
+        const sha = await computeSha256(selectedFile);
+        const safeChunkMb = Math.max(1, Math.min(32, chunkSizeMb || 2));
+        const chunkBytes = safeChunkMb * 1024 * 1024;
+        setUploadStatus(
+          sha
+            ? `Initiating ${safeChunkMb} MB chunked upload...`
+            : `Large file detected — using ${safeChunkMb} MB chunks with streaming server SHA-256...`
+        );
+        const init = await privateAiStudioApi.initUpload({
+          target_name: selectedFile.name,
+          model_name: modelName.trim() || selectedFile.name.replace(/\.[^.]+$/, ''),
+          expected_size_bytes: selectedFile.size,
+          chunk_size_bytes: chunkBytes,
+          expected_sha256: sha,
+        });
+        sessionId = init.upload.id;
+        sessionChunkSize = init.upload.chunk_size_bytes;
+        sessionChunkCount = init.upload.chunk_count;
+      }
+
+      setTotalChunkCount(sessionChunkCount);
+      setCompletedChunkCount(doneSet.size);
+
+      // Build queue of remaining chunks
+      const queue: number[] = [];
+      let committedBytes = 0;
+      for (let i = 0; i < sessionChunkCount; i++) {
+        const cSize = Math.min(selectedFile.size, (i + 1) * sessionChunkSize) - i * sessionChunkSize;
+        if (doneSet.has(i)) {
+          committedBytes += cSize;
+        } else {
+          queue.push(i);
+        }
+      }
+
+      const inFlightLoaded = new Map<number, number>();
+      const startTime = Date.now();
+      let sessionBytesTransferred = 0;
+      let lastUiUpdate = 0;
+      let completedCount = doneSet.size;
+      let fatalError: Error | null = null;
+      const startCommitted = committedBytes;
+
+      const updateMetrics = (force = false) => {
+        const now = Date.now();
+        if (!force && now - lastUiUpdate < 200) return;
+        lastUiUpdate = now;
+        let inFlightSum = 0;
+        inFlightLoaded.forEach((v) => {
+          inFlightSum += v;
+        });
+        const totalDone = Math.min(selectedFile.size, committedBytes + inFlightSum);
+        const pct = Math.min(99, Math.floor((totalDone / selectedFile.size) * 100));
+        setUploadBytesDone(totalDone);
+        setProgress(pct);
+        setActiveChunkCount(inFlightLoaded.size);
+        setCompletedChunkCount(completedCount);
+        const elapsedSec = Math.max(0.5, (now - startTime) / 1000);
+        const liveSessionBytes = Math.max(0, totalDone - startCommitted);
+        sessionBytesTransferred = Math.max(sessionBytesTransferred, liveSessionBytes);
+        const bps = sessionBytesTransferred / elapsedSec;
+        setUploadSpeedBps(bps);
+        const remaining = Math.max(0, selectedFile.size - totalDone);
+        setUploadEtaSec(bps > 1024 ? remaining / bps : null);
+      };
+
+      updateMetrics(true);
+
+      const uploadOneChunkWithRetry = async (chunkIdx: number) => {
+        const start = chunkIdx * sessionChunkSize;
+        const end = Math.min(selectedFile.size, start + sessionChunkSize);
+        const slice = selectedFile.slice(start, end);
+        const maxRetries = 4;
+
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+          if (cancelledRef.current || fatalError) return;
+          while (pausedRef.current && !cancelledRef.current && !fatalError) {
+            await new Promise((r) => setTimeout(r, 250));
+          }
+          if (cancelledRef.current || fatalError) return;
+
+          const ctrl = new AbortController();
+          activeControllersRef.current.add(ctrl);
+          inFlightLoaded.set(chunkIdx, 0);
+          setUploadStatus(
+            attempt === 0
+              ? `Uploading chunk ${completedCount + 1} of ${sessionChunkCount} (${Math.max(1, Math.min(concurrency, queue.length + inFlightLoaded.size))}x parallel)...`
+              : `Retrying chunk ${chunkIdx + 1} (attempt ${attempt + 1}/${maxRetries + 1})...`
+          );
+          try {
+            await privateAiStudioApi.uploadChunk(
+              sessionId,
+              chunkIdx,
+              slice,
+              ctrl.signal,
+              (loaded) => {
+                inFlightLoaded.set(chunkIdx, loaded);
+                updateMetrics(false);
+              }
+            );
+            inFlightLoaded.delete(chunkIdx);
+            committedBytes += slice.size;
+            completedCount++;
+            updateMetrics(true);
+            return;
+          } catch (err: any) {
+            inFlightLoaded.delete(chunkIdx);
+            if (cancelledRef.current || err?.name === 'AbortError') {
+              return;
+            }
+            if (err?.nonRetryable || attempt === maxRetries) {
+              throw err;
+            }
+            const delayMs = Math.min(8000, 1000 * Math.pow(2, attempt));
+            setUploadStatus(
+              `Chunk ${chunkIdx + 1} interrupted — retrying in ${Math.round(delayMs / 1000)}s...`
+            );
+            await new Promise((r) => setTimeout(r, delayMs));
+          } finally {
+            activeControllersRef.current.delete(ctrl);
+          }
+        }
+      };
+
+      const workerCount = Math.max(1, Math.min(4, concurrency, queue.length || 1));
+      const workers: Promise<void>[] = [];
+      let cursor = 0;
+
+      for (let w = 0; w < workerCount; w++) {
+        workers.push(
+          (async () => {
+            while (cursor < queue.length && !cancelledRef.current && !fatalError) {
+              const nextIdx = queue[cursor++];
+              try {
+                await uploadOneChunkWithRetry(nextIdx);
+              } catch (err: any) {
+                if (!fatalError) {
+                  fatalError = err instanceof Error ? err : new Error(String(err));
+                  activeControllersRef.current.forEach((c) => {
+                    try {
+                      c.abort();
+                    } catch {
+                      // ignore
+                    }
+                  });
+                }
+                break;
+              }
+            }
+          })()
+        );
+      }
+
+      await Promise.all(workers);
+
+      if (cancelledRef.current) {
+        setUploadStatus(
+          `Upload paused/stopped at ${completedCount}/${sessionChunkCount} chunks. Saved on server — you can resume anytime.`
+        );
+        await loadIncompleteUploads();
+        return;
+      }
+      if (fatalError) {
+        await loadIncompleteUploads();
+        throw fatalError;
+      }
+
+      setProgress(100);
+      setUploadBytesDone(selectedFile.size);
+      setUploadEtaSec(0);
+      setUploadStatus('Assembling chunks & verifying streaming SHA-256 on server...');
+      await privateAiStudioApi.completeUpload(sessionId, {
+        architecture: architecture.trim() || undefined,
+        parameter_count: paramCount.trim() || undefined,
+        quantization: quantization.trim() || undefined,
+        context_length: Number(contextLength) || 4096,
+        licence: licence.trim() || undefined,
+      });
+      setUploadStatus('Model stored privately outside webroot. Status: Integrity Checked (not running).');
+      setSelectedFile(null);
+      setModelName('');
+      setResumeTargetId(null);
+      await loadIncompleteUploads();
+      await onRefresh();
+    } catch (err: any) {
+      setUploadError(err?.message || 'Upload failed. Progress is saved on the server so you can resume.');
+      setUploadStatus(null);
+    } finally {
+      activeControllersRef.current.clear();
+      setActiveChunkCount(0);
+      setUploading(false);
+    }
+  };
+
+  const handleValidate = async (model: StudioModel) => {
+    setActionErr(null);
+    setActionMsg(null);
+    try {
+      const res = await privateAiStudioApi.validateModel(model.id);
+      setReport({ model: res.model, report: res.report });
+      await onRefresh();
+    } catch (err: any) {
+      setActionErr(err?.message || 'Validation failed.');
+    }
+  };
+
+  const handleDelete = async (model: StudioModel) => {
+    setActionErr(null);
+    setActionMsg(null);
+    try {
+      await privateAiStudioApi.deleteModel(model.id);
+      setConfirmDelete(null);
+      setActionMsg(`Removed '${model.name}' from private storage and registry.`);
+      await onRefresh();
+    } catch (err: any) {
+      setActionErr(err?.message || 'Delete failed.');
+    }
+  };
+
+  const handleInspectGguf = async (model: StudioModel) => {
+    setActionErr(null);
+    setActionMsg(null);
+    try {
+      const res = await privateAiStudioApi.inspectGgufModel(model.id);
+      const insp = res.inspection || {};
+      const isMmproj = Boolean(insp.is_mmproj);
+      setActionMsg(
+        isMmproj
+          ? `WARNING: '${model.name}' is a multimodal vision projector (mmproj/CLIP), NOT a standalone text LLM.`
+          : `GGUF inspected for '${model.name}': arch=${String(insp.architecture || 'unknown')}, quant=${String(insp.quantization || 'unknown')}, ctx=${String(insp.context_length || 'n/a')}.`
+      );
+      await onRefresh();
+    } catch (err: any) {
+      setActionErr(err?.message || 'GGUF header inspection failed.');
+    }
+  };
+
+  const handleDownloadNodeKit = async () => {
+    setActionErr(null);
+    setActionMsg(null);
+    try {
+      await privateAiStudioApi.downloadNodeKit();
+      setActionMsg('Downloaded hambak-private-ai-node-windows.zip. Extract it on your Windows PC and run setup_windows.ps1.');
+    } catch (err: any) {
+      setActionErr(err?.message || 'Failed to download Windows Node Kit.');
+    }
+  };
+
+  const handleRegisterNode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setActionErr(null);
+    setActionMsg(null);
+    setOneTimeCred(null);
+    try {
+      const noEndpoint =
+        nodeType === 'mock_test' ||
+        nodeType === 'browser_webllm' ||
+        nodeType === 'llama_cpp_pull';
+      const res = await privateAiStudioApi.registerNode({
+        name: nodeName.trim(),
+        runtime_type: nodeType,
+        mode: nodeMode,
+        endpoint_url: noEndpoint ? undefined : nodeEndpoint.trim(),
+        is_external_api:
+          nodeType === 'browser_webllm' || nodeType === 'llama_cpp_pull'
+            ? false
+            : nodeExternal,
+      });
+      setOneTimeCred(res.one_time_credential);
+      setNodeName('');
+      setActionMsg(`Registered node '${res.node.name}'. Copy the one-time credential below.`);
+      await onRefresh();
+    } catch (err: any) {
+      setActionErr(err?.message || 'Failed to register node.');
+    }
+  };
+
+  const handleRevokeNode = async (node: StudioNode) => {
+    setActionErr(null);
+    try {
+      await privateAiStudioApi.revokeNode(node.id);
+      setActionMsg(`Revoked node '${node.name}'. Its credential can no longer call the gateway.`);
+      await onRefresh();
+    } catch (err: any) {
+      setActionErr(err?.message || 'Revoke failed.');
+    }
+  };
+
+  const handleSaveNodeToken = async (node: StudioNode, clear = false) => {
+    setActionErr(null);
+    setActionMsg(null);
+    if (!clear && !tokenDraft.trim()) {
+      setActionErr('Enter a bearer token or click Clear token.');
+      return;
+    }
+    setSavingToken(true);
+    try {
+      const res = await privateAiStudioApi.updateNodeBearer(
+        node.id,
+        clear ? { clear: true } : { outbound_bearer_token: tokenDraft.trim() }
+      );
+      setActionMsg(
+        res.message ||
+          (clear
+            ? `Cleared outbound bearer token for '${node.name}'.`
+            : `Saved encrypted outbound bearer token for '${node.name}'.`)
+      );
+      setTokenDraft('');
+      setTokenNodeId(null);
+      await onRefresh();
+    } catch (err: any) {
+      setActionErr(err?.message || 'Failed to update bearer token.');
+    } finally {
+      setSavingToken(false);
+    }
+  };
+
+  const handleHealthCheck = async (node: StudioNode) => {
+    setActionErr(null);
+    try {
+      const res = await privateAiStudioApi.getRuntimeHealth(node.id);
+      setActionMsg(`${res.health.node_name || node.name}: ${res.health.message}`);
+    } catch (err: any) {
+      setActionErr(err?.message || 'Health check failed.');
+    }
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto bg-[#131314] text-[#E3E3E3] px-4 sm:px-8 py-6">
+      <div className="max-w-5xl mx-auto space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div>
+            <h2 className="text-[22px] font-semibold tracking-tight text-white">Model management</h2>
+            <p className="text-[13px] text-[#9AA0A6] mt-1">
+              Upload weights privately, inspect compatibility without a hard-coded 7B cap, and manage runtime nodes.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1 bg-[#1E1F20] p-1 rounded-xl border border-white/[0.08] self-start">
+            {([
+              ['library', 'Model library'],
+              ['browser', 'Browser Runtime (WebLLM)'],
+              ['hardware', 'Hardware & scaling'],
+              ['download', 'Download live'],
+              ['upload', 'Upload model'],
+              ['nodes', 'Runtime nodes'],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTab(key)}
+                className={`px-3 h-9 rounded-lg text-[12.5px] font-medium transition ${
+                  tab === key ? 'bg-[#2E3033] text-white' : 'text-[#9AA0A6] hover:text-white'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Hosting limits summary line */}
+        {hosting && (
+          <div className="p-4 rounded-2xl bg-[#1E1F20] border border-white/[0.08] flex flex-wrap gap-x-6 gap-y-2 text-[12px] text-[#C4C7C5]">
+            <span>
+              Storage: <strong className="text-white tabular-nums">{formatBytes(hosting.used_storage_bytes)}</strong> / {hosting.quota_bytes > 0 ? formatBytes(hosting.quota_bytes) : 'Unlimited (disk limit)'}
+            </span>
+            <span>
+              PHP upload max: <strong className="text-white">{hosting.upload_max_filesize}</strong>
+              {hosting.max_input_time ? ` · Input timeout: ${hosting.max_input_time}s` : ''}
+            </span>
+            <span>
+              Safe chunk default: <strong className="text-white">{hosting.recommended_chunk_mb || 2} MB</strong>
+            </span>
+            <span>
+              Root: <strong className="font-mono text-white">{hosting.private_storage.path}</strong>
+            </span>
+            <span>
+              Formats: <strong className="text-white uppercase">{hosting.accepted_formats.join(', ')}</strong>
+            </span>
+          </div>
+        )}
+
+        {actionMsg && (
+          <div className="px-4 py-3 rounded-xl bg-emerald-500/10 border border-emerald-400/25 text-emerald-200 text-[12.5px]">
+            {actionMsg}
+          </div>
+        )}
+        {actionErr && (
+          <div className="px-4 py-3 rounded-xl bg-red-500/10 border border-red-400/25 text-red-200 text-[12.5px]">
+            {actionErr}
+          </div>
+        )}
+
+        {/* TAB 1: MODEL LIBRARY */}
+        {tab === 'library' && (
+          <div className="space-y-4">
+            {models.length === 0 ? (
+              <div className="p-10 rounded-2xl bg-[#1E1F20] border border-white/[0.08] text-center space-y-3">
+                <p className="text-[14px] font-medium text-white">No models stored yet</p>
+                <p className="text-[12.5px] text-[#9AA0A6] max-w-md mx-auto">
+                  Upload a quantized GGUF or supported package to test integrity checking and compatibility reports. Stored models stay inactive until loaded on a connected runtime node.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTab('upload')}
+                  className="inline-flex items-center gap-2 h-10 px-4 rounded-full bg-[#2F6FED] hover:bg-[#3B7BFA] text-white text-[13px] font-medium transition"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span>Upload model</span>
+                </button>
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#1E1F20]">
+                <table className="w-full text-left text-[12.5px]">
+                  <thead className="border-b border-white/[0.08] text-[#9AA0A6]">
+                    <tr>
+                      <th className="px-4 py-3 font-medium">Model</th>
+                      <th className="px-4 py-3 font-medium">Format / Meta</th>
+                      <th className="px-4 py-3 font-medium">Size</th>
+                      <th className="px-4 py-3 font-medium">State</th>
+                      <th className="px-4 py-3 font-medium text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.06]">
+                    {models.map((m) => {
+                      const isProjector =
+                        String(m.architecture || '').toLowerCase() === 'mmproj_clip' ||
+                        m.name.toLowerCase().includes('mmproj');
+                      return (
+                      <tr key={m.id} className="hover:bg-white/[0.02]">
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-medium text-white">{m.name}</p>
+                            {isProjector && (
+                              <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/30 text-amber-200 text-[10.5px] font-medium">
+                                Vision projector (NOT standalone LLM)
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] font-mono text-[#8E918F]">
+                            {m.checksum_sha256?.slice(0, 16)}… · {m.storage_key}
+                          </p>
+                          {m.validation_notes && (
+                            <p className="text-[11px] text-[#9AA0A6] mt-0.5 max-w-md truncate" title={m.validation_notes}>
+                              {m.validation_notes}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-[#C4C7C5]">
+                          {m.format.toUpperCase()}
+                          {m.architecture ? ` · ${m.architecture}` : ''}
+                          {m.parameter_count ? ` · ${m.parameter_count}` : ''}
+                          {m.quantization ? ` · ${m.quantization}` : ''}
+                        </td>
+                        <td className="px-4 py-3 tabular-nums text-[#C4C7C5]">{formatBytes(m.size_bytes)}</td>
+                        <td className="px-4 py-3 text-[#C4C7C5] capitalize">
+                          {m.status.replace(/_/g, ' ')}
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleInspectGguf(m)}
+                              className="h-8 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-[12px] whitespace-nowrap"
+                            >
+                              Inspect GGUF
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleValidate(m)}
+                              className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-[#E3E3E3] text-[12px] flex items-center gap-1.5"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              <span>Compat</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setTab('nodes')}
+                              className="h-8 px-3 rounded-lg bg-[#2F6FED]/15 hover:bg-[#2F6FED]/25 text-[#A8C7FA] text-[12px] whitespace-nowrap"
+                            >
+                              Windows Node
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDelete(m)}
+                              className="h-8 w-8 rounded-lg hover:bg-red-500/15 text-[#9AA0A6] hover:text-red-300 flex items-center justify-center"
+                              aria-label={`Delete ${m.name}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );})}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {report && (
+              <div className="p-5 rounded-2xl bg-[#1E1F20] border border-white/[0.1] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[14px] font-semibold text-white">
+                    Compatibility report: {report.model.name}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setReport(null)}
+                    className="p-1 text-[#8E918F] hover:text-white"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <p className="text-[12.5px] text-[#C4C7C5]">
+                  Status: <strong className="text-white capitalize">{report.report.compatibility_status.replace(/_/g, ' ')}</strong> · Estimated memory needed: <strong className="text-white tabular-nums">{report.report.estimated_ram_mb} MB</strong> (incl. KV cache &amp; OS headroom)
+                </p>
+                <p className="text-[12.5px] text-[#9AA0A6]">{report.report.reason}</p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB: ZERO-CLOUD-COMPUTE BROWSER RUNTIME (WebLLM) */}
+        {tab === 'browser' && (
+          <StudioBrowserRuntimePanel
+            models={models}
+            onRefresh={onRefresh}
+            onJumpToChat={onJumpToChat}
+          />
+        )}
+
+        {/* TAB 1B: LIVE MODEL DOWNLOADER */}
+        {tab === 'hardware' && <StudioHardwareChecker models={models} />}
+
+        {tab === 'download' && (
+          <div className="space-y-5">
+            {/* Search Hugging Face GGUF Hub */}
+            <div className="p-5 sm:p-6 rounded-2xl bg-[#1E1F20] border border-white/[0.08] space-y-4">
+              <div>
+                <h3 className="text-[15px] font-semibold text-white">Download live from Hugging Face Hub (GGUF)</h3>
+                <p className="text-[12.5px] text-[#9AA0A6] mt-1">
+                  Search any parameter size (3B, 7B, 14B, 32B, 70B+) and stream straight to private server storage with SHA-256 verification. Set <code className="font-mono">HF_TOKEN</code> in server <code className="font-mono">.env</code> for gated/private repos.
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-[#8E918F] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={hubQuery}
+                    onChange={(e) => setHubQuery(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handleHubSearch()}
+                    placeholder="Search models (e.g. llama 3.2 3b, qwen2.5 coder, deepseek)..."
+                    className="w-full h-10 pl-10 pr-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={hubSearching}
+                  onClick={() => handleHubSearch()}
+                  className="h-10 px-5 rounded-full bg-[#2F6FED] hover:bg-[#3B7BFA] text-white text-[13px] font-medium disabled:opacity-40"
+                >
+                  {hubSearching ? 'Searching...' : 'Search'}
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {['Llama-3.2-3B-Instruct-GGUF', 'Qwen2.5-Coder-7B-GGUF', 'DeepSeek-Coder', 'Mistral-7B-Instruct-GGUF', 'Phi-3.5-mini-GGUF'].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      setHubQuery(preset);
+                      handleHubSearch(preset);
+                    }}
+                    className="h-8 px-3 rounded-full bg-white/[0.06] hover:bg-white/[0.1] text-[11.5px] text-[#C4C7C5]"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+
+              {hubResults.length > 0 && (
+                <div className="divide-y divide-white/[0.06] rounded-xl bg-[#131314] border border-white/[0.08] overflow-hidden">
+                  {hubResults.map((repo) => (
+                    <div key={repo.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[13px] font-mono text-white truncate">{repo.id}</p>
+                        <p className="text-[11px] text-[#8E918F] tabular-nums">
+                          {repo.downloads.toLocaleString()} downloads · {repo.likes.toLocaleString()} likes
+                          {repo.gated ? ' · gated (needs HF_TOKEN)' : ''}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenRepo(repo.id)}
+                        className="h-8 px-3.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-white text-[12px] shrink-0"
+                      >
+                        View files
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {selectedRepo && (
+                <div className="rounded-xl bg-[#131314] border border-white/[0.1] overflow-hidden">
+                  <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between">
+                    <span className="text-[12.5px] font-mono text-white truncate">Files in {selectedRepo}</span>
+                    <button type="button" onClick={() => setSelectedRepo(null)} className="text-[#8E918F] hover:text-white">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  {repoFiles.length === 0 ? (
+                    <p className="p-4 text-[12px] text-[#8E918F]">No compatible .gguf/.safetensors/.onnx files found at repo root.</p>
+                  ) : (
+                    <div className="divide-y divide-white/[0.06] max-h-64 overflow-y-auto">
+                      {repoFiles.map((f) => (
+                        <div key={f.path} className="px-4 py-2.5 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-[12px] font-mono text-white truncate">{f.path}</p>
+                            <p className="text-[11px] text-[#8E918F] tabular-nums">{formatBytes(f.size_bytes)}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleStartLiveDownload(f.download_url, f.path.replace(/\.[^.]+$/, ''), f.size_bytes)
+                            }
+                            className="h-8 px-3 rounded-lg bg-[#2F6FED] hover:bg-[#3B7BFA] text-white text-[12px] inline-flex items-center gap-1.5 shrink-0"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>Download</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Direct HTTPS Model URL Pull */}
+            <div className="p-5 sm:p-6 rounded-2xl bg-[#1E1F20] border border-white/[0.08] space-y-3">
+              <h3 className="text-[14.5px] font-semibold text-white">Or pull from a direct HTTPS model URL</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input
+                  value={directUrl}
+                  onChange={(e) => setDirectUrl(e.target.value)}
+                  placeholder="https://.../model.gguf"
+                  className="sm:col-span-2 h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[12.5px] font-mono text-white"
+                />
+                <input
+                  value={directName}
+                  onChange={(e) => setDirectName(e.target.value)}
+                  placeholder="Display name (optional)"
+                  className="h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[12.5px] text-white"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={!directUrl.trim()}
+                onClick={() => handleStartLiveDownload(directUrl.trim(), directName.trim() || undefined)}
+                className="h-9 px-4 rounded-full bg-[#2E3033] hover:bg-[#3A3C40] disabled:opacity-40 text-white text-[12.5px] inline-flex items-center gap-2"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Start URL download</span>
+              </button>
+            </div>
+
+            {/* Active & Recent Download Queue */}
+            <div className="rounded-2xl bg-[#1E1F20] border border-white/[0.08] overflow-hidden">
+              <div className="px-4 py-3 border-b border-white/[0.08]">
+                <h3 className="text-[13.5px] font-semibold text-white">Live download queue</h3>
+              </div>
+              {downloadJobs.length === 0 ? (
+                <p className="p-5 text-[13px] text-[#9AA0A6]">No downloads started yet.</p>
+              ) : (
+                <div className="divide-y divide-white/[0.06]">
+                  {downloadJobs.map((job) => (
+                    <div key={job.id} className="p-4 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-medium text-white truncate">{job.model_name}</p>
+                          <p className="text-[11px] font-mono text-[#8E918F] truncate">
+                            {job.status} · {formatBytes(job.downloaded_bytes)}
+                            {job.total_bytes > 0 ? ` / ${formatBytes(job.total_bytes)}` : ''}
+                            {job.speed_mbps > 0 && job.status === 'downloading' ? ` · ${job.speed_mbps} MB/s` : ''}
+                          </p>
+                        </div>
+                        {(job.status === 'queued' || job.status === 'downloading') && (
+                          <button
+                            type="button"
+                            onClick={() => handleCancelDownload(job.id)}
+                            className="h-8 px-3 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 text-[12px]"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                      </div>
+                      {(job.status === 'downloading' || job.status === 'verifying' || job.status === 'completed') && (
+                        <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                          <div
+                            className={`h-full transition-all duration-200 ${
+                              job.status === 'completed' ? 'bg-emerald-500' : 'bg-[#2F6FED]'
+                            }`}
+                            style={{ width: `${job.percent}%` }}
+                          />
+                        </div>
+                      )}
+                      {job.error_message && (
+                        <p className="text-[11.5px] text-red-300">{job.error_message}</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 2: CHUNKED UPLOAD WIZARD */}
+        {tab === 'upload' && (
+          <div className="p-5 sm:p-6 rounded-2xl bg-[#1E1F20] border border-white/[0.08] space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div>
+                <h3 className="text-[15px] font-semibold text-white">Resumable parallel chunked model upload</h3>
+                <p className="text-[12.5px] text-[#9AA0A6] mt-1">
+                  Uses safe {chunkSizeMb} MB chunks (prevents cPanel 60s input timeouts), live byte-level speed &amp; ETA, automatic retries, and full resume. Accepted: {(hosting?.accepted_extensions || ['gguf', 'safetensors', 'onnx', 'json', 'txt', 'model', 'bin']).join(', ')}.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const seed = selectedFile?.name
+                    ? selectedFile.name.replace(/\.(gguf|safetensors|onnx|bin)$/i, '').replace(/[-_]?q\d.*$/i, '')
+                    : 'Qwen2.5-Coder-7B-Instruct-GGUF';
+                  setHubQuery(seed);
+                  setTab('download');
+                  handleHubSearch(seed);
+                }}
+                className="h-9 px-3.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/25 text-emerald-200 text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Pull server-to-server (faster)</span>
+              </button>
+            </div>
+
+            {selectedFile && selectedFile.size > 500 * 1024 * 1024 && (
+              <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-400/25 text-[12.5px] text-amber-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <span>
+                  <strong>Tip for {formatBytes(selectedFile.size)} models:</strong> Browser uploads depend on your phone/ISP uplink speed. If this file is on Hugging Face, <strong>Download live</strong> pulls it straight to your server datacenter in minutes instead of hours.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const seed = selectedFile.name.replace(/\.(gguf|safetensors|onnx|bin)$/i, '').replace(/[-_]?q\d.*$/i, '');
+                    setHubQuery(seed);
+                    setTab('download');
+                    handleHubSearch(seed);
+                  }}
+                  className="h-8 px-3 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 text-amber-100 text-[12px] font-medium shrink-0"
+                >
+                  Open Download live
+                </button>
+              </div>
+            )}
+
+            {/* Incomplete / Resumable Sessions */}
+            {incompleteUploads.length > 0 && (
+              <div className="rounded-xl bg-[#131314] border border-white/[0.1] overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-white/[0.08] flex items-center justify-between">
+                  <span className="text-[12.5px] font-medium text-white">
+                    Incomplete uploads on server ({incompleteUploads.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={loadIncompleteUploads}
+                    className="text-[11.5px] text-[#A8C7FA] hover:underline"
+                  >
+                    Refresh
+                  </button>
+                </div>
+                <div className="divide-y divide-white/[0.06] max-h-48 overflow-y-auto">
+                  {incompleteUploads.map((u) => {
+                    const matchesSelected =
+                      selectedFile &&
+                      selectedFile.size === u.expected_size_bytes &&
+                      selectedFile.name === u.target_name;
+                    return (
+                      <div key={u.id} className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                        <div className="min-w-0">
+                          <p className="text-white font-medium truncate">
+                            {u.model_name}{' '}
+                            <span className="text-[#8E918F] font-mono text-[11px]">({u.id.slice(0, 12)})</span>
+                          </p>
+                          <p className="text-[11px] text-[#9AA0A6] tabular-nums">
+                            {formatBytes(u.uploaded_bytes)} / {formatBytes(u.expected_size_bytes)} · {u.received_count}/{u.chunk_count} chunks ({Math.round(u.chunk_size_bytes / 1048576)} MB each) · {u.percent}%
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {matchesSelected && !uploading && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setResumeTargetId(u.id);
+                                startChunkedUpload(u.id);
+                              }}
+                              className="h-7 px-3 rounded-lg bg-[#2F6FED] hover:bg-[#3B7BFA] text-white text-[11.5px] font-medium"
+                            >
+                              Resume
+                            </button>
+                          )}
+                          {!uploading && (
+                            <button
+                              type="button"
+                              onClick={() => handleDiscardUpload(u.id)}
+                              className="h-7 px-2.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 text-[11.5px]"
+                            >
+                              Discard
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <label className="block space-y-1.5 sm:col-span-2">
+                <span className="text-[12px] text-[#C4C7C5]">Model file</span>
+                <input
+                  type="file"
+                  accept=".gguf,.safetensors,.onnx,.json,.txt,.model,.bin"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null;
+                    setSelectedFile(f);
+                    if (f && !modelName) setModelName(f.name.replace(/\.[^.]+$/, ''));
+                    if (f) {
+                      const match = incompleteUploads.find(
+                        (u) => u.target_name === f.name && u.expected_size_bytes === f.size && u.received_count > 0
+                      );
+                      setResumeTargetId(match ? match.id : null);
+                    } else {
+                      setResumeTargetId(null);
+                    }
+                  }}
+                  className="block w-full text-[12.5px] text-[#C4C7C5] file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:bg-[#2E3033] file:text-white hover:file:bg-[#3A3C40]"
+                />
+                {selectedFile && (
+                  <p className="text-[11.5px] text-[#8E918F] tabular-nums">
+                    Selected: {selectedFile.name} · {formatBytes(selectedFile.size)}
+                    {resumeTargetId && (
+                      <span className="ml-2 text-[#A8C7FA]">
+                        · Matching incomplete session found — click Resume below to skip saved chunks
+                      </span>
+                    )}
+                  </p>
+                )}
+              </label>
+
+              <label className="space-y-1.5">
+                <span className="text-[12px] text-[#C4C7C5]">Chunk size (lower prevents timeouts on slow links)</span>
+                <select
+                  value={chunkSizeMb}
+                  disabled={uploading}
+                  onChange={(e) => setChunkSizeMb(Number(e.target.value))}
+                  className="w-full h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white"
+                >
+                  <option value={1}>1 MB (slow / mobile uplink)</option>
+                  <option value={2}>2 MB (recommended — safe under 60s)</option>
+                  <option value={4}>4 MB (broadband)</option>
+                  <option value={8}>8 MB (fast fiber)</option>
+                </select>
+              </label>
+
+              <label className="space-y-1.5">
+                <span className="text-[12px] text-[#C4C7C5]">Parallel chunk streams</span>
+                <select
+                  value={concurrency}
+                  disabled={uploading}
+                  onChange={(e) => setConcurrency(Number(e.target.value))}
+                  className="w-full h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white"
+                >
+                  <option value={1}>1x (gentle / unstable network)</option>
+                  <option value={2}>2x (balanced)</option>
+                  <option value={3}>3x (recommended — faster throughput)</option>
+                  <option value={4}>4x (max speed)</option>
+                </select>
+              </label>
+
+              <label className="space-y-1.5">
+                <span className="text-[12px] text-[#C4C7C5]">Display name</span>
+                <input
+                  value={modelName}
+                  onChange={(e) => setModelName(e.target.value)}
+                  placeholder="e.g. Qwen2.5 Coder 7B Q4_K_M"
+                  className="w-full h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white focus:outline-none focus:border-white/[0.25]"
+                />
+              </label>
+
+              <label className="space-y-1.5">
+                <span className="text-[12px] text-[#C4C7C5]">Architecture (optional)</span>
+                <input
+                  value={architecture}
+                  onChange={(e) => setArchitecture(e.target.value)}
+                  placeholder="e.g. qwen2, llama, codellama"
+                  className="w-full h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white focus:outline-none focus:border-white/[0.25]"
+                />
+              </label>
+
+              <label className="space-y-1.5">
+                <span className="text-[12px] text-[#C4C7C5]">Parameters (any size — no cap)</span>
+                <input
+                  value={paramCount}
+                  onChange={(e) => setParamCount(e.target.value)}
+                  placeholder="e.g. 7B, 14B, 32B, 70B, 405B+"
+                  className="w-full h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white focus:outline-none focus:border-white/[0.25]"
+                />
+              </label>
+
+              <label className="space-y-1.5">
+                <span className="text-[12px] text-[#C4C7C5]">Quantization</span>
+                <input
+                  value={quantization}
+                  onChange={(e) => setQuantization(e.target.value)}
+                  placeholder="e.g. Q4_K_M, Q5_K_M, FP16"
+                  className="w-full h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white focus:outline-none focus:border-white/[0.25]"
+                />
+              </label>
+
+              <label className="space-y-1.5">
+                <span className="text-[12px] text-[#C4C7C5]">Context length</span>
+                <input
+                  type="number"
+                  value={contextLength}
+                  onChange={(e) => setContextLength(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white focus:outline-none focus:border-white/[0.25]"
+                />
+              </label>
+
+              <label className="space-y-1.5">
+                <span className="text-[12px] text-[#C4C7C5]">Licence</span>
+                <input
+                  value={licence}
+                  onChange={(e) => setLicence(e.target.value)}
+                  placeholder="e.g. Apache-2.0, MIT"
+                  className="w-full h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white focus:outline-none focus:border-white/[0.25]"
+                />
+              </label>
+            </div>
+
+            {uploading && (
+              <div className="space-y-2 p-4 rounded-xl bg-[#131314] border border-white/[0.08]">
+                <div className="h-2.5 rounded-full bg-white/[0.08] overflow-hidden">
+                  <div
+                    className="h-full bg-[#2F6FED] transition-all duration-150"
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#C4C7C5] tabular-nums">
+                  <span>
+                    <strong className="text-white">{progress}%</strong> · {formatBytes(uploadBytesDone)} / {formatBytes(selectedFile?.size || 0)}
+                    {totalChunkCount > 0 ? ` · ${completedChunkCount}/${totalChunkCount} chunks` : ''}
+                  </span>
+                  <span>
+                    {uploadSpeedBps > 0 ? `${formatBytes(uploadSpeedBps)}/s` : 'connecting…'} · {formatEta(uploadEtaSec)}
+                    {activeChunkCount > 0 ? ` · ${activeChunkCount} active` : ''}
+                  </span>
+                </div>
+                <p className="text-[11.5px] text-[#9AA0A6]">{uploadStatus}</p>
+                {uploadSpeedBps > 0 && uploadSpeedBps < 400 * 1024 && (selectedFile?.size || 0) > 1024 * 1024 * 1024 && (
+                  <p className="text-[11.5px] text-amber-200 pt-1">
+                    Your uplink speed is currently ~{formatBytes(uploadSpeedBps)}/s — uploading a {formatBytes(selectedFile?.size || 0)} file from this device will take hours. Consider <strong>Download live</strong> for direct server-to-server transfer from Hugging Face.
+                  </p>
+                )}
+              </div>
+            )}
+            {!uploading && uploadStatus && (
+              <p className="text-[12.5px] text-emerald-300">{uploadStatus}</p>
+            )}
+            {uploadError && (
+              <p className="text-[12.5px] text-red-300">{uploadError}</p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {resumeTargetId && !uploading && (
+                <button
+                  type="button"
+                  disabled={!selectedFile}
+                  onClick={() => startChunkedUpload(resumeTargetId)}
+                  className="h-10 px-5 rounded-full bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-[13px] font-medium flex items-center gap-2 transition"
+                >
+                  <Play className="w-4 h-4" />
+                  <span>Resume saved upload</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={!selectedFile || uploading}
+                onClick={() => startChunkedUpload(null)}
+                className="h-10 px-5 rounded-full bg-[#2F6FED] hover:bg-[#3B7BFA] disabled:opacity-40 text-white text-[13px] font-medium flex items-center gap-2 transition"
+              >
+                <Upload className="w-4 h-4" />
+                <span>{resumeTargetId ? 'Start new upload' : 'Start chunked upload'}</span>
+              </button>
+              {uploading && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !paused;
+                      setPaused(next);
+                      pausedRef.current = next;
+                    }}
+                    className="h-10 px-4 rounded-full bg-[#2E3033] text-white text-[12.5px] flex items-center gap-1.5"
+                  >
+                    {paused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                    <span>{paused ? 'Resume' : 'Pause'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      cancelledRef.current = true;
+                      activeControllersRef.current.forEach((c) => {
+                        try {
+                          c.abort();
+                        } catch {
+                          // ignore
+                        }
+                      });
+                    }}
+                    className="h-10 px-4 rounded-full bg-red-500/15 text-red-300 text-[12.5px]"
+                  >
+                    Stop (keep progress)
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: RUNTIME NODES */}
+        {tab === 'nodes' && (
+          <div className="space-y-5">
+            <div className="p-5 sm:p-6 rounded-2xl bg-[#1E1F20] border border-emerald-400/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h3 className="text-[15px] font-semibold text-white">HAMBAK Private AI Node — Windows CPU Kit</h3>
+                <p className="text-[12.5px] text-[#9AA0A6]">
+                  Runs <code className="font-mono">llama.cpp</code> CPU-only on your Windows PC with zero GPU and zero open router ports. Serves both your laptop browser and Android phone via outbound HTTPS queue.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleDownloadNodeKit}
+                className="h-10 px-4 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-[12.5px] font-medium inline-flex items-center gap-2 shrink-0"
+              >
+                <Download className="w-4 h-4" />
+                <span>Download Windows Kit (.zip)</span>
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleRegisterNode}
+              className="p-5 sm:p-6 rounded-2xl bg-[#1E1F20] border border-white/[0.08] space-y-4"
+            >
+              <div>
+                <h3 className="text-[15px] font-semibold text-white">Register runtime node</h3>
+                <p className="text-[12.5px] text-[#9AA0A6] mt-1">
+                  Recommended: choose <strong>HAMBAK Private AI Node (Windows CPU Pull Queue)</strong> so no public inbound port or GPU is required.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="space-y-1.5">
+                  <span className="text-[12px] text-[#C4C7C5]">Node name</span>
+                  <input
+                    required
+                    value={nodeName}
+                    onChange={(e) => setNodeName(e.target.value)}
+                    placeholder="e.g. CEO Windows PC (CPU)"
+                    className="w-full h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white"
+                  />
+                </label>
+
+                <label className="space-y-1.5">
+                  <span className="text-[12px] text-[#C4C7C5]">Runtime adapter</span>
+                  <select
+                    value={nodeType}
+                    onChange={(e) => setNodeType(e.target.value as StudioNode['runtime_type'])}
+                    className="w-full h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white"
+                  >
+                    <option value="llama_cpp_pull">HAMBAK Private AI Node (Windows CPU Pull Queue)</option>
+                    <option value="llama_cpp">llama.cpp (Direct Inbound URL)</option>
+                    <option value="ollama">Ollama (Direct Inbound URL)</option>
+                    <option value="vllm">vLLM (Linux/CUDA GPU)</option>
+                    <option value="browser_webllm">Browser WebLLM (This Device WebGPU)</option>
+                    <option value="mock_test">Mock Test Adapter (UI test only)</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1.5">
+                  <span className="text-[12px] text-[#C4C7C5]">Hosting mode</span>
+                  <select
+                    value={nodeMode}
+                    onChange={(e) => setNodeMode(e.target.value as StudioNode['mode'])}
+                    className="w-full h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white"
+                  >
+                    <option value="local_runtime">Local Windows PC (CPU)</option>
+                    <option value="vps_cpu">VPS CPU</option>
+                    <option value="gpu">Dedicated GPU</option>
+                  </select>
+                </label>
+
+                {nodeType !== 'mock_test' && nodeType !== 'browser_webllm' && nodeType !== 'llama_cpp_pull' && (
+                  <label className="space-y-1.5">
+                    <span className="text-[12px] text-[#C4C7C5]">Endpoint URL</span>
+                    <input
+                      value={nodeEndpoint}
+                      onChange={(e) => setNodeEndpoint(e.target.value)}
+                      placeholder="https://llm.internal.example"
+                      className="w-full h-10 px-3 rounded-xl bg-[#131314] border border-white/[0.1] text-[13px] text-white font-mono"
+                    />
+                  </label>
+                )}
+              </div>
+
+              {nodeType !== 'browser_webllm' && nodeType !== 'llama_cpp_pull' && (
+                <label className="flex items-center gap-2.5 text-[12.5px] text-[#C4C7C5]">
+                  <input
+                    type="checkbox"
+                    checked={nodeExternal}
+                    onChange={(e) => setNodeExternal(e.target.checked)}
+                  />
+                  <span>Mark as external API (blocked automatically when Private Local Models Only is ON)</span>
+                </label>
+              )}
+
+              <button
+                type="submit"
+                className="h-10 px-5 rounded-full bg-[#2F6FED] hover:bg-[#3B7BFA] text-white text-[13px] font-medium inline-flex items-center gap-2"
+              >
+                <Server className="w-4 h-4" />
+                <span>Register node</span>
+              </button>
+
+              {oneTimeCred && (
+                <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-400/25 space-y-2">
+                  <p className="text-[12px] text-amber-200 font-medium">
+                    One-time node credential — shown once only:
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <code className="flex-1 px-3 py-2 rounded-lg bg-[#131314] text-[12px] font-mono text-white break-all">
+                      {oneTimeCred}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(oneTimeCred).catch(() => {});
+                        setCopiedCred(true);
+                        setTimeout(() => setCopiedCred(false), 1800);
+                      }}
+                      className="h-9 px-3 rounded-lg bg-[#2E3033] text-white text-[12px] flex items-center gap-1.5"
+                    >
+                      {copiedCred ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedCred ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </form>
+
+            <div className="rounded-2xl border border-white/[0.08] bg-[#1E1F20] overflow-hidden">
+              {nodes.length === 0 ? (
+                <p className="p-6 text-[13px] text-[#9AA0A6]">No runtime nodes registered yet.</p>
+              ) : (
+                <div className="divide-y divide-white/[0.06]">
+                  {nodes.map((node) => {
+                    const supportsBearer =
+                      node.runtime_type === 'llama_cpp' ||
+                      node.runtime_type === 'ollama' ||
+                      node.runtime_type === 'vllm';
+                    const hasBearer = Boolean(node.has_outbound_bearer);
+                    const editingToken = tokenNodeId === node.id;
+                    const adapterDesc =
+                      node.endpoint_url ||
+                      (node.runtime_type === 'llama_cpp_pull'
+                        ? 'Outbound HTTPS pull queue (Windows CPU, no inbound port)'
+                        : node.runtime_type === 'browser_webllm'
+                        ? 'Runs in administrator browser via WebGPU'
+                        : 'In-process UI test adapter');
+                    return (
+                      <div key={node.id} className="p-4 space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-[13.5px] font-medium text-white">
+                              {node.name}{' '}
+                              <span className="text-[11.5px] font-normal text-[#8E918F]">
+                                · {node.runtime_type === 'mock_test' ? 'Mock test only' : node.runtime_type} · {node.status}
+                              </span>
+                            </p>
+                            <p className="text-[11.5px] font-mono text-[#8E918F] truncate mt-0.5">
+                              {adapterDesc} · key {node.credential_hint || 'revoked'}
+                              {supportsBearer ? ` · bearer ${hasBearer ? 'set' : 'none'}` : ''}
+                            </p>
+                            {node.last_heartbeat_at && (
+                              <p className="text-[11px] text-[#8E918F] mt-0.5">
+                                Last heartbeat: {node.last_heartbeat_at}
+                                {node.runtime_version ? ` · ${node.runtime_version}` : ''}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                            {supportsBearer && node.status !== 'revoked' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTokenNodeId(editingToken ? null : node.id);
+                                  setTokenDraft('');
+                                }}
+                                className={`h-8 px-3 rounded-lg text-[12px] inline-flex items-center gap-1.5 ${
+                                  editingToken
+                                    ? 'bg-[#2F6FED]/25 text-[#A8C7FA]'
+                                    : 'bg-white/[0.06] hover:bg-white/[0.1] text-[#E3E3E3]'
+                                }`}
+                              >
+                                <KeyRound className="w-3.5 h-3.5" />
+                                <span>Token</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleHealthCheck(node)}
+                              className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-[12px] text-[#E3E3E3] inline-flex items-center gap-1.5"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              <span>Health</span>
+                            </button>
+                            {node.status !== 'revoked' && (
+                              <button
+                                type="button"
+                                onClick={() => handleRevokeNode(node)}
+                                className="h-8 px-3 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-[12px] text-red-300"
+                              >
+                                Revoke
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {editingToken && supportsBearer && node.status !== 'revoked' && (
+                          <div className="p-3 rounded-xl bg-[#131314] border border-white/[0.08] flex flex-col sm:flex-row sm:items-center gap-2">
+                            <input
+                              type="password"
+                              value={tokenDraft}
+                              onChange={(e) => setTokenDraft(e.target.value)}
+                              placeholder={hasBearer ? 'Paste new bearer token to rotate…' : 'Paste outbound bearer token…'}
+                              autoComplete="off"
+                              className="flex-1 h-9 px-3 rounded-lg bg-[#1E1F20] border border-white/[0.1] text-[12.5px] text-white font-mono"
+                            />
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={savingToken || !tokenDraft.trim()}
+                                onClick={() => handleSaveNodeToken(node, false)}
+                                className="h-9 px-3.5 rounded-lg bg-[#2F6FED] hover:bg-[#3B7BFA] disabled:opacity-40 text-white text-[12px] font-medium"
+                              >
+                                {savingToken ? 'Saving…' : 'Save token'}
+                              </button>
+                              {hasBearer && (
+                                <button
+                                  type="button"
+                                  disabled={savingToken}
+                                  onClick={() => handleSaveNodeToken(node, true)}
+                                  className="h-9 px-3 rounded-lg bg-red-500/15 hover:bg-red-500/25 disabled:opacity-40 text-red-300 text-[12px]"
+                                >
+                                  Clear token
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Delete confirmation modal */}
+        {confirmDelete && (
+          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+            <div className="w-full max-w-md rounded-2xl bg-[#1E1F20] border border-white/[0.1] p-6 space-y-4">
+              <h4 className="text-[16px] font-semibold text-white">Delete model permanently?</h4>
+              <p className="text-[13px] text-[#C4C7C5]">
+                This removes <strong>{confirmDelete.name}</strong> and its stored file from private storage. This action is audit-logged and cannot be undone.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(null)}
+                  className="h-9 px-4 rounded-lg bg-white/[0.06] text-[#E3E3E3] text-[12.5px]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDelete(confirmDelete)}
+                  className="h-9 px-4 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[12.5px] font-medium"
+                >
+                  Confirm delete
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

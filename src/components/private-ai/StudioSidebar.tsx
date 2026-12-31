@@ -19,6 +19,7 @@ import {
   Rocket,
   Server,
   Settings,
+  Smartphone,
   Terminal,
   Trash2,
   X,
@@ -81,6 +82,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
     {
       label: 'Manage',
       items: [
+        { id: 'devices', title: 'Devices & runtimes', icon: Smartphone },
         { id: 'models', title: 'Model management', icon: Cpu },
         { id: 'env_deploy', title: 'Deploy & .env', icon: Rocket },
         { id: 'hacos_bridge', title: 'HACOS bridge', icon: Bot },

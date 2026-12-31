@@ -1,0 +1,20 @@
+{
+  "server_url": "https://hambaktech.com.ng",
+  "node_token": "REPLACE_WITH_ONE_TIME_HBK_NODE_TOKEN",
+  "device_class": "always_on_server",
+  "is_always_on": true,
+  "max_concurrent": 2,
+  "accepts_tasks": true,
+  "llama_server_path": "/opt/hambak-ai/bin/llama-server",
+  "models_dir": "/var/lib/hambak-ai/models",
+  "active_model_file": "",
+  "llama_host": "127.0.0.1",
+  "llama_port": 8089,
+  "status_port": 8090,
+  "context_size": 4096,
+  "cpu_threads": 6,
+  "heartbeat_interval_sec": 10,
+  "poll_interval_sec": 1.0,
+  "max_tokens_default": 768,
+  "auto_start_llama": true
+}

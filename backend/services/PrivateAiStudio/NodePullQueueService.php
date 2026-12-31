@@ -386,11 +386,13 @@ final class NodePullQueueService
         );
 
         if (!empty($job['assistant_message_id'])) {
+            $execNode = self::nodeRowForMode($db, $nodeId);
+            $runtimeMode = RuntimeRouterService::resolveRuntimeMode($execNode);
             $db->execute(
                 'UPDATE ai_messages
                  SET content = :c,
                      model_name = :mn,
-                     runtime_mode = "llama_cpp_pull_windows",
+                     runtime_mode = :rm,
                      is_mock = 0,
                      token_count = :tc,
                      latency_ms = :lm,
@@ -399,6 +401,7 @@ final class NodePullQueueService
                 [
                     'c' => $content !== '' ? $content : ($wasCancelled ? '(Generation stopped by user.)' : '(Empty response from local model.)'),
                     'mn' => $modelName,
+                    'rm' => $runtimeMode,
                     'tc' => $totalTok > 0 ? $totalTok : $compTok,
                     'lm' => $latencyMs,
                     'mst' => $wasCancelled ? 'stopped' : 'completed',
@@ -445,12 +448,26 @@ final class NodePullQueueService
             ['err' => $safeErr, 'id' => $jobId, 'nid' => $nodeId]
         );
         if (!empty($job['assistant_message_id'])) {
+            $execNode = self::nodeRowForMode($db, $nodeId);
+            $runtimeMode = RuntimeRouterService::resolveRuntimeMode($execNode);
             $db->execute(
-                'UPDATE ai_messages SET content = :c, status = "error", runtime_mode = "llama_cpp_pull_windows" WHERE id = :mid',
-                ['c' => 'Local runtime node error: ' . $safeErr, 'mid' => (string)$job['assistant_message_id']]
+                'UPDATE ai_messages SET content = :c, status = "error", runtime_mode = :rm WHERE id = :mid',
+                ['c' => 'Runtime node error: ' . $safeErr, 'rm' => $runtimeMode, 'mid' => (string)$job['assistant_message_id']]
             );
         }
         return ['ok' => true, 'job_id' => $jobId, 'status' => 'failed'];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private static function nodeRowForMode(Database $db, string $nodeId): ?array
+    {
+        try {
+            return $db->fetchOne('SELECT id, name, mode, runtime_type, hardware_json FROM ai_runtime_nodes WHERE id = :id LIMIT 1', ['id' => $nodeId]) ?: null;
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     /**

@@ -898,6 +898,10 @@ class TelecomController
         } catch (Throwable) {
             $db->execute('UPDATE telecom_orders SET ' . implode(', ', $baseSet) . ' WHERE id = :id', $baseParams);
         }
+        try {
+            \HambakTech\Services\GlobalServiceActivityService::recordOrderSnapshot('telecom_orders', $orderId);
+        } catch (Throwable) {
+        }
     }
 
     private function acquireOrderLock(string $userId, string $serviceType, string $target): string

@@ -6,15 +6,23 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
+  CheckCircle2,
   Copy,
   Download,
+  FolderOpen,
+  HardDrive,
+  Info,
   KeyRound,
+  Laptop,
+  Loader2,
   Pause,
   Play,
   RefreshCw,
   Search,
   Server,
+  ShieldAlert,
   ShieldCheck,
   Trash2,
   Upload,
@@ -26,10 +34,13 @@ import type {
   DownloadJob,
   HubModelFile,
   HubModelSummary,
+  ModelIntegrityReport,
+  ModelStorageAudit,
   StudioHostingInfo,
   StudioModel,
   StudioNode,
   StudioSettings,
+  UnregisteredNodeModel,
 } from './types';
 import { StudioHardwareChecker } from './StudioHardwareChecker';
 import { StudioBrowserRuntimePanel } from './StudioBrowserRuntimePanel';
@@ -126,8 +137,28 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
 
   const [report, setReport] = useState<{ model: StudioModel; report: CompatibilityReport } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<StudioModel | null>(null);
+  const [infoModel, setInfoModel] = useState<StudioModel | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [actionErr, setActionErr] = useState<string | null>(null);
+
+  // Model Library & storage audit state
+  const [storageAudit, setStorageAudit] = useState<ModelStorageAudit | null>(null);
+  const [checkingStorage, setCheckingStorage] = useState(false);
+  const [nodeDetectedModels, setNodeDetectedModels] = useState<UnregisteredNodeModel[]>([]);
+  const [verifyingModelId, setVerifyingModelId] = useState<string | null>(null);
+  const [integrityMap, setIntegrityMap] = useState<Record<string, ModelIntegrityReport>>({});
+  const [copiedPathKey, setCopiedPathKey] = useState<string | null>(null);
+  const [showFailedJobs, setShowFailedJobs] = useState(false);
+  const [deviceDl, setDeviceDl] = useState<{
+    modelId: string;
+    filename: string;
+    loadedBytes: number;
+    totalBytes: number;
+    percent: number;
+    speedBps: number;
+    status: string;
+  } | null>(null);
+  const deviceDlCtrlRef = useRef<AbortController | null>(null);
 
   // Node registration form
   const [nodeName, setNodeName] = useState('');
@@ -170,6 +201,42 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
       // ignore transient error
     }
   };
+
+  const handleCheckStorage = async (silent = false) => {
+    setCheckingStorage(true);
+    if (!silent) {
+      setActionErr(null);
+    }
+    try {
+      const audit = await privateAiStudioApi.getModelStorageAudit();
+      setStorageAudit(audit);
+      setNodeDetectedModels(audit.node_detected_models || []);
+      if (!silent) {
+        setActionMsg(
+          `Storage checked: ${audit.files_present_count} file(s) present, ${audit.files_missing_count} missing, ${audit.orphan_files.length} orphan(s).`
+        );
+      }
+    } catch (err: any) {
+      if (!silent) {
+        setActionErr(err?.message || 'Unable to run server storage audit.');
+      }
+      // Fallback: try listModels to still populate node-detected models if storage route is unavailable
+      try {
+        const res = await privateAiStudioApi.listModels();
+        if (res.node_detected_models) setNodeDetectedModels(res.node_detected_models);
+      } catch {
+        // ignore fallback error
+      }
+    } finally {
+      setCheckingStorage(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tab !== 'library') return;
+    handleCheckStorage(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   useEffect(() => {
     if (tab !== 'download') return;
@@ -518,9 +585,103 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
       setConfirmDelete(null);
       setActionMsg(`Removed '${model.name}' from private storage and registry.`);
       await onRefresh();
+      await handleCheckStorage(true);
     } catch (err: any) {
+      setConfirmDelete(null);
       setActionErr(err?.message || 'Delete failed.');
     }
+  };
+
+  const handleVerifyIntegrity = async (model: StudioModel) => {
+    setActionErr(null);
+    setActionMsg(null);
+    setVerifyingModelId(model.id);
+    try {
+      const report = await privateAiStudioApi.verifyModelIntegrity(model.id);
+      setIntegrityMap((prev) => ({ ...prev, [model.id]: report }));
+      if (report.ok) {
+        setActionMsg(
+          `Integrity passed for '${model.name}': ${formatBytes(report.actual_size_bytes)}, SHA-256 ${report.actual_sha256 ? report.actual_sha256.slice(0, 16) + '…' : 'n/a'}.`
+        );
+      } else {
+        setActionErr(`Integrity check failed for '${model.name}': ${report.message}`);
+      }
+      await onRefresh();
+      await handleCheckStorage(true);
+    } catch (err: any) {
+      setActionErr(err?.message || 'Integrity verification failed.');
+    } finally {
+      setVerifyingModelId(null);
+    }
+  };
+
+  const handleDownloadToDevice = async (model: StudioModel) => {
+    if (deviceDl) {
+      setActionErr('Another download to this device is already in progress. Cancel it or wait for it to finish.');
+      return;
+    }
+    if (model.download_ready === false || model.file_exists === false) {
+      setActionErr(`Cannot download '${model.name}': file is missing on server disk.`);
+      return;
+    }
+    setActionErr(null);
+    setActionMsg(null);
+    const fallbackFilename =
+      model.original_filename ||
+      `${model.name.replace(/[^a-zA-Z0-9._-]+/g, '-')}.${(model.format || 'gguf').toLowerCase()}`;
+    const ctrl = new AbortController();
+    deviceDlCtrlRef.current = ctrl;
+    setDeviceDl({
+      modelId: model.id,
+      filename: fallbackFilename,
+      loadedBytes: 0,
+      totalBytes: model.actual_size_bytes || model.size_bytes || 0,
+      percent: 0,
+      speedBps: 0,
+      status: 'starting',
+    });
+    try {
+      const result = await privateAiStudioApi.downloadModelToDevice(model.id, fallbackFilename, {
+        signal: ctrl.signal,
+        onProgress: (p) => {
+          setDeviceDl({
+            modelId: model.id,
+            filename: fallbackFilename,
+            loadedBytes: p.loadedBytes,
+            totalBytes: p.totalBytes,
+            percent: p.percent,
+            speedBps: p.speedBps,
+            status: p.status,
+          });
+        },
+      });
+      const checksumNote =
+        result.checksumVerified === true
+          ? ' SHA-256 verified.'
+          : result.checksumVerified === false
+          ? ' WARNING: SHA-256 mismatch.'
+          : result.sizeBytes > 256 * 1024 * 1024
+          ? ' (Large file: browser streamed directly without in-memory SHA-256; run Verify Integrity on server or Get-FileHash locally.)'
+          : '';
+      setActionMsg(
+        `Saved '${result.filename}' (${formatBytes(result.sizeBytes)}) to your Downloads folder.${checksumNote} Move it into hambak-private-ai-node\\models\\ to run locally.`
+      );
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        setActionMsg(`Cancelled download of '${fallbackFilename}'.`);
+      } else {
+        setActionErr(err?.message || 'Failed to download model file to this device.');
+      }
+    } finally {
+      deviceDlCtrlRef.current = null;
+      setDeviceDl(null);
+    }
+  };
+
+  const copyText = (text: string, key: string) => {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedPathKey(key);
+    window.setTimeout(() => setCopiedPathKey((prev) => (prev === key ? null : prev)), 1800);
   };
 
   const handleInspectGguf = async (model: StudioModel) => {
@@ -536,6 +697,7 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
           : `GGUF inspected for '${model.name}': arch=${String(insp.architecture || 'unknown')}, quant=${String(insp.quantization || 'unknown')}, ctx=${String(insp.context_length || 'n/a')}.`
       );
       await onRefresh();
+      await handleCheckStorage(true);
     } catch (err: any) {
       setActionErr(err?.message || 'GGUF header inspection failed.');
     }
@@ -631,16 +793,44 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
     }
   };
 
+  const libraryModels: StudioModel[] = storageAudit?.models?.length ? storageAudit.models : models;
+  const verifiedPresentCount = libraryModels.filter((m) => m.file_exists === true).length;
+  const windowsNodeModelsPath = 'hambak-private-ai-node\\models\\';
+
+  const buildNodePullCmd = (modelId: string, filename: string) =>
+    `curl.exe -L -H "Authorization: Bearer <YOUR_HBK_NODE_TOKEN>" -o "models\\${filename}" "https://hambaktech.com.ng/api/node/v1/models/${encodeURIComponent(modelId)}/download"`;
+
   return (
     <div className="flex-1 overflow-y-auto bg-[#131314] text-[#E3E3E3] px-4 sm:px-8 py-6">
       <div className="max-w-5xl mx-auto space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div>
-            <h2 className="text-[22px] font-semibold tracking-tight text-white">Model management</h2>
-            <p className="text-[13px] text-[#9AA0A6] mt-1">
-              Upload weights privately, inspect compatibility without a hard-coded 7B cap, and manage runtime nodes.
-            </p>
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div>
+              <h2 className="text-[22px] font-semibold tracking-tight text-white">Model management</h2>
+              <p className="text-[13px] text-[#9AA0A6] mt-1">
+                Verify real server files, download models to your device, inspect compatibility, and manage runtime nodes.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setTab('library');
+                handleCheckStorage(false);
+              }}
+              className={`h-10 px-4 rounded-xl border text-[12.5px] font-semibold tracking-wide inline-flex items-center gap-2 transition self-start sm:self-auto shrink-0 ${
+                tab === 'library'
+                  ? 'bg-[#2F6FED] border-[#3B7BFA] text-white'
+                  : 'bg-[#1E1F20] hover:bg-[#282A2C] border-white/[0.14] text-white'
+              }`}
+            >
+              <HardDrive className="w-4 h-4" />
+              <span>MODEL LIBRARY / MY DOWNLOADED MODELS</span>
+              <span className="px-1.5 py-0.5 rounded bg-black/25 text-[11px] font-mono tabular-nums">
+                {storageAudit ? verifiedPresentCount : libraryModels.length}
+              </span>
+            </button>
           </div>
+
           <div className="flex flex-wrap items-center gap-1 bg-[#1E1F20] p-1 rounded-xl border border-white/[0.08] self-start">
             {([
               ['library', 'Model library'],
@@ -700,11 +890,201 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
         {/* TAB 1: MODEL LIBRARY */}
         {tab === 'library' && (
           <div className="space-y-4">
-            {models.length === 0 ? (
+            {/* Server Storage Summary & Actions Bar */}
+            <div className="p-4 sm:p-5 rounded-2xl bg-[#1E1F20] border border-white/[0.08] space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-[14px] font-semibold text-white">Server model storage</h3>
+                    {(storageAudit?.outside_webroot ?? hosting?.private_storage.outside_webroot) && (
+                      <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/25 text-emerald-200 text-[10.5px] font-medium">
+                        Outside webroot
+                      </span>
+                    )}
+                    {storageAudit && (
+                      <span className="text-[11px] text-[#8E918F]">
+                        Checked {new Date(storageAudit.checked_at_utc).toLocaleTimeString()}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[12px] font-mono text-[#9AA0A6] truncate">
+                    {storageAudit?.storage_root || hosting?.private_storage.path || 'Checking server storage path…'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={checkingStorage}
+                    onClick={() => handleCheckStorage(false)}
+                    className="h-9 px-3.5 rounded-lg bg-[#2E3033] hover:bg-[#3A3C40] disabled:opacity-50 text-white text-[12px] font-medium inline-flex items-center gap-1.5"
+                  >
+                    {checkingStorage ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <HardDrive className="w-3.5 h-3.5" />
+                    )}
+                    <span>Check server storage</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={checkingStorage}
+                    onClick={async () => {
+                      await onRefresh();
+                      await handleCheckStorage(false);
+                    }}
+                    className="h-9 px-3.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] disabled:opacity-50 text-[#E3E3E3] text-[12px] inline-flex items-center gap-1.5"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${checkingStorage ? 'animate-spin' : ''}`} />
+                    <span>Refresh status</span>
+                  </button>
+                </div>
+              </div>
+
+              {storageAudit && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-white/[0.06] text-[12px]">
+                  <div className="p-2.5 rounded-xl bg-[#131314] border border-white/[0.06]">
+                    <p className="text-[10.5px] text-[#8E918F]">Present on disk</p>
+                    <p className="text-[14px] font-semibold text-emerald-300 tabular-nums mt-0.5">
+                      {storageAudit.files_present_count} / {storageAudit.total_registered_models}
+                    </p>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-[#131314] border border-white/[0.06]">
+                    <p className="text-[10.5px] text-[#8E918F]">Missing DB files</p>
+                    <p className={`text-[14px] font-semibold tabular-nums mt-0.5 ${storageAudit.files_missing_count > 0 ? 'text-red-300' : 'text-white'}`}>
+                      {storageAudit.files_missing_count}
+                    </p>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-[#131314] border border-white/[0.06]">
+                    <p className="text-[10.5px] text-[#8E918F]">Verified disk usage</p>
+                    <p className="text-[14px] font-semibold text-white tabular-nums mt-0.5">
+                      {formatBytes(storageAudit.total_disk_bytes)}
+                    </p>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-[#131314] border border-white/[0.06]">
+                    <p className="text-[10.5px] text-[#8E918F]">Server free space</p>
+                    <p className="text-[14px] font-semibold text-white tabular-nums mt-0.5">
+                      {storageAudit.disk_free_bytes != null ? formatBytes(storageAudit.disk_free_bytes) : 'N/A'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {storageAudit && storageAudit.orphan_files.length > 0 && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-400/25 text-[12px] text-amber-100 space-y-1">
+                  <p className="font-medium flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{storageAudit.orphan_files.length} orphan file(s) found on server disk (not linked to a DB record)</span>
+                  </p>
+                  <div className="font-mono text-[11px] text-amber-200/90 space-y-0.5">
+                    {storageAudit.orphan_files.map((of) => (
+                      <div key={of.filename}>
+                        {of.filename} · {formatBytes(of.size_bytes)}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {storageAudit && storageAudit.failed_download_jobs.length > 0 && (
+                <div className="rounded-xl bg-red-500/10 border border-red-400/25 text-[12px] text-red-100 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowFailedJobs((v) => !v)}
+                    className="w-full px-3 py-2.5 flex items-center justify-between text-left"
+                  >
+                    <span className="font-medium flex items-center gap-1.5">
+                      <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                      <span>{storageAudit.failed_download_jobs.length} failed download job(s) recorded</span>
+                    </span>
+                    <span className="text-[11px] text-red-200 underline">
+                      {showFailedJobs ? 'Hide' : 'Show details'}
+                    </span>
+                  </button>
+                  {showFailedJobs && (
+                    <div className="px-3 pb-3 pt-1 border-t border-red-400/15 space-y-1.5">
+                      {storageAudit.failed_download_jobs.map((fj) => (
+                        <div key={fj.id} className="text-[11.5px] font-mono bg-black/20 rounded-lg p-2">
+                          <p className="text-white">{fj.model_name}</p>
+                          <p className="text-red-200/90">{fj.error_message || 'Failed before registration'}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Windows Node Local Model Storage Instructions */}
+            <div className="p-4 sm:p-5 rounded-2xl bg-[#1E1F20] border border-white/[0.08] space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <h3 className="text-[14px] font-semibold text-white flex items-center gap-2">
+                    <FolderOpen className="w-4 h-4 text-[#A8C7FA]" />
+                    <span>Local model storage (Windows PC Node)</span>
+                  </h3>
+                  <p className="text-[12px] text-[#9AA0A6]">
+                    After downloading a <code className="font-mono text-[#E3E3E3]">.gguf</code> file, move it into the folder below inside your extracted Windows Node Kit. Web browsers cannot silently write files directly into arbitrary local folders for security reasons.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => copyText(windowsNodeModelsPath, 'models_dir')}
+                  className="h-9 px-3.5 rounded-lg bg-[#2E3033] hover:bg-[#3A3C40] text-white text-[12px] inline-flex items-center gap-1.5 shrink-0 self-start"
+                >
+                  {copiedPathKey === 'models_dir' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{copiedPathKey === 'models_dir' ? 'Copied path' : 'Copy path'}</span>
+                </button>
+              </div>
+              <div className="px-3 py-2 rounded-lg bg-[#131314] border border-white/[0.08] font-mono text-[12px] text-white">
+                {windowsNodeModelsPath}
+              </div>
+              <p className="text-[11.5px] text-[#8E918F]">
+                Once placed there, restart <code className="font-mono text-[#C4C7C5]">start_hambak_node.bat</code> (or wait up to 30 seconds for the heartbeat) — the node auto-detects <code className="font-mono text-[#C4C7C5]">.gguf</code> files and reports them below. You can also pull straight into <code className="font-mono text-[#C4C7C5]">models\</code> from PowerShell using <code className="font-mono text-[#C4C7C5]">GET /api/node/v1/models/&lt;MODEL_ID&gt;/download</code> with your node token (click <strong>File Info</strong> on any model for its exact command).
+              </p>
+            </div>
+
+            {/* Active browser-to-device download progress bar */}
+            {deviceDl && (
+              <div className="p-4 rounded-2xl bg-[#1E1F20] border border-[#2F6FED]/50 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-medium text-white truncate">
+                      {deviceDl.status === 'verifying' ? 'Verifying SHA-256 checksum…' : 'Downloading to this device:'}{' '}
+                      <span className="font-mono">{deviceDl.filename}</span>
+                    </p>
+                    <p className="text-[11.5px] text-[#A8C7FA] tabular-nums">
+                      {deviceDl.percent}% · {formatBytes(deviceDl.loadedBytes)}
+                      {deviceDl.totalBytes > 0 ? ` / ${formatBytes(deviceDl.totalBytes)}` : ''}
+                      {deviceDl.speedBps > 0 ? ` · ${formatBytes(deviceDl.speedBps)}/s` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => deviceDlCtrlRef.current?.abort()}
+                    className="h-8 px-3 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 text-[12px]"
+                  >
+                    Cancel download
+                  </button>
+                </div>
+                <div className="h-2 rounded-full bg-white/[0.08] overflow-hidden">
+                  <div
+                    className="h-full bg-[#2F6FED] transition-all duration-150"
+                    style={{ width: `${Math.max(2, deviceDl.percent)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Model Library List */}
+            {libraryModels.length === 0 ? (
               <div className="p-10 rounded-2xl bg-[#1E1F20] border border-white/[0.08] text-center space-y-3">
                 <p className="text-[14px] font-medium text-white">No models stored yet</p>
                 <p className="text-[12.5px] text-[#9AA0A6] max-w-md mx-auto">
-                  Upload a quantized GGUF or supported package to test integrity checking and compatibility reports. Stored models stay inactive until loaded on a connected runtime node.
+                  Upload a quantized GGUF or pull from Hugging Face in Download live to verify integrity and download to your Windows PC.
                 </p>
                 <button
                   type="button"
@@ -716,90 +1096,273 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                 </button>
               </div>
             ) : (
-              <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#1E1F20]">
-                <table className="w-full text-left text-[12.5px]">
-                  <thead className="border-b border-white/[0.08] text-[#9AA0A6]">
-                    <tr>
-                      <th className="px-4 py-3 font-medium">Model</th>
-                      <th className="px-4 py-3 font-medium">Format / Meta</th>
-                      <th className="px-4 py-3 font-medium">Size</th>
-                      <th className="px-4 py-3 font-medium">State</th>
-                      <th className="px-4 py-3 font-medium text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/[0.06]">
-                    {models.map((m) => {
-                      const isProjector =
-                        String(m.architecture || '').toLowerCase() === 'mmproj_clip' ||
-                        m.name.toLowerCase().includes('mmproj');
-                      return (
-                      <tr key={m.id} className="hover:bg-white/[0.02]">
-                        <td className="px-4 py-3">
+              <div className="space-y-3">
+                {libraryModels.map((m) => {
+                  const isProjector =
+                    m.model_role === 'vision_projector' ||
+                    String(m.architecture || '').toLowerCase() === 'mmproj_clip' ||
+                    m.name.toLowerCase().includes('mmproj');
+                  const fileExists = m.file_exists;
+                  const downloadReady = m.download_ready !== false && fileExists !== false;
+                  const actualBytes = m.actual_size_bytes && m.actual_size_bytes > 0 ? m.actual_size_bytes : m.size_bytes;
+                  const compat = m.compatibility;
+                  const liveIntegrity = integrityMap[m.id] || m.integrity_check || null;
+                  const isThisDownloading = deviceDl?.modelId === m.id;
+                  const isThisVerifying = verifyingModelId === m.id;
+                  const nodeLocs = m.node_locations || [];
+                  const isInUse = Boolean(m.in_use);
+
+                  const compatStyle =
+                    compat?.tier === 'cpu_recommended'
+                      ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200'
+                      : compat?.tier === 'vision_projector' || compat?.tier === 'unsupported_file'
+                      ? 'bg-red-500/15 border-red-400/30 text-red-200'
+                      : compat?.tier === 'gpu_cuda_required'
+                      ? 'bg-amber-500/15 border-amber-400/30 text-amber-200'
+                      : 'bg-white/[0.06] border-white/[0.12] text-[#C4C7C5]';
+
+                  return (
+                    <div
+                      key={m.id}
+                      className="p-4 sm:p-5 rounded-2xl border border-white/[0.08] bg-[#1E1F20] space-y-3"
+                    >
+                      <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
+                        <div className="space-y-1.5 min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-medium text-white">{m.name}</p>
-                            {isProjector && (
-                              <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/30 text-amber-200 text-[10.5px] font-medium">
+                            <h4 className="text-[14.5px] font-semibold text-white break-words">{m.name}</h4>
+                            {fileExists === true && (
+                              <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/25 text-emerald-200 text-[10.5px] font-medium">
+                                Verified on server
+                              </span>
+                            )}
+                            {fileExists === false && (
+                              <span className="px-2 py-0.5 rounded bg-red-500/20 border border-red-400/30 text-red-200 text-[10.5px] font-medium">
+                                File missing on disk
+                              </span>
+                            )}
+                            {compat && (
+                              <span className={`px-2 py-0.5 rounded border text-[10.5px] font-medium ${compatStyle}`}>
+                                {compat.label}
+                              </span>
+                            )}
+                            {!compat && isProjector && (
+                              <span className="px-2 py-0.5 rounded bg-red-500/15 border border-red-400/30 text-red-200 text-[10.5px] font-medium">
                                 Vision projector (NOT standalone LLM)
                               </span>
                             )}
+                            {nodeLocs.map((nl) => (
+                              <span
+                                key={`${nl.node_id}-${nl.filename}`}
+                                className="px-2 py-0.5 rounded bg-[#2F6FED]/15 border border-[#2F6FED]/30 text-[#A8C7FA] text-[10.5px] font-medium inline-flex items-center gap-1"
+                              >
+                                <Laptop className="w-3 h-3" />
+                                <span>
+                                  {nl.is_loaded ? `Loaded on ${nl.node_name}` : `On node: ${nl.node_name}`}
+                                </span>
+                              </span>
+                            ))}
+                            {nodeLocs.length === 0 && (
+                              <span className="px-2 py-0.5 rounded bg-white/[0.05] text-[#9AA0A6] text-[10.5px]">
+                                Server only
+                              </span>
+                            )}
                           </div>
-                          <p className="text-[11px] font-mono text-[#8E918F]">
-                            {m.checksum_sha256?.slice(0, 16)}… · {m.storage_key}
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-[#C4C7C5]">
+                            <span>
+                              Format: <strong className="text-white">{m.format.toUpperCase()}</strong>
+                            </span>
+                            {m.architecture && (
+                              <span>
+                                Arch: <strong className="text-white">{m.architecture}</strong>
+                              </span>
+                            )}
+                            {m.parameter_count && (
+                              <span>
+                                Params: <strong className="text-white">{m.parameter_count}</strong>
+                              </span>
+                            )}
+                            {m.quantization && (
+                              <span>
+                                Quant: <strong className="text-white">{m.quantization}</strong>
+                              </span>
+                            )}
+                            <span className="tabular-nums">
+                              Actual size:{' '}
+                              <strong className={m.size_matches === false ? 'text-amber-300' : 'text-white'}>
+                                {fileExists === false ? '0 B (missing)' : formatBytes(actualBytes)}
+                              </strong>
+                              {m.size_bytes > 0 && fileExists && m.size_matches === false && (
+                                <span className="text-amber-300"> (DB: {formatBytes(m.size_bytes)})</span>
+                              )}
+                            </span>
+                            <span className="capitalize">
+                              Status: <strong className="text-white">{m.status.replace(/_/g, ' ')}</strong>
+                            </span>
+                          </div>
+
+                          <p className="text-[11px] font-mono text-[#8E918F] break-all">
+                            File: {m.original_filename || m.storage_key} · Key: {m.storage_key}
+                            {m.outside_webroot ? ' · Private outside webroot' : ''}
                           </p>
-                          {m.validation_notes && (
-                            <p className="text-[11px] text-[#9AA0A6] mt-0.5 max-w-md truncate" title={m.validation_notes}>
-                              {m.validation_notes}
-                            </p>
+
+                          {compat?.warning && (
+                            <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-400/25 text-[11.5px] text-amber-100 flex items-start gap-2">
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-300" />
+                              <span>{compat.warning}</span>
+                            </div>
                           )}
-                        </td>
-                        <td className="px-4 py-3 text-[#C4C7C5]">
-                          {m.format.toUpperCase()}
-                          {m.architecture ? ` · ${m.architecture}` : ''}
-                          {m.parameter_count ? ` · ${m.parameter_count}` : ''}
-                          {m.quantization ? ` · ${m.quantization}` : ''}
-                        </td>
-                        <td className="px-4 py-3 tabular-nums text-[#C4C7C5]">{formatBytes(m.size_bytes)}</td>
-                        <td className="px-4 py-3 text-[#C4C7C5] capitalize">
-                          {m.status.replace(/_/g, ' ')}
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleInspectGguf(m)}
-                              className="h-8 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-[12px] whitespace-nowrap"
+
+                          {liveIntegrity && (
+                            <div
+                              className={`p-2 rounded-lg text-[11.5px] flex flex-wrap items-center gap-2 ${
+                                liveIntegrity.ok
+                                  ? 'bg-emerald-500/10 border border-emerald-400/20 text-emerald-200'
+                                  : 'bg-red-500/10 border border-red-400/20 text-red-200'
+                              }`}
                             >
-                              Inspect GGUF
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleValidate(m)}
-                              className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-[#E3E3E3] text-[12px] flex items-center gap-1.5"
-                            >
-                              <ShieldCheck className="w-3.5 h-3.5" />
-                              <span>Compat</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setTab('nodes')}
-                              className="h-8 px-3 rounded-lg bg-[#2F6FED]/15 hover:bg-[#2F6FED]/25 text-[#A8C7FA] text-[12px] whitespace-nowrap"
-                            >
-                              Windows Node
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDelete(m)}
-                              className="h-8 w-8 rounded-lg hover:bg-red-500/15 text-[#9AA0A6] hover:text-red-300 flex items-center justify-center"
-                              aria-label={`Delete ${m.name}`}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );})}
-                  </tbody>
-                </table>
+                              {liveIntegrity.ok ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              ) : (
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>{liveIntegrity.message}</span>
+                              {liveIntegrity.actual_sha256 && (
+                                <span className="font-mono text-[10.5px] opacity-85">
+                                  SHA-256: {liveIntegrity.actual_sha256.slice(0, 16)}…
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Action Buttons Row */}
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.06]">
+                        <button
+                          type="button"
+                          disabled={!downloadReady || isThisDownloading || Boolean(deviceDl)}
+                          onClick={() => handleDownloadToDevice(m)}
+                          title={
+                            !downloadReady
+                              ? 'File is missing on server disk — cannot download'
+                              : 'Stream the verified model file straight to your device Downloads folder'
+                          }
+                          className="h-9 px-3.5 rounded-lg bg-[#2F6FED] hover:bg-[#3B7BFA] disabled:bg-white/[0.08] disabled:text-[#6E7275] disabled:cursor-not-allowed text-white text-[12px] font-semibold inline-flex items-center gap-1.5"
+                        >
+                          {isThisDownloading ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5" />
+                          )}
+                          <span>{isThisDownloading ? `Downloading (${deviceDl?.percent}%)` : 'DOWNLOAD TO THIS DEVICE'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setInfoModel(m)}
+                          className="h-9 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-[#E3E3E3] text-[12px] inline-flex items-center gap-1.5"
+                        >
+                          <Info className="w-3.5 h-3.5" />
+                          <span>File info</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isThisVerifying}
+                          onClick={() => handleVerifyIntegrity(m)}
+                          className="h-9 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-50 text-emerald-200 text-[12px] inline-flex items-center gap-1.5"
+                        >
+                          {isThisVerifying ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>{isThisVerifying ? 'Verifying…' : 'Verify integrity'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleInspectGguf(m)}
+                          className="h-9 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-[#E3E3E3] text-[12px] whitespace-nowrap"
+                        >
+                          Inspect GGUF
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleValidate(m)}
+                          className="h-9 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-[#E3E3E3] text-[12px] inline-flex items-center gap-1.5"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>Compat</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setTab('nodes')}
+                          className="h-9 px-3 rounded-lg bg-[#2F6FED]/15 hover:bg-[#2F6FED]/25 text-[#A8C7FA] text-[12px] whitespace-nowrap"
+                        >
+                          Windows Node
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isInUse}
+                          onClick={() => setConfirmDelete(m)}
+                          title={
+                            isInUse
+                              ? `Cannot remove while in use: ${(m.in_use_reasons || []).join('; ')}`
+                              : 'Remove server copy permanently'
+                          }
+                          className="h-9 px-3 rounded-lg bg-red-500/10 hover:bg-red-500/20 disabled:opacity-40 disabled:cursor-not-allowed text-red-300 text-[12px] inline-flex items-center gap-1.5 ml-auto"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Remove server copy</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Models detected directly on Windows Node (no duplicate registration needed) */}
+            {nodeDetectedModels.length > 0 && (
+              <div className="p-4 sm:p-5 rounded-2xl bg-[#1E1F20] border border-[#2F6FED]/30 space-y-3">
+                <div>
+                  <h3 className="text-[14px] font-semibold text-white flex items-center gap-2">
+                    <Laptop className="w-4 h-4 text-[#A8C7FA]" />
+                    <span>Detected on Windows Node (no duplicate registration needed)</span>
+                  </h3>
+                  <p className="text-[12px] text-[#9AA0A6] mt-0.5">
+                    These <code className="font-mono">.gguf</code> files were auto-detected inside <code className="font-mono">hambak-private-ai-node\models\</code> via heartbeat.
+                  </p>
+                </div>
+                <div className="divide-y divide-white/[0.06] rounded-xl bg-[#131314] border border-white/[0.08] overflow-hidden">
+                  {nodeDetectedModels.map((nm) => (
+                    <div key={`${nm.node_id}-${nm.filename}`} className="p-3.5 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                      <div className="min-w-0">
+                        <p className="font-mono text-white truncate">{nm.filename}</p>
+                        <p className="text-[11px] text-[#8E918F]">
+                          Node: {nm.node_name} ({nm.node_status})
+                          {nm.size_mb != null ? ` · ${nm.size_mb.toFixed(1)} MB` : ''}
+                          {nm.architecture ? ` · ${nm.architecture}` : ''}
+                          {nm.quantization ? ` · ${nm.quantization}` : ''}
+                        </p>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10.5px] font-medium ${
+                          nm.is_mmproj
+                            ? 'bg-red-500/15 text-red-200'
+                            : 'bg-emerald-500/15 text-emerald-200'
+                        }`}
+                      >
+                        {nm.is_mmproj ? 'Vision projector (not standalone)' : 'Ready on node'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -1593,13 +2156,118 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
           </div>
         )}
 
+        {/* File Info Modal */}
+        {infoModel && (
+          <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+            <div className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl bg-[#1E1F20] border border-white/[0.12] p-6 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h4 className="text-[16px] font-semibold text-white break-words">{infoModel.name}</h4>
+                  <p className="text-[11.5px] font-mono text-[#8E918F] mt-0.5">ID: {infoModel.id}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInfoModel(null)}
+                  className="p-1.5 rounded-lg text-[#9AA0A6] hover:text-white hover:bg-white/[0.08]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
+                <div className="p-3 rounded-xl bg-[#131314] border border-white/[0.08] space-y-1">
+                  <p className="text-[#8E918F] text-[10.5px] uppercase tracking-wider">Original filename</p>
+                  <p className="font-mono text-white break-all">{infoModel.original_filename || infoModel.storage_key}</p>
+                </div>
+                <div className="p-3 rounded-xl bg-[#131314] border border-white/[0.08] space-y-1">
+                  <p className="text-[#8E918F] text-[10.5px] uppercase tracking-wider">Disk status &amp; size</p>
+                  <p className="text-white tabular-nums">
+                    {infoModel.file_exists ? 'Present on server' : 'Missing on disk'} ·{' '}
+                    {formatBytes(infoModel.actual_size_bytes || infoModel.size_bytes)}
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-[#131314] border border-white/[0.08] space-y-1 sm:col-span-2">
+                  <p className="text-[#8E918F] text-[10.5px] uppercase tracking-wider">Server storage path</p>
+                  <p className="font-mono text-white break-all">
+                    {infoModel.storage_path || `${infoModel.storage_root || ''}/${infoModel.storage_key}`}
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-[#131314] border border-white/[0.08] space-y-1 sm:col-span-2">
+                  <p className="text-[#8E918F] text-[10.5px] uppercase tracking-wider">Recorded SHA-256</p>
+                  <p className="font-mono text-white break-all text-[11px]">
+                    {integrityMap[infoModel.id]?.actual_sha256 || infoModel.checksum_sha256 || 'Not recorded'}
+                  </p>
+                </div>
+              </div>
+
+              {infoModel.gguf_inspection && (
+                <div className="p-3 rounded-xl bg-[#131314] border border-white/[0.08] space-y-1.5">
+                  <p className="text-[#8E918F] text-[10.5px] uppercase tracking-wider">GGUF header inspection</p>
+                  <pre className="text-[11px] font-mono text-[#C4C7C5] overflow-x-auto max-h-40">
+                    {JSON.stringify(infoModel.gguf_inspection, null, 2)}
+                  </pre>
+                </div>
+              )}
+
+              {infoModel.download_job && (
+                <div className="p-3 rounded-xl bg-[#131314] border border-white/[0.08] text-[12px] text-[#C4C7C5]">
+                  <p className="text-[#8E918F] text-[10.5px] uppercase tracking-wider mb-1">Linked download job</p>
+                  <p className="font-mono text-[11.5px]">
+                    {infoModel.download_job.id} · {infoModel.download_job.status} · {infoModel.download_job.percent ?? 0}%
+                  </p>
+                </div>
+              )}
+
+              {infoModel.download_ready && (
+                <div className="p-3 rounded-xl bg-[#131314] border border-white/[0.08] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[#8E918F] text-[10.5px] uppercase tracking-wider">
+                      Optional: pull straight into Windows Node (PowerShell)
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyText(
+                          buildNodePullCmd(infoModel.id, infoModel.original_filename || `${infoModel.storage_key}`),
+                          `pull_${infoModel.id}`
+                        )
+                      }
+                      className="h-7 px-2.5 rounded-lg bg-[#2E3033] text-white text-[11px] inline-flex items-center gap-1"
+                    >
+                      {copiedPathKey === `pull_${infoModel.id}` ? (
+                        <Check className="w-3 h-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                      <span>{copiedPathKey === `pull_${infoModel.id}` ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+                  <code className="block text-[11px] font-mono text-[#A8C7FA] break-all">
+                    {buildNodePullCmd(infoModel.id, infoModel.original_filename || `${infoModel.storage_key}`)}
+                  </code>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setInfoModel(null)}
+                  className="h-9 px-4 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-[#E3E3E3] text-[12.5px]"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Delete confirmation modal */}
         {confirmDelete && (
           <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-            <div className="w-full max-w-md rounded-2xl bg-[#1E1F20] border border-white/[0.1] p-6 space-y-4">
-              <h4 className="text-[16px] font-semibold text-white">Delete model permanently?</h4>
+            <div className="w-full max-w-md rounded-2xl bg-[#1E1F20] border border-red-400/25 p-6 space-y-4">
+              <h4 className="text-[16px] font-semibold text-white">Remove server copy permanently?</h4>
               <p className="text-[13px] text-[#C4C7C5]">
-                This removes <strong>{confirmDelete.name}</strong> and its stored file from private storage. This action is audit-logged and cannot be undone.
+                This permanently deletes <strong>{confirmDelete.name}</strong> ({formatBytes(confirmDelete.actual_size_bytes || confirmDelete.size_bytes)}) and its stored file from <code className="font-mono text-[11.5px]">{confirmDelete.storage_key}</code> on the server. Any copy already downloaded to your Windows PC will not be affected. This action is audit-logged and cannot be undone.
               </p>
               <div className="flex justify-end gap-2">
                 <button
@@ -1614,7 +2282,7 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                   onClick={() => handleDelete(confirmDelete)}
                   className="h-9 px-4 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[12.5px] font-medium"
                 >
-                  Confirm delete
+                  Confirm remove
                 </button>
               </div>
             </div>

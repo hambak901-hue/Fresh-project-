@@ -57,12 +57,80 @@ class NodeQueueController
 
         $hardware = is_array($body['hardware'] ?? null) ? $body['hardware'] : null;
         $loadedModels = is_array($body['loaded_models'] ?? null) ? $body['loaded_models'] : null;
+        $localModelsRaw = is_array($body['local_models'] ?? null) ? $body['local_models'] : null;
         $version = isset($body['runtime_version']) ? mb_substr(trim((string)$body['runtime_version']), 0, 64) : null;
         $queueDepth = max(0, (int)($body['active_requests'] ?? $body['queue_depth'] ?? 0));
 
         // Never store unexpected secrets sent in heartbeat telemetry
         if ($hardware !== null) {
             unset($hardware['env'], $hardware['token'], $hardware['credential']);
+        }
+        $deviceClassRaw = strtolower(trim((string)($body['device_class'] ?? '')));
+        $hasDeviceMeta = $deviceClassRaw !== ''
+            || array_key_exists('is_always_on', $body)
+            || array_key_exists('accepts_tasks', $body)
+            || array_key_exists('max_concurrent', $body)
+            || array_key_exists('gpu_name', $body)
+            || array_key_exists('storage_total_gb', $body)
+            || array_key_exists('cpu_load_pct', $body)
+            || array_key_exists('os_platform', $body);
+        if ($hasDeviceMeta || $localModelsRaw !== null) {
+            if ($hardware === null) {
+                $existingHw = json_decode((string)($node['hardware_json'] ?? '{}'), true);
+                $hardware = is_array($existingHw) ? $existingHw : [];
+            }
+            if ($deviceClassRaw !== '' && in_array($deviceClassRaw, \HambakTech\Services\PrivateAiStudio\RuntimeRouterService::VALID_DEVICE_CLASSES, true)) {
+                $hardware['device_class'] = $deviceClassRaw;
+            }
+            if (array_key_exists('is_always_on', $body)) {
+                $hardware['is_always_on'] = !empty($body['is_always_on']);
+            }
+            if (array_key_exists('accepts_tasks', $body)) {
+                $hardware['accepts_tasks'] = !empty($body['accepts_tasks']);
+            }
+            if (isset($body['max_concurrent']) && is_numeric($body['max_concurrent'])) {
+                $hardware['max_concurrent'] = max(1, min(32, (int)$body['max_concurrent']));
+            }
+            if (isset($body['cpu_load_pct']) && is_numeric($body['cpu_load_pct'])) {
+                $hardware['cpu_load_pct'] = round(max(0.0, min(100.0, (float)$body['cpu_load_pct'])), 1);
+            }
+            if (isset($body['storage_total_gb']) && is_numeric($body['storage_total_gb'])) {
+                $hardware['storage_total_gb'] = round(max(0.0, (float)$body['storage_total_gb']), 2);
+            }
+            if (isset($body['gpu_name'])) {
+                $hardware['gpu_name'] = mb_substr(trim((string)$body['gpu_name']), 0, 120);
+            }
+            if (isset($body['gpu_vram_total_gb']) && is_numeric($body['gpu_vram_total_gb'])) {
+                $hardware['gpu_vram_total_gb'] = round(max(0.0, (float)$body['gpu_vram_total_gb']), 2);
+            }
+            if (isset($body['gpu_vram_free_gb']) && is_numeric($body['gpu_vram_free_gb'])) {
+                $hardware['gpu_vram_free_gb'] = round(max(0.0, (float)$body['gpu_vram_free_gb']), 2);
+            }
+            if (isset($body['os_platform'])) {
+                $hardware['os_platform'] = mb_substr(trim((string)$body['os_platform']), 0, 120);
+            }
+        }
+        if ($localModelsRaw !== null) {
+            $sanitizedLocal = [];
+            foreach (array_slice($localModelsRaw, 0, 50) as $lm) {
+                if (!is_array($lm)) {
+                    continue;
+                }
+                $fn = basename(str_replace('\\', '/', trim((string)($lm['filename'] ?? ''))));
+                if ($fn === '') {
+                    continue;
+                }
+                $sanitizedLocal[] = [
+                    'filename' => mb_substr($fn, 0, 180),
+                    'size_mb' => isset($lm['size_mb']) && is_numeric($lm['size_mb']) ? round((float)$lm['size_mb'], 2) : null,
+                    'architecture' => isset($lm['architecture']) ? mb_substr(trim((string)$lm['architecture']), 0, 48) : null,
+                    'quantization' => isset($lm['quantization']) ? mb_substr(trim((string)$lm['quantization']), 0, 32) : null,
+                    'is_mmproj' => !empty($lm['is_mmproj']),
+                    'standalone_llm' => !empty($lm['standalone_llm']),
+                ];
+            }
+            $hardware['local_models'] = $sanitizedLocal;
+            $hardware['local_models_updated_at'] = gmdate('c');
         }
 
         $this->db->execute(
@@ -166,20 +234,60 @@ class NodeQueueController
 
     /**
      * GET /api/node/v1/models
-     * Returns metadata list ONLY — never exposes model weights or server credentials.
+     * Returns metadata list with download readiness — never exposes server credentials or paths.
      */
     public function listRegisteredModels(Request $request): void
     {
         $this->requireNode($request);
         try {
             $models = $this->db->fetchAll(
-                'SELECT id, name, alias, architecture, parameter_count, format, quantization, context_length, licence, size_bytes, status, validation_notes
+                'SELECT id, name, alias, architecture, parameter_count, format, quantization, context_length, licence, checksum_sha256, storage_key, size_bytes, status, validation_notes
                  FROM ai_models
                  ORDER BY created_at DESC'
             );
-            Response::success(['models' => $models]);
+            $filesByModel = [];
+            try {
+                foreach ($this->db->fetchAll('SELECT model_id, relative_name FROM ai_model_files') as $fr) {
+                    $filesByModel[(string)$fr['model_id']] = $fr;
+                }
+            } catch (Throwable) {
+            }
+            $out = [];
+            foreach ($models as $m) {
+                $resolved = PrivateAiStudioController::resolveVerifiedModelPath($m);
+                $arch = strtolower((string)($m['architecture'] ?? ''));
+                $nameLow = strtolower((string)($m['name'] ?? ''));
+                $isMmproj = in_array($arch, ['mmproj_clip', 'clip', 'mmproj', 'vision'], true) || str_contains($nameLow, 'mmproj');
+                $origName = PrivateAiStudioController::resolveDownloadFilename($m, $filesByModel[(string)$m['id']] ?? null);
+                unset($m['storage_key']);
+                $m['original_filename'] = $origName;
+                $m['download_ready'] = !empty($resolved['ok']) && (int)($resolved['size_bytes'] ?? 0) > 0;
+                $m['actual_size_bytes'] = (int)($resolved['size_bytes'] ?? 0);
+                $m['is_mmproj'] = $isMmproj;
+                $m['download_endpoint'] = '/api/node/v1/models/' . rawurlencode((string)$m['id']) . '/download';
+                $out[] = $m;
+            }
+            Response::success(['models' => $out]);
         } catch (Throwable $e) {
             Response::error('Failed to list registered models: ' . $e->getMessage(), 500);
         }
+    }
+
+    /**
+     * GET /api/node/v1/models/:id/download
+     * Authenticated outbound model pull for the connected Windows node (SHA-256 node token required).
+     */
+    public function downloadModel(Request $request, array $params = []): void
+    {
+        $this->requireNode($request);
+        $id = trim((string)($params['id'] ?? ''));
+        if ($id === '') {
+            Response::error('Model id is required.', 422);
+        }
+        $model = $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$model) {
+            Response::notFound('Model not found.');
+        }
+        PrivateAiStudioController::streamModelFileResponse($this->db, $model);
     }
 }

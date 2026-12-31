@@ -5,11 +5,22 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Loader2, Menu, Settings, SquarePen } from 'lucide-react';
+import {
+  Activity,
+  Code2,
+  HardDrive,
+  Loader2,
+  Menu,
+  MessageSquare,
+  Settings,
+  Smartphone,
+  SquarePen,
+} from 'lucide-react';
 import { privateAiStudioApi } from '../../lib/privateAiStudioApi';
 import { StudioSidebar } from '../../components/private-ai/StudioSidebar';
 import { StudioChatView } from '../../components/private-ai/StudioChatView';
 import { StudioModelsView } from '../../components/private-ai/StudioModelsView';
+import { StudioDevicesView } from '../../components/private-ai/StudioDevicesView';
 import { StudioDevWorkspaceView } from '../../components/private-ai/StudioDevWorkspaceView';
 import { StudioManageViews } from '../../components/private-ai/StudioManageViews';
 import { StudioEnvDeployView } from '../../components/private-ai/StudioEnvDeployView';
@@ -43,6 +54,7 @@ export function PrivateAiStudioPage() {
   const [messages, setMessages] = useState<StudioMessage[]>([]);
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
+  const [routingNotice, setRoutingNotice] = useState<string | null>(null);
   const [selectedModelId, setSelectedModelId] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [useLocalBrowser, setUseLocalBrowser] = useState(false);
@@ -79,10 +91,8 @@ export function PrivateAiStudioPage() {
     setConversations(convRes.conversations);
     setSelectedNodeId((prev) => {
       if (prev && ov.nodes.some((n) => n.id === prev && n.status !== 'revoked')) return prev;
-      const onlinePull = ov.nodes.find((n) => n.runtime_type === 'llama_cpp_pull' && n.status === 'online');
-      if (onlinePull) return onlinePull.id;
-      const firstOnline = ov.nodes.find((n) => n.status === 'online');
-      return firstOnline ? firstOnline.id : null;
+      // Default to Auto (null) when an always-on server or multiple runtimes exist so intelligent routing handles failover
+      return null;
     });
   }, []);
 
@@ -104,6 +114,7 @@ export function PrivateAiStudioPage() {
     setActiveConversationId(null);
     setMessages([]);
     setChatError(null);
+    setRoutingNotice(null);
     setActiveSection('chat');
   };
 
@@ -136,6 +147,7 @@ export function PrivateAiStudioPage() {
   const handleSend = async (text: string) => {
     setSending(true);
     setChatError(null);
+    setRoutingNotice(null);
     stoppedRef.current = false;
 
     if (useLocalBrowser) {
@@ -199,10 +211,16 @@ export function PrivateAiStudioPage() {
       setActiveConversationId(res.conversation_id);
       setMessages((prev) => [...prev, res.user_message, res.assistant_message]);
 
+      if (res.routing?.fallback_used && res.routing.fallback_reason) {
+        setRoutingNotice(res.routing.fallback_reason);
+      } else if (res.routing?.explanation && res.queued) {
+        setRoutingNotice(res.routing.explanation);
+      }
+
       if (res.queued && res.job_id) {
         const jobId = res.job_id;
         activeJobIdRef.current = jobId;
-        setStreamingText('Waiting for HAMBAK Private AI Node...');
+        setStreamingText(`Waiting for ${res.node_name || 'HAMBAK Private AI Runtime'}...`);
         await new Promise<void>((resolve) => {
           const timer = window.setInterval(async () => {
             if (stoppedRef.current) {
@@ -291,6 +309,8 @@ export function PrivateAiStudioPage() {
   };
 
   const activeNode = nodes.find((n) => n.id === selectedNodeId && n.status !== 'revoked');
+  const alwaysOnOnline = nodes.find((n) => n.device_class === 'always_on_server' && n.status === 'online');
+  const firstOnlineReal = alwaysOnOnline || nodes.find((n) => n.status === 'online' && n.runtime_type !== 'mock_test');
   const runtimeLabel = useLocalBrowser && engineSnap.loadedModelId
     ? `Local WebLLM · ${engineSnap.deviceLabel}`
     : activeNode
@@ -298,12 +318,12 @@ export function PrivateAiStudioPage() {
       ? 'Mock Test Adapter (UI test)'
       : activeNode.runtime_type === 'browser_webllm'
       ? 'Browser WebLLM (This Device)'
-      : activeNode.runtime_type === 'llama_cpp_pull'
-      ? `Windows CPU Node · ${activeNode.status === 'online' ? 'Online' : 'Offline'}`
-      : `${activeNode.name} (${activeNode.runtime_type})`
+      : `${activeNode.device_label || activeNode.name} · ${activeNode.status === 'online' ? 'Online' : 'Offline'}`
+    : firstOnlineReal
+    ? `Auto · ${firstOnlineReal.device_label || firstOnlineReal.name} Online`
     : typeof navigator !== 'undefined' && !('gpu' in navigator)
-    ? 'Offline (No WebGPU — use Windows CPU Node)'
-    : 'Shared Hosting Management Mode';
+    ? 'Offline — connect Always-On Server or laptop'
+    : 'Shared Hosting Control Plane (0 runtimes online)';
 
   const headerTitle: Record<StudioViewSection, string> = {
     chat: 'Private AI Studio',
@@ -316,6 +336,7 @@ export function PrivateAiStudioPage() {
     debugging: 'Debugging centre',
     terminal: 'Terminal & testing',
     models: 'Model management',
+    devices: 'Devices & runtimes',
     knowledge: 'Knowledge base',
     logs: 'AI usage & logs',
     settings: 'System settings',
@@ -385,6 +406,20 @@ export function PrivateAiStudioPage() {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
+              onClick={() => setActiveSection('models')}
+              className={`h-9 px-3 rounded-full text-[12px] font-medium inline-flex items-center gap-1.5 transition ${
+                activeSection === 'models'
+                  ? 'bg-[#2F6FED] text-white'
+                  : 'bg-[#1E1F20] hover:bg-[#2A2B2E] text-[#E3E3E3] border border-white/[0.08]'
+              }`}
+              title="Model Library / My Downloaded Models"
+            >
+              <HardDrive className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Model Library</span>
+              <span className="sm:hidden">Models</span>
+            </button>
+            <button
+              type="button"
               onClick={handleNewConversation}
               className="w-9 h-9 rounded-full bg-[#1E1F20] hover:bg-[#2A2B2E] flex items-center justify-center text-[#C4C7C5] hover:text-white transition"
               aria-label="New conversation"
@@ -419,6 +454,7 @@ export function PrivateAiStudioPage() {
             localModelId={engineSnap.loadedModelId}
             localDeviceLabel={engineSnap.deviceLabel}
             streamingText={streamingText}
+            routingNotice={routingNotice}
             onToggleLocalBrowser={setUseLocalBrowser}
             onSelectModel={setSelectedModelId}
             onSelectNode={setSelectedNodeId}
@@ -440,6 +476,13 @@ export function PrivateAiStudioPage() {
               setUseLocalBrowser(true);
               setActiveSection('chat');
             }}
+          />
+        )}
+
+        {activeSection === 'devices' && (
+          <StudioDevicesView
+            onRefreshStudio={refreshOverview}
+            onJumpToModels={() => setActiveSection('models')}
           />
         )}
 
@@ -476,6 +519,41 @@ export function PrivateAiStudioPage() {
             onSettingsUpdated={(next) => setSettings(next)}
           />
         )}
+
+        {/* Mobile / Android bottom navigation bar */}
+        <nav
+          aria-label="Mobile AI Studio navigation"
+          className="md:hidden h-14 border-t border-white/[0.08] bg-[#161719] px-1 grid grid-cols-5 items-center shrink-0"
+        >
+          {(
+            [
+              { id: 'chat', label: 'Chat', icon: MessageSquare },
+              { id: 'coding', label: 'Tools', icon: Code2 },
+              { id: 'models', label: 'Models', icon: HardDrive },
+              { id: 'devices', label: 'Devices', icon: Smartphone },
+              { id: 'logs', label: 'History', icon: Activity },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active =
+              activeSection === item.id ||
+              (item.id === 'coding' &&
+                ['explorer', 'editor', 'file_analysis', 'database', 'api_dev', 'debugging', 'terminal'].includes(activeSection));
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveSection(item.id)}
+                className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium transition ${
+                  active ? 'text-[#5C9DFF]' : 'text-[#8E918F] hover:text-white'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
       </div>
     </div>
   );

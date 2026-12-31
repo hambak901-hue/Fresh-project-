@@ -289,7 +289,22 @@ const skipBackendFiles = new Set(['error_log', '.env', '.env.staging', '.env.pro
 const distFiles = collectFiles('dist', remoteRoot, new Set(['aistudio']));
 const apiFiles = collectFiles('backend', `${remoteRoot}/api`, skipBackendDirs, skipBackendFiles);
 const backendMirrorFiles = collectFiles('backend', `${remoteRoot}/backend`, skipBackendDirs, skipBackendFiles);
-const allUploads = [...distFiles, ...apiFiles, ...backendMirrorFiles];
+const nodeKitSkipDirs = new Set(['models', 'bin', '__pycache__']);
+const nodeKitSkipFiles = new Set(['config.json']);
+const nodeKitApiFiles = collectFiles(
+  'tools/hambak-private-ai-node',
+  `${remoteRoot}/api/tools/hambak-private-ai-node`,
+  nodeKitSkipDirs,
+  nodeKitSkipFiles
+);
+const nodeKitMirrorFiles = collectFiles(
+  'tools/hambak-private-ai-node',
+  `${remoteRoot}/backend/tools/hambak-private-ai-node`,
+  nodeKitSkipDirs,
+  nodeKitSkipFiles
+);
+const nodeKitFiles = [...nodeKitApiFiles, ...nodeKitMirrorFiles];
+const allUploads = [...distFiles, ...apiFiles, ...backendMirrorFiles, ...nodeKitFiles];
 
 if (distFiles.length === 0) {
   fail('dist/ is missing or empty. Run `npm run build` first.');
@@ -297,7 +312,7 @@ if (distFiles.length === 0) {
 
 if (DRY_RUN) {
   console.log(
-    `[DRY RUN] Target=${TARGET} Remote=${remoteRoot} Port=${SFTP_PORT} Files=${allUploads.length} (dist=${distFiles.length}, api=${apiFiles.length}, backend=${backendMirrorFiles.length})`
+    `[DRY RUN] Target=${TARGET} Remote=${remoteRoot} Port=${SFTP_PORT} Files=${allUploads.length} (dist=${distFiles.length}, api=${apiFiles.length}, backend=${backendMirrorFiles.length}, nodeKit=${nodeKitFiles.length})`
   );
   process.exit(0);
 }

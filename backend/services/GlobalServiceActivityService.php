@@ -82,6 +82,122 @@ class GlobalServiceActivityService
     }
 
     /**
+     * Real-time single-record sync from an authoritative source table row.
+     * Non-blocking: never interrupts customer/admin flows or exposes credentials.
+     */
+    public static function recordOrderSnapshot(string $table, string $sourceId): bool
+    {
+        $allowed = [
+            'verification_records',
+            'modification_requests',
+            'enrolment_orders',
+            'telecom_orders',
+            'printing_orders',
+            'kyc_submissions',
+            'payment_records',
+            'admin_ops_transactions',
+            'neco_batch_payments',
+            'academy_payments',
+        ];
+        if (!in_array($table, $allowed, true) || trim($sourceId) === '') {
+            return false;
+        }
+        try {
+            $svc = new self();
+            $svc->ensureSchema();
+            $row = $svc->db->fetchOne("SELECT * FROM `{$table}` WHERE id = :id LIMIT 1", ['id' => $sourceId]);
+            if (!$row) {
+                return false;
+            }
+            $providerNames = $svc->loadProviderNameMap();
+            $users = [];
+            $uid = trim((string)($row['user_id'] ?? $row['attendant_user_id'] ?? ''));
+            if ($uid !== '') {
+                $uRow = $svc->db->fetchOne('SELECT id, full_name, email, role FROM users WHERE id = :id LIMIT 1', ['id' => $uid]);
+                if ($uRow) {
+                    $users[$uid] = [
+                        'name' => trim((string)($uRow['full_name'] ?? '')) ?: (string)($uRow['email'] ?? $uid),
+                        'email' => (string)($uRow['email'] ?? ''),
+                        'role' => strtolower(trim((string)($uRow['role'] ?? 'customer'))) ?: 'customer',
+                    ];
+                }
+            }
+            $refs = array_filter([
+                trim((string)($row['reference'] ?? '')),
+                trim((string)($row['provider_reference'] ?? '')),
+                trim((string)($row['provider_ref'] ?? '')),
+                trim((string)($row['request_number'] ?? '')),
+                trim((string)($row['order_number'] ?? '')),
+                trim((string)($row['payment_reference'] ?? '')),
+            ]);
+            $logIndex = !empty($refs) ? $svc->loadProviderLogIndexForRefs($refs) : [];
+            $ev = $svc->buildEventFromSourceRow($table, $row, $users, $providerNames, $logIndex, []);
+            if ($ev === null) {
+                return false;
+            }
+            $saved = $svc->upsertLog($ev, []);
+            if ($saved && !in_array($table, ['kyc_submissions', 'payment_records'], true)) {
+                $cleanRefs = array_values(array_unique(array_filter([
+                    trim((string)($ev['reference'] ?? '')),
+                    trim((string)($ev['provider_reference'] ?? '')),
+                ])));
+                foreach ($cleanRefs as $cr) {
+                    $svc->db->execute(
+                        'DELETE FROM global_service_activity_logs
+                         WHERE source_table IN ("activity_footprints", "provider_logs", "provider_routing_decisions")
+                           AND (reference = :ref1 OR provider_reference = :ref2)',
+                        ['ref1' => $cr, 'ref2' => $cr]
+                    );
+                }
+            }
+            return $saved;
+        } catch (Throwable $e) {
+            error_log("[GlobalServiceActivityService::recordOrderSnapshot] {$table}: " . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Real-time non-blocking ingestion of customer/staff service & wallet actions from FootprintService.
+     * Skips creating a duplicate row when an authoritative order/payment row already covers the same reference.
+     */
+    public static function recordFromFootprint(array $fp): bool
+    {
+        try {
+            $cat = strtolower(trim((string)($fp['category'] ?? 'service')));
+            $prov = strtolower(trim((string)($fp['provider'] ?? '')));
+            $stype = trim((string)($fp['service_type'] ?? ''));
+            $ref = trim((string)($fp['reference'] ?? ''));
+            // Only mirror customer/staff service, wallet, or provider-tagged actions
+            if (!in_array($cat, ['service', 'wallet'], true) && $prov === '' && $stype === '') {
+                return false;
+            }
+            $svc = new self();
+            $svc->ensureSchema();
+            if ($ref !== '') {
+                $existing = $svc->db->fetchOne(
+                    'SELECT id FROM global_service_activity_logs
+                     WHERE reference = :ref AND source_table <> "activity_footprints"
+                     LIMIT 1',
+                    ['ref' => $ref]
+                );
+                if ($existing) {
+                    return false;
+                }
+            }
+            $providerNames = $svc->loadProviderNameMap();
+            $ev = $svc->buildEventFromFootprint($fp, [], $providerNames);
+            if ($ev === null) {
+                return false;
+            }
+            return $svc->upsertLog($ev, []);
+        } catch (Throwable $e) {
+            error_log('[GlobalServiceActivityService::recordFromFootprint] ' . $e->getMessage());
+            return false;
+        }
+    }
+
+    /**
      * Record an authorised provider reassignment WITHOUT overwriting the original assigned provider.
      */
     public static function recordProviderReassignment(
@@ -505,18 +621,122 @@ class GlobalServiceActivityService
     private function loadProviderNameMap(): array
     {
         $map = self::PROVIDER_DISPLAY_NAMES;
+        if (!$this->tableExists('providers')) {
+            return $map;
+        }
         try {
-            $rows = $this->db->fetchAll('SELECT id, name FROM providers');
+            $rows = $this->db->fetchAll('SELECT * FROM providers');
             foreach ($rows as $r) {
-                $id = strtolower(trim((string)($r['id'] ?? '')));
-                $nm = trim((string)($r['name'] ?? ''));
+                $id = strtolower(trim((string)($r['id'] ?? $r['slug'] ?? '')));
+                $nm = trim((string)($r['name'] ?? $r['display_name'] ?? $r['provider_name'] ?? ''));
                 if ($id !== '' && $nm !== '') {
                     $map[$id] = $nm;
                 }
             }
-        } catch (Throwable) {
+        } catch (Throwable $e) {
+            error_log('[GlobalServiceActivityService::loadProviderNameMap] ' . $e->getMessage());
         }
         return $map;
+    }
+
+    private function normalizeProviderRef(string $ref): string
+    {
+        $r = trim($ref);
+        if ($r === '') {
+            return '';
+        }
+        // Strip fallback attempt suffixes (_FB1, _FB2, etc.) so fallback provider_logs link back to the order
+        return (string)preg_replace('/_FB\d+$/i', '', $r);
+    }
+
+    private function isUtilityProviderLogEndpoint(string $endpoint): bool
+    {
+        $ep = strtolower(trim($endpoint));
+        if ($ep === '') {
+            return true;
+        }
+        $patterns = [
+            '/balance', '/api/user', 'data_plans', '/get-recharge-pins', '/get-cable-plan',
+            '/get-exam', '/get-disco', '/service-variations', '/services/', 'services.php',
+            '/ping', '/health', 'ipe-webhook.php', 'validation/check.php',
+            'personalization_check.php', '/status', '/requery', '/query', '/merchant-verify',
+            'check_status', '/banks', '/verify_account', '/resolve',
+        ];
+        foreach ($patterns as $p) {
+            if (str_contains($ep, $p)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function appendLogRowToIndex(array &$index, array $r): void
+    {
+        $rawRef = trim((string)($r['reference'] ?? ''));
+        $pid = strtolower(trim((string)($r['provider_id'] ?? '')));
+        if ($rawRef === '' || $pid === '') {
+            return;
+        }
+        $keys = array_unique(array_filter([$rawRef, $this->normalizeProviderRef($rawRef)]));
+        foreach ($keys as $ref) {
+            if (!isset($index[$ref])) {
+                $index[$ref] = [
+                    'first_provider' => $pid,
+                    'last_provider' => $pid,
+                    'last_endpoint' => (string)($r['endpoint'] ?? ''),
+                    'providers_seen' => [$pid],
+                    'last_status_code' => (int)($r['status_code'] ?? 0),
+                    'first_at' => (string)($r['created_at'] ?? ''),
+                    'last_at' => (string)($r['created_at'] ?? ''),
+                    'call_count' => 1,
+                ];
+            } else {
+                $index[$ref]['last_provider'] = $pid;
+                if (!empty($r['endpoint'])) {
+                    $index[$ref]['last_endpoint'] = (string)$r['endpoint'];
+                }
+                if (!in_array($pid, $index[$ref]['providers_seen'], true)) {
+                    $index[$ref]['providers_seen'][] = $pid;
+                }
+                $index[$ref]['last_status_code'] = (int)($r['status_code'] ?? 0);
+                $index[$ref]['last_at'] = (string)($r['created_at'] ?? '');
+                $index[$ref]['call_count']++;
+            }
+        }
+    }
+
+    private function loadProviderLogIndexForRefs(array $refs): array
+    {
+        $index = [];
+        if (!$this->tableExists('provider_logs') || empty($refs)) {
+            return $index;
+        }
+        $clean = array_values(array_unique(array_filter(array_map(fn($x) => trim((string)$x), $refs))));
+        if (empty($clean)) {
+            return $index;
+        }
+        try {
+            $placeholders = [];
+            $params = [];
+            foreach ($clean as $i => $rf) {
+                $k = 'r' . $i;
+                $placeholders[] = ':' . $k;
+                $params[$k] = $rf;
+            }
+            $rows = $this->db->fetchAll(
+                'SELECT provider_id, endpoint, reference, status_code, created_at
+                 FROM provider_logs
+                 WHERE reference IN (' . implode(', ', $placeholders) . ')
+                 ORDER BY created_at ASC',
+                $params
+            );
+            foreach ($rows as $r) {
+                $this->appendLogRowToIndex($index, $r);
+            }
+        } catch (Throwable $e) {
+            error_log('[GlobalServiceActivityService::loadProviderLogIndexForRefs] ' . $e->getMessage());
+        }
+        return $index;
     }
 
     private function loadProviderLogIndex(): array
@@ -534,34 +754,7 @@ class GlobalServiceActivityService
                  ORDER BY created_at ASC'
             );
             foreach ($rows as $r) {
-                $ref = trim((string)$r['reference']);
-                $pid = strtolower(trim((string)($r['provider_id'] ?? '')));
-                if ($ref === '' || $pid === '') {
-                    continue;
-                }
-                if (!isset($index[$ref])) {
-                    $index[$ref] = [
-                        'first_provider' => $pid,
-                        'last_provider' => $pid,
-                        'last_endpoint' => (string)($r['endpoint'] ?? ''),
-                        'providers_seen' => [$pid],
-                        'last_status_code' => (int)($r['status_code'] ?? 0),
-                        'first_at' => (string)($r['created_at'] ?? ''),
-                        'last_at' => (string)($r['created_at'] ?? ''),
-                        'call_count' => 1,
-                    ];
-                } else {
-                    $index[$ref]['last_provider'] = $pid;
-                    if (!empty($r['endpoint'])) {
-                        $index[$ref]['last_endpoint'] = (string)$r['endpoint'];
-                    }
-                    if (!in_array($pid, $index[$ref]['providers_seen'], true)) {
-                        $index[$ref]['providers_seen'][] = $pid;
-                    }
-                    $index[$ref]['last_status_code'] = (int)($r['status_code'] ?? 0);
-                    $index[$ref]['last_at'] = (string)($r['created_at'] ?? '');
-                    $index[$ref]['call_count']++;
-                }
+                $this->appendLogRowToIndex($index, $r);
             }
         } catch (Throwable $e) {
             error_log('[GlobalServiceActivityService::loadProviderLogIndex] ' . $e->getMessage());
@@ -788,25 +981,44 @@ class GlobalServiceActivityService
         ?string $recordEndpoint,
         array $candidateRefs,
         array $logIndex,
-        array $providerNameMap
+        array $providerNameMap,
+        string $fallbackProvider = 'internal_service'
     ): array {
         $snap = $this->extractRoutingInfo($routingSnapshotRaw);
         $assigned = $snap['assigned_provider'] ?? '';
         $recProv = strtolower(trim($recordProvider));
-        if ($assigned === '') {
-            $assigned = $recProv !== '' ? $recProv : 'internal_service';
-        }
-        $executed = $recProv !== '' ? $recProv : ($snap['execution_provider'] ?? $assigned);
         $endpoint = trim((string)($recordEndpoint ?? $snap['endpoint'] ?? ''));
         $matchedLog = null;
 
         foreach ($candidateRefs as $cref) {
             $cr = trim((string)$cref);
-            if ($cr !== '' && isset($logIndex[$cr])) {
+            if ($cr === '') {
+                continue;
+            }
+            if (isset($logIndex[$cr])) {
                 $matchedLog = $logIndex[$cr];
                 break;
             }
+            $baseCr = $this->normalizeProviderRef($cr);
+            if ($baseCr !== '' && isset($logIndex[$baseCr])) {
+                $matchedLog = $logIndex[$baseCr];
+                break;
+            }
         }
+
+        $logLastProv = $matchedLog !== null ? strtolower(trim((string)($matchedLog['last_provider'] ?? ''))) : '';
+        $isGenericRecordProv = ($recProv === '' || $recProv === 'internal_service' || $recProv === 'hambak_manual');
+        $effectiveRecProv = ($recProv !== '') ? $recProv : ($logLastProv !== '' ? $logLastProv : $fallbackProvider);
+        if ($isGenericRecordProv && $logLastProv !== '' && !in_array($logLastProv, ['internal_service', 'hambak_manual'], true)) {
+            $effectiveRecProv = $logLastProv;
+        }
+
+        if ($assigned === '') {
+            $assigned = ($matchedLog !== null && !empty($matchedLog['first_provider']))
+                ? (string)$matchedLog['first_provider']
+                : $effectiveRecProv;
+        }
+        $executed = $effectiveRecProv !== '' ? $effectiveRecProv : ($snap['execution_provider'] ?? $assigned);
 
         $history = [];
         $mode = $fulfilmentMode ?: ($snap['fulfilment_mode'] ?? null);
@@ -837,9 +1049,8 @@ class GlobalServiceActivityService
                     ];
                 }
             } else {
-                // Confirm execution provider from actual API call log
                 $logProv = (string)$matchedLog['last_provider'];
-                if ($logProv !== '' && $recProv === '') {
+                if ($logProv !== '' && $isGenericRecordProv) {
                     $executed = $logProv;
                 }
                 $history[] = [
@@ -879,9 +1090,589 @@ class GlobalServiceActivityService
         ];
     }
 
+    private function buildEventFromSourceRow(
+        string $table,
+        array $r,
+        array $users,
+        array $providerNames,
+        array $logIndex,
+        array $dedupContext = []
+    ): ?array {
+        $resolveUser = function (?string $uid) use ($users): array {
+            $id = trim((string)$uid);
+            if ($id !== '' && isset($users[$id])) {
+                return ['id' => $id, 'name' => $users[$id]['name'], 'email' => $users[$id]['email'], 'role' => $users[$id]['role']];
+            }
+            if ($id !== '') {
+                return ['id' => $id, 'name' => $id, 'email' => null, 'role' => 'customer'];
+            }
+            return ['id' => null, 'name' => 'System / Guest', 'email' => null, 'role' => 'customer'];
+        };
+
+        switch ($table) {
+            case 'verification_records':
+                $u = $resolveUser($r['user_id'] ?? null);
+                $sKey = (string)($r['service_key'] ?? $r['type'] ?? 'verification');
+                $cat = str_starts_with(strtolower($sKey), 'bvn') ? 'BVN Services' : 'NIN Services';
+                $prov = $this->resolveRecordProvider(
+                    (string)($r['provider'] ?? ''),
+                    $r['fulfilment_mode'] ?? null,
+                    $r['routing_snapshot'] ?? null,
+                    $sKey,
+                    [$r['provider_reference'] ?? '', $r['reference'] ?? '', $r['provider_tracking_id'] ?? ''],
+                    $logIndex,
+                    $providerNames,
+                    'internal_service'
+                );
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['created_at'] ?? ''),
+                    'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
+                    'category' => $cat,
+                    'service_name' => $sKey,
+                    'reference' => (string)($r['reference'] ?? $r['id']),
+                    'provider_reference' => (string)($r['provider_reference'] ?? ''),
+                    'provider_transaction_id' => (string)($r['provider_transaction_id'] ?? $r['provider_tracking_id'] ?? ''),
+                    'status' => (string)($r['status'] ?? 'pending'),
+                    'customer_price' => (float)($r['cost'] ?? 0),
+                    'wholesale_cost' => (float)($r['provider_cost'] ?? 0),
+                    'counts_in_pnl' => 1,
+                    'metadata' => [
+                        'type' => $r['type'] ?? null,
+                        'slip_type' => $r['slip_type'] ?? null,
+                        'result_source' => $r['result_source'] ?? null,
+                        'fulfilment_mode' => $r['fulfilment_mode'] ?? null,
+                    ],
+                ] + $prov;
+
+            case 'modification_requests':
+                $u = $resolveUser($r['user_id'] ?? null);
+                $idType = strtoupper(trim((string)($r['identity_type'] ?? 'NIN')));
+                $prov = $this->resolveRecordProvider(
+                    (string)($r['provider_id'] ?? ''),
+                    $r['fulfilment_mode'] ?? null,
+                    $r['routing_snapshot'] ?? null,
+                    (string)($r['endpoint'] ?? $r['service_key'] ?? ''),
+                    [$r['provider_reference'] ?? '', $r['request_number'] ?? '', $r['payment_reference'] ?? '', $r['provider_tracking_id'] ?? ''],
+                    $logIndex,
+                    $providerNames,
+                    'hambak_manual'
+                );
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['created_at'] ?? ''),
+                    'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
+                    'category' => $idType === 'BVN' ? 'BVN Services' : ($idType === 'ADDITIONAL' ? 'Additional Services' : 'NIN Services'),
+                    'service_name' => (string)($r['service_name'] ?? $r['service_key'] ?? 'Modification / Clearance'),
+                    'reference' => (string)($r['request_number'] ?? $r['payment_reference'] ?? $r['id']),
+                    'provider_reference' => (string)($r['provider_reference'] ?? ''),
+                    'provider_transaction_id' => (string)($r['provider_transaction_id'] ?? $r['provider_tracking_id'] ?? ''),
+                    'status' => (string)($r['status'] ?? 'pending'),
+                    'customer_price' => (float)($r['customer_price'] ?? 0),
+                    'wholesale_cost' => (float)($r['provider_cost'] ?? 0),
+                    'counts_in_pnl' => 1,
+                    'metadata' => [
+                        'service_key' => $r['service_key'] ?? null,
+                        'endpoint' => $r['endpoint'] ?? null,
+                        'fulfilment_mode' => $r['fulfilment_mode'] ?? null,
+                        'assigned_staff_name' => $r['assigned_staff_name'] ?? null,
+                    ],
+                ] + $prov;
+
+            case 'enrolment_orders':
+                $u = $resolveUser($r['user_id'] ?? null);
+                $prov = $this->resolveRecordProvider(
+                    (string)($r['provider_id'] ?? ''),
+                    $r['fulfilment_mode'] ?? null,
+                    $r['routing_snapshot'] ?? null,
+                    (string)($r['endpoint'] ?? $r['service_key'] ?? ''),
+                    [$r['provider_reference'] ?? '', $r['order_number'] ?? '', $r['payment_reference'] ?? '', $r['provider_tracking_id'] ?? ''],
+                    $logIndex,
+                    $providerNames,
+                    'hambak_manual'
+                );
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['created_at'] ?? ''),
+                    'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
+                    'category' => 'Enrolment Services',
+                    'service_name' => (string)($r['service_name'] ?? $r['service_key'] ?? 'Enrolment'),
+                    'reference' => (string)($r['order_number'] ?? $r['id']),
+                    'provider_reference' => (string)($r['provider_reference'] ?? ''),
+                    'provider_transaction_id' => (string)($r['provider_transaction_id'] ?? $r['provider_tracking_id'] ?? ''),
+                    'status' => (string)($r['status'] ?? 'pending'),
+                    'customer_price' => (float)($r['customer_price'] ?? 0),
+                    'wholesale_cost' => (float)($r['provider_cost'] ?? 0),
+                    'counts_in_pnl' => 1,
+                ] + $prov;
+
+            case 'telecom_orders':
+                $u = $resolveUser($r['user_id'] ?? null);
+                $sType = trim((string)($r['service_type'] ?? 'VTU'));
+                $net = trim((string)($r['network'] ?? ''));
+                $plan = trim((string)($r['plan'] ?? ''));
+                $metaDec = json_decode((string)($r['metadata'] ?? '{}'), true) ?: [];
+                $prov = $this->resolveRecordProvider(
+                    (string)($r['provider_id'] ?? ''),
+                    null,
+                    null,
+                    strtolower($sType . ($net !== '' ? "/{$net}" : '')),
+                    [$r['provider_ref'] ?? '', $metaDec['internal_reference'] ?? '', $r['id'] ?? ''],
+                    $logIndex,
+                    $providerNames,
+                    'ulamadata'
+                );
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['created_at'] ?? ''),
+                    'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
+                    'category' => 'Digital Services & VTU',
+                    'service_name' => trim(strtoupper($sType) . ' ' . $net . ' ' . $plan),
+                    'reference' => (string)($r['provider_ref'] ?? $r['id']),
+                    'provider_reference' => (string)($r['provider_ref'] ?? ''),
+                    'provider_transaction_id' => (string)($r['provider_ref'] ?? ''),
+                    'status' => (string)($r['status'] ?? 'pending'),
+                    'customer_price' => (float)($r['amount'] ?? 0),
+                    'wholesale_cost' => (float)($r['cost_price'] ?? 0),
+                    'counts_in_pnl' => 1,
+                ] + $prov;
+
+            case 'printing_orders':
+                $u = $resolveUser($r['user_id'] ?? null);
+                $amt = (float)($r['amount_paid'] ?? 0);
+                if ($amt <= 0) {
+                    $amt = (float)($r['total_amount'] ?? 0);
+                }
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['created_at'] ?? ''),
+                    'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
+                    'category' => 'Printing & Documents',
+                    'service_name' => (string)($r['service_title'] ?? $r['category_name'] ?? 'Printing Order'),
+                    'assigned_provider' => 'hambak_manual',
+                    'execution_provider' => 'hambak_manual',
+                    'provider_name' => 'HAMBAK MANUAL',
+                    'execution_method' => 'HAMBAK_MANUAL',
+                    'provider_service_code' => (string)($r['category_key'] ?? 'printing'),
+                    'provider_reference' => (string)($r['order_reference'] ?? ''),
+                    'provider_transaction_id' => (string)($r['id'] ?? ''),
+                    'reference' => (string)($r['order_reference'] ?? $r['id']),
+                    'status' => (string)($r['status'] ?? 'pending'),
+                    'customer_price' => $amt,
+                    'wholesale_cost' => (float)($r['internal_production_cost'] ?? 0),
+                    'counts_in_pnl' => 1,
+                    'metadata' => ['assigned_staff_name' => $r['assigned_staff_name'] ?? null],
+                ];
+
+            case 'kyc_submissions':
+                $u = $resolveUser($r['user_id'] ?? null);
+                $vMethod = strtolower(trim((string)($r['verification_method'] ?? 'manual')));
+                $autoRaw = json_decode((string)($r['automated_verification_result'] ?? ''), true);
+                $autoProv = is_array($autoRaw) ? strtolower(trim((string)($autoRaw['provider'] ?? $autoRaw['provider_id'] ?? ''))) : '';
+                $kProv = $autoProv !== '' ? $autoProv : (str_contains($vMethod, 'auto') ? '2sureverify' : 'hambak_manual');
+                $kMethod = $autoProv !== '' ? 'EXTERNAL_PROVIDER' : (str_contains($vMethod, 'manual') || $vMethod === '' ? 'HAMBAK_MANUAL' : 'INTERNAL_SERVICE');
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['created_at'] ?? ''),
+                    'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
+                    'category' => 'KYC & Identity',
+                    'service_name' => 'KYC ' . strtoupper((string)($r['id_type'] ?? 'Verification')),
+                    'assigned_provider' => $kProv,
+                    'execution_provider' => $kProv,
+                    'provider_name' => $this->resolveProviderDisplayName($kProv, $kMethod, $providerNames),
+                    'execution_method' => $kMethod,
+                    'provider_service_code' => $vMethod !== '' ? $vMethod : 'kyc_review',
+                    'provider_reference' => (string)($r['verification_reference'] ?? ''),
+                    'provider_transaction_id' => (string)($r['payment_reference'] ?? $r['id']),
+                    'reference' => (string)($r['verification_reference'] ?? $r['id']),
+                    'status' => (string)($r['status'] ?? 'pending'),
+                    'customer_price' => 0.00,
+                    'wholesale_cost' => 0.00,
+                    'counts_in_pnl' => 0,
+                    'metadata' => ['reviewer_name' => $r['reviewer_name'] ?? null, 'verification_method' => $vMethod],
+                ];
+
+            case 'payment_records':
+                $u = $resolveUser($r['user_id'] ?? null);
+                $gw = strtolower(trim((string)($r['gateway'] ?? 'paystack'))) ?: 'paystack';
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['paid_at'] ?? $r['created_at'] ?? ''),
+                    'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
+                    'category' => 'Wallet & Payments',
+                    'service_name' => 'Payment (' . strtoupper($gw) . ')',
+                    'assigned_provider' => $gw,
+                    'execution_provider' => $gw,
+                    'provider_name' => $this->resolveProviderDisplayName($gw, 'EXTERNAL_PROVIDER', $providerNames),
+                    'execution_method' => 'EXTERNAL_PROVIDER',
+                    'provider_service_code' => 'payment_gateway/' . $gw,
+                    'provider_reference' => (string)($r['reference'] ?? ''),
+                    'provider_transaction_id' => (string)($r['reference'] ?? $r['id']),
+                    'reference' => (string)($r['reference'] ?? $r['id']),
+                    'status' => (string)($r['status'] ?? 'pending'),
+                    'customer_price' => (float)($r['amount'] ?? 0),
+                    'wholesale_cost' => (float)($r['fee'] ?? 0),
+                    'counts_in_pnl' => 0,
+                    'metadata' => ['amount' => (float)($r['amount'] ?? 0), 'fee' => (float)($r['fee'] ?? 0)],
+                ];
+
+            case 'admin_ops_transactions':
+                $u = $resolveUser($r['user_id'] ?? null);
+                $opsRef = trim((string)($r['reference'] ?? ''));
+                $linkedTable = trim((string)($r['customer_order_table'] ?? ''));
+                $linkedId = trim((string)($r['customer_order_id'] ?? ''));
+                $orderRefs = $dedupContext['order_refs'] ?? [];
+                $batchPrefixes = $dedupContext['batch_prefixes'] ?? [];
+                $isLinkedToOrder = ($linkedTable !== '' && $linkedId !== '')
+                    || ($opsRef !== '' && isset($orderRefs[$opsRef]))
+                    || ($opsRef !== '' && isset($batchPrefixes[$opsRef]));
+                $prov = $this->resolveRecordProvider(
+                    (string)($r['provider_id'] ?? ''),
+                    null,
+                    null,
+                    (string)($r['provider_service_id'] ?? $r['service_key'] ?? ''),
+                    [$opsRef, $r['id'] ?? ''],
+                    $logIndex,
+                    $providerNames,
+                    'internal_service'
+                );
+                $actualCost = (float)($r['actual_provider_cost'] ?? 0);
+                if ($actualCost <= 0) {
+                    $actualCost = (float)($r['provider_cost'] ?? 0);
+                }
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['created_at'] ?? ''),
+                    'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'] === 'customer' ? 'admin' : $u['role'],
+                    'category' => 'Admin Ops Services',
+                    'service_name' => (string)($r['service_name'] ?? $r['service_key'] ?? 'Admin Ops Service'),
+                    'reference' => $opsRef !== '' ? $opsRef : (string)$r['id'],
+                    'provider_reference' => $opsRef,
+                    'provider_transaction_id' => (string)($r['id'] ?? ''),
+                    'status' => (string)($r['status'] ?? 'pending'),
+                    'customer_price' => (float)($r['total_charged'] ?? 0),
+                    'wholesale_cost' => $actualCost,
+                    // Avoid double-counting parent/linked ops rows that already exist in order tables
+                    'counts_in_pnl' => $isLinkedToOrder ? 0 : 1,
+                    'metadata' => [
+                        'execution_context' => $r['execution_context'] ?? 'ADMIN_INTERNAL',
+                        'domain' => $r['domain'] ?? null,
+                        'service_key' => $r['service_key'] ?? null,
+                        'cost_source' => $r['cost_source'] ?? null,
+                        'linked_to_order' => $isLinkedToOrder,
+                    ],
+                ] + $prov;
+
+            case 'wallet_ledger':
+                $u = $resolveUser($r['user_id'] ?? null);
+                $eType = strtoupper((string)($r['entry_type'] ?? 'ENTRY'));
+                $catName = trim((string)($r['category'] ?? 'wallet'));
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['created_at'] ?? ''),
+                    'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
+                    'category' => 'Wallet & Payments',
+                    'service_name' => "Wallet {$eType} - {$catName}",
+                    'assigned_provider' => 'internal_service',
+                    'execution_provider' => 'internal_service',
+                    'provider_name' => 'INTERNAL SERVICE',
+                    'execution_method' => 'INTERNAL_SERVICE',
+                    'provider_service_code' => 'wallet_ledger/' . strtolower($catName),
+                    'provider_reference' => (string)($r['reference'] ?? ''),
+                    'provider_transaction_id' => (string)($r['id'] ?? ''),
+                    'reference' => (string)($r['reference'] ?? $r['id']),
+                    'status' => 'completed',
+                    'customer_price' => (float)($r['amount'] ?? 0),
+                    'wholesale_cost' => 0.00,
+                    'counts_in_pnl' => 0,
+                    'metadata' => [
+                        'entry_type' => $eType,
+                        'amount' => (float)($r['amount'] ?? 0),
+                        'description' => substr((string)($r['description'] ?? ''), 0, 180),
+                    ],
+                ];
+
+            case 'transactions':
+                $txRef = trim((string)($r['reference'] ?? ''));
+                $knownRefs = $dedupContext['wallet_or_order_refs'] ?? [];
+                if ($txRef !== '' && isset($knownRefs[$txRef])) {
+                    return null;
+                }
+                $u = $resolveUser($r['user_id'] ?? null);
+                $gwRaw = strtolower(trim((string)($r['gateway'] ?? 'internal')));
+                $isExtGw = in_array($gwRaw, ['paystack', 'flutterwave'], true);
+                $tProv = $isExtGw ? $gwRaw : 'internal_service';
+                $tMethod = $isExtGw ? 'EXTERNAL_PROVIDER' : 'INTERNAL_SERVICE';
+                $tType = strtoupper(trim((string)($r['type'] ?? 'TX')));
+                $tCat = trim((string)($r['category'] ?? 'wallet'));
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['created_at'] ?? ''),
+                    'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
+                    'category' => 'Wallet & Payments',
+                    'service_name' => "Transaction {$tType} - {$tCat}",
+                    'assigned_provider' => $tProv,
+                    'execution_provider' => $tProv,
+                    'provider_name' => $this->resolveProviderDisplayName($tProv, $tMethod, $providerNames),
+                    'execution_method' => $tMethod,
+                    'provider_service_code' => 'transactions/' . strtolower($tCat),
+                    'provider_reference' => $txRef,
+                    'provider_transaction_id' => (string)($r['id'] ?? ''),
+                    'reference' => $txRef !== '' ? $txRef : (string)$r['id'],
+                    'status' => (string)($r['status'] ?? 'completed'),
+                    'customer_price' => (float)($r['amount'] ?? 0),
+                    'wholesale_cost' => 0.00,
+                    'counts_in_pnl' => 0,
+                    'metadata' => ['description' => substr((string)($r['description'] ?? ''), 0, 180)],
+                ];
+
+            case 'referrals':
+                $u = $resolveUser($r['referrer_user_id'] ?? $r['user_id'] ?? null);
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['created_at'] ?? ''),
+                    'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
+                    'category' => 'Referrals & Growth',
+                    'service_name' => 'Referral Tracking',
+                    'assigned_provider' => 'internal_service',
+                    'execution_provider' => 'internal_service',
+                    'provider_name' => 'INTERNAL SERVICE',
+                    'execution_method' => 'INTERNAL_SERVICE',
+                    'provider_service_code' => 'referral_tracking',
+                    'provider_reference' => (string)($r['source_reference'] ?? $r['referral_code'] ?? ''),
+                    'provider_transaction_id' => (string)($r['id'] ?? ''),
+                    'reference' => (string)($r['source_reference'] ?? $r['referral_code'] ?? $r['id']),
+                    'status' => (string)($r['status'] ?? 'pending'),
+                    'customer_price' => 0.00,
+                    'wholesale_cost' => 0.00,
+                    'counts_in_pnl' => 0,
+                ];
+
+            case 'referral_rewards':
+                $u = $resolveUser($r['referrer_user_id'] ?? $r['user_id'] ?? null);
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['created_at'] ?? ''),
+                    'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
+                    'category' => 'Referrals & Growth',
+                    'service_name' => 'Referral Reward Payout',
+                    'assigned_provider' => 'internal_service',
+                    'execution_provider' => 'internal_service',
+                    'provider_name' => 'INTERNAL SERVICE',
+                    'execution_method' => 'INTERNAL_SERVICE',
+                    'provider_service_code' => 'referral_reward',
+                    'provider_reference' => (string)($r['source_reference'] ?? ''),
+                    'provider_transaction_id' => (string)($r['id'] ?? ''),
+                    'reference' => (string)($r['source_reference'] ?? $r['id']),
+                    'status' => (string)($r['status'] ?? 'pending'),
+                    'customer_price' => 0.00,
+                    'wholesale_cost' => (float)($r['reward_cash'] ?? 0),
+                    'counts_in_pnl' => 1,
+                ];
+
+            case 'academy_payments':
+                $u = $resolveUser($r['user_id'] ?? null);
+                $ch = strtolower(trim((string)($r['channel'] ?? 'internal_service')));
+                $isExt = in_array($ch, ['paystack', 'flutterwave'], true);
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['created_at'] ?? ''),
+                    'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
+                    'category' => 'Academy & Training',
+                    'service_name' => 'Academy Course Payment',
+                    'assigned_provider' => $isExt ? $ch : 'internal_service',
+                    'execution_provider' => $isExt ? $ch : 'internal_service',
+                    'provider_name' => $this->resolveProviderDisplayName($isExt ? $ch : 'internal_service', $isExt ? 'EXTERNAL_PROVIDER' : 'INTERNAL_SERVICE', $providerNames),
+                    'execution_method' => $isExt ? 'EXTERNAL_PROVIDER' : 'INTERNAL_SERVICE',
+                    'provider_service_code' => 'academy_payment/' . $ch,
+                    'provider_reference' => (string)($r['gateway_reference'] ?? $r['payment_ref'] ?? ''),
+                    'provider_transaction_id' => (string)($r['receipt_no'] ?? $r['id']),
+                    'reference' => (string)($r['payment_ref'] ?? $r['id']),
+                    'status' => (string)($r['status'] ?? 'pending'),
+                    'customer_price' => (float)($r['amount'] ?? 0),
+                    'wholesale_cost' => 0.00,
+                    'counts_in_pnl' => 1,
+                ];
+
+            case 'neco_batch_payments':
+                $u = $resolveUser($r['user_id'] ?? null);
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['created_at'] ?? ''),
+                    'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
+                    'category' => 'NECO & Exams',
+                    'service_name' => 'NECO NCEE Batch Payment',
+                    'assigned_provider' => 'neco_portal',
+                    'execution_provider' => 'neco_portal',
+                    'provider_name' => 'NECO Portal',
+                    'execution_method' => 'EXTERNAL_PROVIDER',
+                    'provider_service_code' => 'neco/' . (string)($r['registration_type'] ?? 'batch'),
+                    'provider_reference' => (string)($r['payment_reference'] ?? ''),
+                    'provider_transaction_id' => (string)($r['transaction_id'] ?? $r['id']),
+                    'reference' => (string)($r['payment_reference'] ?? $r['id']),
+                    'status' => (string)($r['status'] ?? 'pending'),
+                    'customer_price' => (float)($r['total_amount'] ?? 0),
+                    'wholesale_cost' => (float)($r['portal_cost_total'] ?? 0) + (float)($r['internal_cost_total'] ?? 0),
+                    'counts_in_pnl' => 1,
+                ];
+
+            case 'accounting_physical_sales':
+                $u = $resolveUser($r['attendant_user_id'] ?? null);
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['occurred_at'] ?? $r['created_at'] ?? ''),
+                    'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
+                    'category' => 'Physical Counter POS',
+                    'service_name' => (string)($r['service_name'] ?? $r['service_category'] ?? 'Counter Sale'),
+                    'assigned_provider' => 'hambak_manual',
+                    'execution_provider' => 'hambak_manual',
+                    'provider_name' => 'HAMBAK MANUAL',
+                    'execution_method' => 'HAMBAK_MANUAL',
+                    'provider_service_code' => 'pos_counter/' . strtolower((string)($r['payment_mode'] ?? 'cash')),
+                    'provider_reference' => (string)($r['pos_rrn'] ?? $r['bank_reference'] ?? $r['receipt_number'] ?? ''),
+                    'provider_transaction_id' => (string)($r['receipt_number'] ?? $r['id']),
+                    'reference' => (string)($r['receipt_number'] ?? $r['id']),
+                    'status' => (string)($r['status'] ?? 'completed'),
+                    'customer_price' => (float)($r['net_amount'] ?? 0),
+                    'wholesale_cost' => (float)($r['direct_cost'] ?? 0),
+                    'counts_in_pnl' => 1,
+                ];
+
+            case 'ProductOrder':
+                $u = $resolveUser($r['userId'] ?? null);
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['createdAt'] ?? ''),
+                    'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
+                    'category' => 'Hardware Store',
+                    'service_name' => 'Hardware Store Order',
+                    'assigned_provider' => 'internal_service',
+                    'execution_provider' => 'internal_service',
+                    'provider_name' => 'INTERNAL SERVICE',
+                    'execution_method' => 'INTERNAL_SERVICE',
+                    'provider_service_code' => 'hardware_store/' . strtolower((string)($r['paymentMethod'] ?? 'order')),
+                    'provider_reference' => (string)($r['orderNumber'] ?? ''),
+                    'provider_transaction_id' => (string)($r['id'] ?? ''),
+                    'reference' => (string)($r['orderNumber'] ?? $r['id']),
+                    'status' => (string)($r['paymentStatus'] ?? $r['fulfillmentStatus'] ?? 'pending'),
+                    'customer_price' => round(((float)($r['totalAmountKobo'] ?? 0)) / 100, 2),
+                    'wholesale_cost' => 0.00,
+                    'counts_in_pnl' => 1,
+                ];
+
+            case 'PaymentTransaction':
+                $gw = strtolower(trim((string)($r['gateway'] ?? 'paystack'))) ?: 'paystack';
+                return [
+                    'source_table' => $table,
+                    'source_id' => (string)$r['id'],
+                    'occurred_at' => (string)($r['createdAt'] ?? ''),
+                    'user_id' => null, 'user_name' => 'Store Checkout', 'user_email' => null, 'user_role' => 'customer',
+                    'category' => 'Wallet & Payments',
+                    'service_name' => 'Store Payment (' . strtoupper($gw) . ')',
+                    'assigned_provider' => $gw,
+                    'execution_provider' => $gw,
+                    'provider_name' => $this->resolveProviderDisplayName($gw, 'EXTERNAL_PROVIDER', $providerNames),
+                    'execution_method' => 'EXTERNAL_PROVIDER',
+                    'provider_service_code' => 'store_checkout/' . $gw,
+                    'provider_reference' => (string)($r['gatewayReference'] ?? ''),
+                    'provider_transaction_id' => (string)($r['orderId'] ?? $r['id']),
+                    'reference' => (string)($r['gatewayReference'] ?? $r['orderId'] ?? $r['id']),
+                    'status' => (string)($r['status'] ?? 'pending'),
+                    'customer_price' => round(((float)($r['amountKobo'] ?? 0)) / 100, 2),
+                    'wholesale_cost' => 0.00,
+                    'counts_in_pnl' => 0,
+                    'metadata' => ['amount' => round(((float)($r['amountKobo'] ?? 0)) / 100, 2)],
+                ];
+        }
+        return null;
+    }
+
+    private function buildEventFromFootprint(array $r, array $users, array $providerNames): ?array
+    {
+        $catRaw = strtolower(trim((string)($r['category'] ?? 'service')));
+        $action = trim((string)($r['action'] ?? 'ACTION'));
+        $stype = trim((string)($r['service_type'] ?? ''));
+        $provRaw = strtolower(trim((string)($r['provider'] ?? '')));
+        $ref = trim((string)($r['reference'] ?? ''));
+        if (!in_array($catRaw, ['service', 'wallet'], true) && $provRaw === '' && $stype === '') {
+            return null;
+        }
+        $uid = trim((string)($r['user_id'] ?? ''));
+        $uName = trim((string)($r['user_name'] ?? ''));
+        $uEmail = trim((string)($r['user_email'] ?? ''));
+        $uRole = 'customer';
+        if ($uid !== '' && isset($users[$uid])) {
+            $uName = $uName !== '' ? $uName : $users[$uid]['name'];
+            $uEmail = $uEmail !== '' ? $uEmail : $users[$uid]['email'];
+            $uRole = $users[$uid]['role'];
+        }
+        if ($uName === '') {
+            $uName = $uEmail !== '' ? $uEmail : ($uid !== '' ? $uid : 'Customer / System');
+        }
+        $provKey = $provRaw !== '' ? $provRaw : 'internal_service';
+        $method = $this->inferExecutionMethod($provKey, null);
+        $svcLabel = ucwords(strtolower(str_replace('_', ' ', $action !== '' ? $action : ($stype !== '' ? $stype : 'Customer Action'))));
+        if ($stype !== '' && stripos($svcLabel, str_replace('_', ' ', $stype)) === false) {
+            $svcLabel .= ' (' . $stype . ')';
+        }
+        $catLabel = $catRaw === 'wallet'
+            ? 'Wallet & Payments'
+            : (str_contains(strtolower($stype . ' ' . $action), 'bvn')
+                ? 'BVN Services'
+                : (str_contains(strtolower($stype . ' ' . $action), 'nin')
+                    ? 'NIN Services'
+                    : (in_array(strtolower($stype), ['data', 'airtime', 'cable', 'electricity', 'airtime_pin', 'data_pin', 'exam'], true)
+                        ? 'Digital Services & VTU'
+                        : 'Customer Actions')));
+        return [
+            'source_table' => 'activity_footprints',
+            'source_id' => (string)($r['id'] ?? Security::generateUuid()),
+            'occurred_at' => (string)($r['created_at'] ?? ''),
+            'user_id' => $uid !== '' ? $uid : null,
+            'user_name' => $uName,
+            'user_email' => $uEmail !== '' ? $uEmail : null,
+            'user_role' => $uRole,
+            'category' => $catLabel,
+            'service_name' => substr($svcLabel, 0, 190),
+            'assigned_provider' => $provKey,
+            'execution_provider' => $provKey,
+            'provider_name' => $this->resolveProviderDisplayName($provKey, $method, $providerNames),
+            'execution_method' => $method,
+            'provider_service_code' => $stype !== '' ? $stype : strtolower($action),
+            'provider_reference' => $ref,
+            'provider_transaction_id' => (string)($r['id'] ?? ''),
+            'reference' => $ref !== '' ? $ref : (string)($r['id'] ?? ''),
+            'status' => (string)($r['status'] ?? 'pending'),
+            'customer_price' => (float)($r['amount'] ?? 0),
+            'wholesale_cost' => 0.00,
+            'counts_in_pnl' => 0,
+            'metadata' => [
+                'action' => $action,
+                'footprint_category' => $catRaw,
+                'error_message' => !empty($r['error_message']) ? substr((string)$r['error_message'], 0, 240) : null,
+            ],
+        ];
+    }
+
     /**
      * Idempotently sync every service transaction across all HAMBAK platform modules
-     * WITH exact provider identification from records and `provider_logs`.
+     * WITH exact provider identification from records, routing snapshots, and `provider_logs`.
      */
     public function syncFromSourceTables(?string $targetMonth = null, bool $forceIncludeCleared = false): array
     {
@@ -894,6 +1685,7 @@ class GlobalServiceActivityService
 
         $monthFilter = ($targetMonth !== null && preg_match('/^\d{4}-\d{2}$/', $targetMonth) === 1) ? $targetMonth : null;
 
+        // Ordered so authoritative order/payment tables run before deduplicated audit/footprint/API logs
         $sources = [
             'verification_records',
             'modification_requests',
@@ -902,7 +1694,9 @@ class GlobalServiceActivityService
             'printing_orders',
             'kyc_submissions',
             'payment_records',
+            'admin_ops_transactions',
             'wallet_ledger',
+            'transactions',
             'referrals',
             'referral_rewards',
             'academy_payments',
@@ -912,20 +1706,42 @@ class GlobalServiceActivityService
             'PaymentTransaction',
         ];
 
-        $resolveUser = function (?string $uid) use ($users): array {
-            $id = trim((string)$uid);
-            if ($id !== '' && isset($users[$id])) {
-                return ['id' => $id, 'name' => $users[$id]['name'], 'email' => $users[$id]['email'], 'role' => $users[$id]['role']];
+        $orderRefs = [];
+        $batchPrefixes = [];
+        $walletOrOrderRefs = [];
+        $allCoveredRefs = [];
+
+        $trackRef = function (string $ref, bool $isOrder) use (&$orderRefs, &$batchPrefixes, &$walletOrOrderRefs, &$allCoveredRefs): void {
+            $r = trim($ref);
+            if ($r === '') {
+                return;
             }
-            return ['id' => $id !== '' ? $id : null, 'name' => $id !== '' ? $id : 'System / Guest', 'email' => null, 'role' => 'customer'];
+            $base = $this->normalizeProviderRef($r);
+            $allCoveredRefs[$r] = true;
+            if ($base !== '') {
+                $allCoveredRefs[$base] = true;
+            }
+            $walletOrOrderRefs[$r] = true;
+            if ($isOrder) {
+                $orderRefs[$r] = true;
+                if ($base !== '') {
+                    $orderRefs[$base] = true;
+                }
+                if (preg_match('/^(.+)_\d{2,4}$/', $r, $m)) {
+                    $batchPrefixes[$m[1]] = true;
+                }
+            }
         };
 
-        $ingest = function (array $ev) use (&$stats, $clearedMonths): void {
+        $ingest = function (array $ev) use (&$stats, $clearedMonths, $trackRef): void {
             $ok = $this->upsertLog($ev, $clearedMonths);
             $st = (string)$ev['source_table'];
             if (!isset($stats['sources'][$st])) {
                 $stats['sources'][$st] = 0;
             }
+            $isOrderTable = in_array($st, ['verification_records', 'modification_requests', 'enrolment_orders', 'telecom_orders', 'printing_orders', 'neco_batch_payments', 'academy_payments', 'accounting_physical_sales', 'ProductOrder'], true);
+            $trackRef((string)($ev['reference'] ?? ''), $isOrderTable);
+            $trackRef((string)($ev['provider_reference'] ?? ''), $isOrderTable);
             if ($ok) {
                 $stats['synced']++;
                 $stats['sources'][$st]++;
@@ -952,427 +1768,188 @@ class GlobalServiceActivityService
                 $rows = $this->db->fetchAll("SELECT * FROM `{$table}`{$where}", $params);
 
                 foreach ($rows as $r) {
-                    switch ($table) {
-                        case 'verification_records':
-                            $u = $resolveUser($r['user_id'] ?? null);
-                            $sKey = (string)($r['service_key'] ?? $r['type'] ?? 'verification');
-                            $cat = str_starts_with(strtolower($sKey), 'bvn') ? 'BVN Services' : 'NIN Services';
-                            $prov = $this->resolveRecordProvider(
-                                (string)($r['provider'] ?? ''),
-                                $r['fulfilment_mode'] ?? null,
-                                $r['routing_snapshot'] ?? null,
-                                $sKey,
-                                [$r['provider_reference'] ?? '', $r['reference'] ?? '', $r['provider_tracking_id'] ?? ''],
-                                $logIndex,
-                                $providerNames
-                            );
-                            $ingest([
-                                'source_table' => $table,
-                                'source_id' => (string)$r['id'],
-                                'occurred_at' => (string)($r['created_at'] ?? ''),
-                                'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
-                                'category' => $cat,
-                                'service_name' => $sKey,
-                                'reference' => (string)($r['reference'] ?? $r['id']),
-                                'provider_reference' => (string)($r['provider_reference'] ?? ''),
-                                'provider_transaction_id' => (string)($r['provider_transaction_id'] ?? $r['provider_tracking_id'] ?? ''),
-                                'status' => (string)($r['status'] ?? 'pending'),
-                                'customer_price' => (float)($r['cost'] ?? 0),
-                                'wholesale_cost' => (float)($r['provider_cost'] ?? 0),
-                                'counts_in_pnl' => 1,
-                                'metadata' => [
-                                    'type' => $r['type'] ?? null,
-                                    'slip_type' => $r['slip_type'] ?? null,
-                                    'result_source' => $r['result_source'] ?? null,
-                                    'fulfilment_mode' => $r['fulfilment_mode'] ?? null,
-                                ],
-                            ] + $prov);
-                            break;
-
-                        case 'modification_requests':
-                            $u = $resolveUser($r['user_id'] ?? null);
-                            $idType = strtoupper(trim((string)($r['identity_type'] ?? 'NIN')));
-                            $prov = $this->resolveRecordProvider(
-                                (string)($r['provider_id'] ?? 'hambak_manual'),
-                                $r['fulfilment_mode'] ?? null,
-                                $r['routing_snapshot'] ?? null,
-                                (string)($r['endpoint'] ?? $r['service_key'] ?? ''),
-                                [$r['provider_reference'] ?? '', $r['request_number'] ?? '', $r['provider_tracking_id'] ?? ''],
-                                $logIndex,
-                                $providerNames
-                            );
-                            $ingest([
-                                'source_table' => $table,
-                                'source_id' => (string)$r['id'],
-                                'occurred_at' => (string)($r['created_at'] ?? ''),
-                                'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
-                                'category' => $idType === 'BVN' ? 'BVN Services' : 'NIN Services',
-                                'service_name' => (string)($r['service_name'] ?? $r['service_key'] ?? 'Modification / Clearance'),
-                                'reference' => (string)($r['request_number'] ?? $r['id']),
-                                'provider_reference' => (string)($r['provider_reference'] ?? ''),
-                                'provider_transaction_id' => (string)($r['provider_transaction_id'] ?? $r['provider_tracking_id'] ?? ''),
-                                'status' => (string)($r['status'] ?? 'pending'),
-                                'customer_price' => (float)($r['customer_price'] ?? 0),
-                                'wholesale_cost' => (float)($r['provider_cost'] ?? 0),
-                                'counts_in_pnl' => 1,
-                                'metadata' => [
-                                    'service_key' => $r['service_key'] ?? null,
-                                    'endpoint' => $r['endpoint'] ?? null,
-                                    'fulfilment_mode' => $r['fulfilment_mode'] ?? null,
-                                    'assigned_staff_name' => $r['assigned_staff_name'] ?? null,
-                                ],
-                            ] + $prov);
-                            break;
-
-                        case 'enrolment_orders':
-                            $u = $resolveUser($r['user_id'] ?? null);
-                            $prov = $this->resolveRecordProvider(
-                                (string)($r['provider_id'] ?? 'hambak_manual'),
-                                $r['fulfilment_mode'] ?? null,
-                                $r['routing_snapshot'] ?? null,
-                                (string)($r['endpoint'] ?? $r['service_key'] ?? ''),
-                                [$r['provider_reference'] ?? '', $r['order_number'] ?? '', $r['provider_tracking_id'] ?? ''],
-                                $logIndex,
-                                $providerNames
-                            );
-                            $ingest([
-                                'source_table' => $table,
-                                'source_id' => (string)$r['id'],
-                                'occurred_at' => (string)($r['created_at'] ?? ''),
-                                'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
-                                'category' => 'Enrolment Services',
-                                'service_name' => (string)($r['service_name'] ?? $r['service_key'] ?? 'Enrolment'),
-                                'reference' => (string)($r['order_number'] ?? $r['id']),
-                                'provider_reference' => (string)($r['provider_reference'] ?? ''),
-                                'provider_transaction_id' => (string)($r['provider_transaction_id'] ?? $r['provider_tracking_id'] ?? ''),
-                                'status' => (string)($r['status'] ?? 'pending'),
-                                'customer_price' => (float)($r['customer_price'] ?? 0),
-                                'wholesale_cost' => (float)($r['provider_cost'] ?? 0),
-                                'counts_in_pnl' => 1,
-                            ] + $prov);
-                            break;
-
-                        case 'telecom_orders':
-                            $u = $resolveUser($r['user_id'] ?? null);
-                            $sType = trim((string)($r['service_type'] ?? 'VTU'));
-                            $net = trim((string)($r['network'] ?? ''));
-                            $plan = trim((string)($r['plan'] ?? ''));
-                            $prov = $this->resolveRecordProvider(
-                                (string)($r['provider_id'] ?? 'ulamadata'),
-                                null,
-                                null,
-                                strtolower($sType . ($net !== '' ? "/{$net}" : '')),
-                                [$r['provider_ref'] ?? '', $r['id'] ?? ''],
-                                $logIndex,
-                                $providerNames
-                            );
-                            $ingest([
-                                'source_table' => $table,
-                                'source_id' => (string)$r['id'],
-                                'occurred_at' => (string)($r['created_at'] ?? ''),
-                                'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
-                                'category' => 'Digital Services & VTU',
-                                'service_name' => trim(strtoupper($sType) . ' ' . $net . ' ' . $plan),
-                                'reference' => (string)($r['provider_ref'] ?? $r['id']),
-                                'provider_reference' => (string)($r['provider_ref'] ?? ''),
-                                'provider_transaction_id' => (string)($r['provider_ref'] ?? ''),
-                                'status' => (string)($r['status'] ?? 'pending'),
-                                'customer_price' => (float)($r['amount'] ?? 0),
-                                'wholesale_cost' => (float)($r['cost_price'] ?? 0),
-                                'counts_in_pnl' => 1,
-                            ] + $prov);
-                            break;
-
-                        case 'printing_orders':
-                            $u = $resolveUser($r['user_id'] ?? null);
-                            $amt = (float)($r['amount_paid'] ?? 0);
-                            if ($amt <= 0) {
-                                $amt = (float)($r['total_amount'] ?? 0);
-                            }
-                            $ingest([
-                                'source_table' => $table,
-                                'source_id' => (string)$r['id'],
-                                'occurred_at' => (string)($r['created_at'] ?? ''),
-                                'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
-                                'category' => 'Printing & Documents',
-                                'service_name' => (string)($r['service_title'] ?? $r['category_name'] ?? 'Printing Order'),
-                                'assigned_provider' => 'hambak_manual',
-                                'execution_provider' => 'hambak_manual',
-                                'provider_name' => 'HAMBAK MANUAL',
-                                'execution_method' => 'HAMBAK_MANUAL',
-                                'provider_service_code' => (string)($r['category_key'] ?? 'printing'),
-                                'provider_reference' => (string)($r['order_reference'] ?? ''),
-                                'provider_transaction_id' => (string)($r['id'] ?? ''),
-                                'reference' => (string)($r['order_reference'] ?? $r['id']),
-                                'status' => (string)($r['status'] ?? 'pending'),
-                                'customer_price' => $amt,
-                                'wholesale_cost' => (float)($r['internal_production_cost'] ?? 0),
-                                'counts_in_pnl' => 1,
-                                'metadata' => ['assigned_staff_name' => $r['assigned_staff_name'] ?? null],
-                            ]);
-                            break;
-
-                        case 'kyc_submissions':
-                            $u = $resolveUser($r['user_id'] ?? null);
-                            $vMethod = strtolower(trim((string)($r['verification_method'] ?? 'manual')));
-                            $autoRaw = json_decode((string)($r['automated_verification_result'] ?? ''), true);
-                            $autoProv = is_array($autoRaw) ? strtolower(trim((string)($autoRaw['provider'] ?? $autoRaw['provider_id'] ?? ''))) : '';
-                            $kProv = $autoProv !== '' ? $autoProv : (str_contains($vMethod, 'auto') ? '2sureverify' : 'hambak_manual');
-                            $kMethod = $autoProv !== '' ? 'EXTERNAL_PROVIDER' : (str_contains($vMethod, 'manual') || $vMethod === '' ? 'HAMBAK_MANUAL' : 'INTERNAL_SERVICE');
-                            $ingest([
-                                'source_table' => $table,
-                                'source_id' => (string)$r['id'],
-                                'occurred_at' => (string)($r['created_at'] ?? ''),
-                                'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
-                                'category' => 'KYC & Identity',
-                                'service_name' => 'KYC ' . strtoupper((string)($r['id_type'] ?? 'Verification')),
-                                'assigned_provider' => $kProv,
-                                'execution_provider' => $kProv,
-                                'provider_name' => $this->resolveProviderDisplayName($kProv, $kMethod, $providerNames),
-                                'execution_method' => $kMethod,
-                                'provider_service_code' => $vMethod !== '' ? $vMethod : 'kyc_review',
-                                'provider_reference' => (string)($r['verification_reference'] ?? ''),
-                                'provider_transaction_id' => (string)($r['payment_reference'] ?? $r['id']),
-                                'reference' => (string)($r['verification_reference'] ?? $r['id']),
-                                'status' => (string)($r['status'] ?? 'pending'),
-                                'customer_price' => 0.00,
-                                'wholesale_cost' => 0.00,
-                                'counts_in_pnl' => 0,
-                                'metadata' => ['reviewer_name' => $r['reviewer_name'] ?? null, 'verification_method' => $vMethod],
-                            ]);
-                            break;
-
-                        case 'payment_records':
-                            $u = $resolveUser($r['user_id'] ?? null);
-                            $gw = strtolower(trim((string)($r['gateway'] ?? 'paystack'))) ?: 'paystack';
-                            $ingest([
-                                'source_table' => $table,
-                                'source_id' => (string)$r['id'],
-                                'occurred_at' => (string)($r['paid_at'] ?? $r['created_at'] ?? ''),
-                                'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
-                                'category' => 'Wallet & Payments',
-                                'service_name' => 'Payment (' . strtoupper($gw) . ')',
-                                'assigned_provider' => $gw,
-                                'execution_provider' => $gw,
-                                'provider_name' => $this->resolveProviderDisplayName($gw, 'EXTERNAL_PROVIDER', $providerNames),
-                                'execution_method' => 'EXTERNAL_PROVIDER',
-                                'provider_service_code' => 'payment_gateway/' . $gw,
-                                'provider_reference' => (string)($r['reference'] ?? ''),
-                                'provider_transaction_id' => (string)($r['reference'] ?? $r['id']),
-                                'reference' => (string)($r['reference'] ?? $r['id']),
-                                'status' => (string)($r['status'] ?? 'pending'),
-                                'customer_price' => (float)($r['amount'] ?? 0),
-                                'wholesale_cost' => (float)($r['fee'] ?? 0),
-                                'counts_in_pnl' => 0,
-                                'metadata' => ['amount' => (float)($r['amount'] ?? 0), 'fee' => (float)($r['fee'] ?? 0)],
-                            ]);
-                            break;
-
-                        case 'wallet_ledger':
-                            $u = $resolveUser($r['user_id'] ?? null);
-                            $eType = strtoupper((string)($r['entry_type'] ?? 'ENTRY'));
-                            $catName = trim((string)($r['category'] ?? 'wallet'));
-                            $ingest([
-                                'source_table' => $table,
-                                'source_id' => (string)$r['id'],
-                                'occurred_at' => (string)($r['created_at'] ?? ''),
-                                'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
-                                'category' => 'Wallet & Payments',
-                                'service_name' => "Wallet {$eType} - {$catName}",
-                                'assigned_provider' => 'internal_service',
-                                'execution_provider' => 'internal_service',
-                                'provider_name' => 'INTERNAL SERVICE',
-                                'execution_method' => 'INTERNAL_SERVICE',
-                                'provider_service_code' => 'wallet_ledger/' . strtolower($catName),
-                                'provider_reference' => (string)($r['reference'] ?? ''),
-                                'provider_transaction_id' => (string)($r['id'] ?? ''),
-                                'reference' => (string)($r['reference'] ?? $r['id']),
-                                'status' => 'completed',
-                                'customer_price' => (float)($r['amount'] ?? 0),
-                                'wholesale_cost' => 0.00,
-                                'counts_in_pnl' => 0,
-                                'metadata' => [
-                                    'entry_type' => $eType,
-                                    'amount' => (float)($r['amount'] ?? 0),
-                                    'description' => substr((string)($r['description'] ?? ''), 0, 180),
-                                ],
-                            ]);
-                            break;
-
-                        case 'referrals':
-                            $u = $resolveUser($r['referrer_user_id'] ?? $r['user_id'] ?? null);
-                            $ingest([
-                                'source_table' => $table,
-                                'source_id' => (string)$r['id'],
-                                'occurred_at' => (string)($r['created_at'] ?? ''),
-                                'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
-                                'category' => 'Referrals & Growth',
-                                'service_name' => 'Referral Tracking',
-                                'assigned_provider' => 'internal_service',
-                                'execution_provider' => 'internal_service',
-                                'provider_name' => 'INTERNAL SERVICE',
-                                'execution_method' => 'INTERNAL_SERVICE',
-                                'provider_service_code' => 'referral_tracking',
-                                'provider_reference' => (string)($r['source_reference'] ?? $r['referral_code'] ?? ''),
-                                'provider_transaction_id' => (string)($r['id'] ?? ''),
-                                'reference' => (string)($r['source_reference'] ?? $r['referral_code'] ?? $r['id']),
-                                'status' => (string)($r['status'] ?? 'pending'),
-                                'customer_price' => 0.00,
-                                'wholesale_cost' => 0.00,
-                                'counts_in_pnl' => 0,
-                            ]);
-                            break;
-
-                        case 'referral_rewards':
-                            $u = $resolveUser($r['referrer_user_id'] ?? $r['user_id'] ?? null);
-                            $ingest([
-                                'source_table' => $table,
-                                'source_id' => (string)$r['id'],
-                                'occurred_at' => (string)($r['created_at'] ?? ''),
-                                'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
-                                'category' => 'Referrals & Growth',
-                                'service_name' => 'Referral Reward Payout',
-                                'assigned_provider' => 'internal_service',
-                                'execution_provider' => 'internal_service',
-                                'provider_name' => 'INTERNAL SERVICE',
-                                'execution_method' => 'INTERNAL_SERVICE',
-                                'provider_service_code' => 'referral_reward',
-                                'provider_reference' => (string)($r['source_reference'] ?? ''),
-                                'provider_transaction_id' => (string)($r['id'] ?? ''),
-                                'reference' => (string)($r['source_reference'] ?? $r['id']),
-                                'status' => (string)($r['status'] ?? 'pending'),
-                                'customer_price' => 0.00,
-                                'wholesale_cost' => (float)($r['reward_cash'] ?? 0),
-                                'counts_in_pnl' => 1,
-                            ]);
-                            break;
-
-                        case 'academy_payments':
-                            $u = $resolveUser($r['user_id'] ?? null);
-                            $ch = strtolower(trim((string)($r['channel'] ?? 'internal_service')));
-                            $isExt = in_array($ch, ['paystack', 'flutterwave'], true);
-                            $ingest([
-                                'source_table' => $table,
-                                'source_id' => (string)$r['id'],
-                                'occurred_at' => (string)($r['created_at'] ?? ''),
-                                'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
-                                'category' => 'Academy & Training',
-                                'service_name' => 'Academy Course Payment',
-                                'assigned_provider' => $isExt ? $ch : 'internal_service',
-                                'execution_provider' => $isExt ? $ch : 'internal_service',
-                                'provider_name' => $this->resolveProviderDisplayName($isExt ? $ch : 'internal_service', $isExt ? 'EXTERNAL_PROVIDER' : 'INTERNAL_SERVICE', $providerNames),
-                                'execution_method' => $isExt ? 'EXTERNAL_PROVIDER' : 'INTERNAL_SERVICE',
-                                'provider_service_code' => 'academy_payment/' . $ch,
-                                'provider_reference' => (string)($r['gateway_reference'] ?? $r['payment_ref'] ?? ''),
-                                'provider_transaction_id' => (string)($r['receipt_no'] ?? $r['id']),
-                                'reference' => (string)($r['payment_ref'] ?? $r['id']),
-                                'status' => (string)($r['status'] ?? 'pending'),
-                                'customer_price' => (float)($r['amount'] ?? 0),
-                                'wholesale_cost' => 0.00,
-                                'counts_in_pnl' => 1,
-                            ]);
-                            break;
-
-                        case 'neco_batch_payments':
-                            $u = $resolveUser($r['user_id'] ?? null);
-                            $ingest([
-                                'source_table' => $table,
-                                'source_id' => (string)$r['id'],
-                                'occurred_at' => (string)($r['created_at'] ?? ''),
-                                'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
-                                'category' => 'NECO & Exams',
-                                'service_name' => 'NECO NCEE Batch Payment',
-                                'assigned_provider' => 'neco_portal',
-                                'execution_provider' => 'neco_portal',
-                                'provider_name' => 'NECO Portal',
-                                'execution_method' => 'EXTERNAL_PROVIDER',
-                                'provider_service_code' => 'neco/' . (string)($r['registration_type'] ?? 'batch'),
-                                'provider_reference' => (string)($r['payment_reference'] ?? ''),
-                                'provider_transaction_id' => (string)($r['transaction_id'] ?? $r['id']),
-                                'reference' => (string)($r['payment_reference'] ?? $r['id']),
-                                'status' => (string)($r['status'] ?? 'pending'),
-                                'customer_price' => (float)($r['total_amount'] ?? 0),
-                                'wholesale_cost' => (float)($r['portal_cost_total'] ?? 0) + (float)($r['internal_cost_total'] ?? 0),
-                                'counts_in_pnl' => 1,
-                            ]);
-                            break;
-
-                        case 'accounting_physical_sales':
-                            $u = $resolveUser($r['attendant_user_id'] ?? null);
-                            $ingest([
-                                'source_table' => $table,
-                                'source_id' => (string)$r['id'],
-                                'occurred_at' => (string)($r['occurred_at'] ?? $r['created_at'] ?? ''),
-                                'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
-                                'category' => 'Physical Counter POS',
-                                'service_name' => (string)($r['service_name'] ?? $r['service_category'] ?? 'Counter Sale'),
-                                'assigned_provider' => 'hambak_manual',
-                                'execution_provider' => 'hambak_manual',
-                                'provider_name' => 'HAMBAK MANUAL',
-                                'execution_method' => 'HAMBAK_MANUAL',
-                                'provider_service_code' => 'pos_counter/' . strtolower((string)($r['payment_mode'] ?? 'cash')),
-                                'provider_reference' => (string)($r['pos_rrn'] ?? $r['bank_reference'] ?? $r['receipt_number'] ?? ''),
-                                'provider_transaction_id' => (string)($r['receipt_number'] ?? $r['id']),
-                                'reference' => (string)($r['receipt_number'] ?? $r['id']),
-                                'status' => (string)($r['status'] ?? 'completed'),
-                                'customer_price' => (float)($r['net_amount'] ?? 0),
-                                'wholesale_cost' => (float)($r['direct_cost'] ?? 0),
-                                'counts_in_pnl' => 1,
-                            ]);
-                            break;
-
-                        case 'ProductOrder':
-                            $u = $resolveUser($r['userId'] ?? null);
-                            $ingest([
-                                'source_table' => $table,
-                                'source_id' => (string)$r['id'],
-                                'occurred_at' => (string)($r['createdAt'] ?? ''),
-                                'user_id' => $u['id'], 'user_name' => $u['name'], 'user_email' => $u['email'], 'user_role' => $u['role'],
-                                'category' => 'Hardware Store',
-                                'service_name' => 'Hardware Store Order',
-                                'assigned_provider' => 'internal_service',
-                                'execution_provider' => 'internal_service',
-                                'provider_name' => 'INTERNAL SERVICE',
-                                'execution_method' => 'INTERNAL_SERVICE',
-                                'provider_service_code' => 'hardware_store/' . strtolower((string)($r['paymentMethod'] ?? 'order')),
-                                'provider_reference' => (string)($r['orderNumber'] ?? ''),
-                                'provider_transaction_id' => (string)($r['id'] ?? ''),
-                                'reference' => (string)($r['orderNumber'] ?? $r['id']),
-                                'status' => (string)($r['paymentStatus'] ?? $r['fulfillmentStatus'] ?? 'pending'),
-                                'customer_price' => round(((float)($r['totalAmountKobo'] ?? 0)) / 100, 2),
-                                'wholesale_cost' => 0.00,
-                                'counts_in_pnl' => 1,
-                            ]);
-                            break;
-
-                        case 'PaymentTransaction':
-                            $gw = strtolower(trim((string)($r['gateway'] ?? 'paystack'))) ?: 'paystack';
-                            $ingest([
-                                'source_table' => $table,
-                                'source_id' => (string)$r['id'],
-                                'occurred_at' => (string)($r['createdAt'] ?? ''),
-                                'user_id' => null, 'user_name' => 'Store Checkout', 'user_email' => null, 'user_role' => 'customer',
-                                'category' => 'Wallet & Payments',
-                                'service_name' => 'Store Payment (' . strtoupper($gw) . ')',
-                                'assigned_provider' => $gw,
-                                'execution_provider' => $gw,
-                                'provider_name' => $this->resolveProviderDisplayName($gw, 'EXTERNAL_PROVIDER', $providerNames),
-                                'execution_method' => 'EXTERNAL_PROVIDER',
-                                'provider_service_code' => 'store_checkout/' . $gw,
-                                'provider_reference' => (string)($r['gatewayReference'] ?? ''),
-                                'provider_transaction_id' => (string)($r['orderId'] ?? $r['id']),
-                                'reference' => (string)($r['gatewayReference'] ?? $r['orderId'] ?? $r['id']),
-                                'status' => (string)($r['status'] ?? 'pending'),
-                                'customer_price' => round(((float)($r['amountKobo'] ?? 0)) / 100, 2),
-                                'wholesale_cost' => 0.00,
-                                'counts_in_pnl' => 0,
-                                'metadata' => ['amount' => round(((float)($r['amountKobo'] ?? 0)) / 100, 2)],
-                            ]);
-                            break;
+                    $ev = $this->buildEventFromSourceRow($table, $r, $users, $providerNames, $logIndex, [
+                        'order_refs' => $orderRefs,
+                        'batch_prefixes' => $batchPrefixes,
+                        'wallet_or_order_refs' => $walletOrOrderRefs,
+                    ]);
+                    if ($ev !== null) {
+                        $ingest($ev);
+                    }
+                    // Also track payment_reference from modification_requests / enrolment_orders for admin_ops batch dedup
+                    if (!empty($r['payment_reference'])) {
+                        $trackRef((string)$r['payment_reference'], in_array($table, ['modification_requests', 'enrolment_orders'], true));
                     }
                 }
             } catch (Throwable $e) {
                 error_log("[GlobalServiceActivityService::sync] {$table}: " . $e->getMessage());
+            }
+        }
+
+        // Remove superseded provisional footprint/API/routing rows whose reference is now covered by authoritative tables
+        try {
+            $provRows = $this->db->fetchAll(
+                'SELECT id, reference, provider_reference FROM global_service_activity_logs
+                 WHERE source_table IN ("activity_footprints", "provider_logs", "provider_routing_decisions")'
+            );
+            foreach ($provRows as $pr) {
+                $r1 = trim((string)($pr['reference'] ?? ''));
+                $r2 = trim((string)($pr['provider_reference'] ?? ''));
+                $b1 = $this->normalizeProviderRef($r1);
+                $b2 = $this->normalizeProviderRef($r2);
+                if (($r1 !== '' && isset($allCoveredRefs[$r1]))
+                    || ($r2 !== '' && isset($allCoveredRefs[$r2]))
+                    || ($b1 !== '' && isset($allCoveredRefs[$b1]))
+                    || ($b2 !== '' && isset($allCoveredRefs[$b2]))) {
+                    $this->db->execute('DELETE FROM global_service_activity_logs WHERE id = :id', ['id' => $pr['id']]);
+                }
+            }
+        } catch (Throwable) {
+        }
+
+        // Sync deduplicated customer/staff service & wallet actions from activity_footprints
+        if ($this->tableExists('activity_footprints')) {
+            try {
+                $where = "WHERE (category IN ('service', 'wallet') OR (provider IS NOT NULL AND provider <> ''))";
+                $params = [];
+                if ($monthFilter !== null) {
+                    $where .= " AND DATE_FORMAT(created_at, '%Y-%m') = :ym";
+                    $params['ym'] = $monthFilter;
+                }
+                $fpRows = $this->db->fetchAll("SELECT * FROM activity_footprints {$where} ORDER BY created_at DESC LIMIT 3000", $params);
+                foreach ($fpRows as $fr) {
+                    $fRef = trim((string)($fr['reference'] ?? ''));
+                    $fBase = $this->normalizeProviderRef($fRef);
+                    if ($fRef !== '' && (isset($allCoveredRefs[$fRef]) || ($fBase !== '' && isset($allCoveredRefs[$fBase])))) {
+                        continue;
+                    }
+                    $ev = $this->buildEventFromFootprint($fr, $users, $providerNames);
+                    if ($ev !== null) {
+                        $ingest($ev);
+                    }
+                }
+            } catch (Throwable $e) {
+                error_log('[GlobalServiceActivityService::sync] activity_footprints: ' . $e->getMessage());
+            }
+        }
+
+        // Sync unmatched service-execution API calls from provider_logs (e.g., Veripine, VTpass, unlinked attempts)
+        if ($this->tableExists('provider_logs')) {
+            try {
+                $where = 'WHERE provider_id IS NOT NULL AND provider_id <> ""';
+                $params = [];
+                if ($monthFilter !== null) {
+                    $where .= " AND DATE_FORMAT(created_at, '%Y-%m') = :ym";
+                    $params['ym'] = $monthFilter;
+                }
+                $plRows = $this->db->fetchAll(
+                    "SELECT id, provider_id, endpoint, method, status_code, reference, created_at
+                     FROM provider_logs {$where}
+                     ORDER BY created_at DESC
+                     LIMIT 3000",
+                    $params
+                );
+                foreach ($plRows as $pr) {
+                    $ep = trim((string)($pr['endpoint'] ?? ''));
+                    if ($this->isUtilityProviderLogEndpoint($ep)) {
+                        continue;
+                    }
+                    $pRef = trim((string)($pr['reference'] ?? ''));
+                    $pBase = $this->normalizeProviderRef($pRef);
+                    if ($pRef !== '' && (isset($allCoveredRefs[$pRef]) || ($pBase !== '' && isset($allCoveredRefs[$pBase])))) {
+                        continue;
+                    }
+                    $pid = strtolower(trim((string)($pr['provider_id'] ?? '')));
+                    if ($pid === '') {
+                        continue;
+                    }
+                    $httpCode = (int)($pr['status_code'] ?? 0);
+                    $status = ($httpCode >= 200 && $httpCode < 300) ? 'completed' : 'failed';
+                    $epShort = (string)preg_replace('#^https?://[^/]+#i', '', $ep);
+                    $epShort = trim($epShort) !== '' ? trim($epShort) : $ep;
+                    $ev = [
+                        'source_table' => 'provider_logs',
+                        'source_id' => (string)$pr['id'],
+                        'occurred_at' => (string)($pr['created_at'] ?? ''),
+                        'user_id' => null,
+                        'user_name' => 'Provider API / Unlinked',
+                        'user_email' => null,
+                        'user_role' => 'admin',
+                        'category' => 'Provider API Calls',
+                        'service_name' => strtoupper((string)($pr['method'] ?? 'POST')) . ' ' . substr($epShort, 0, 140),
+                        'assigned_provider' => $pid,
+                        'execution_provider' => $pid,
+                        'provider_name' => $this->resolveProviderDisplayName($pid, 'EXTERNAL_PROVIDER', $providerNames),
+                        'execution_method' => 'EXTERNAL_PROVIDER',
+                        'provider_service_code' => $epShort,
+                        'provider_reference' => $pRef,
+                        'provider_transaction_id' => (string)$pr['id'],
+                        'reference' => $pRef !== '' ? $pRef : (string)$pr['id'],
+                        'status' => $status,
+                        'customer_price' => 0.00,
+                        'wholesale_cost' => 0.00,
+                        'counts_in_pnl' => 0,
+                        'metadata' => [
+                            'http_status' => $httpCode,
+                            'method' => $pr['method'] ?? 'POST',
+                            'endpoint' => $epShort,
+                            'unlinked_api_call' => true,
+                        ],
+                    ];
+                    $ingest($ev);
+                }
+            } catch (Throwable $e) {
+                error_log('[GlobalServiceActivityService::sync] provider_logs: ' . $e->getMessage());
+            }
+        }
+
+        // Sync routing decisions not already represented by an order/footprint
+        if ($this->tableExists('provider_routing_decisions')) {
+            try {
+                $where = '';
+                $params = [];
+                if ($monthFilter !== null) {
+                    $where = "WHERE DATE_FORMAT(created_at, '%Y-%m') = :ym";
+                    $params['ym'] = $monthFilter;
+                }
+                $rdRows = $this->db->fetchAll("SELECT * FROM provider_routing_decisions {$where} ORDER BY created_at DESC LIMIT 500", $params);
+                foreach ($rdRows as $rr) {
+                    $rRef = trim((string)($rr['reference'] ?? $rr['attempt_reference'] ?? ''));
+                    $rBase = $this->normalizeProviderRef($rRef);
+                    if ($rRef !== '' && (isset($allCoveredRefs[$rRef]) || ($rBase !== '' && isset($allCoveredRefs[$rBase])))) {
+                        continue;
+                    }
+                    $selProv = strtolower(trim((string)($rr['selected_provider'] ?? $rr['provider_id'] ?? 'internal_service'))) ?: 'internal_service';
+                    $origProv = strtolower(trim((string)($rr['primary_provider'] ?? $rr['original_provider'] ?? $selProv))) ?: $selProv;
+                    $baseM = $this->inferExecutionMethod($selProv, null);
+                    $ev = [
+                        'source_table' => 'provider_routing_decisions',
+                        'source_id' => (string)($rr['id'] ?? Security::generateUuid()),
+                        'occurred_at' => (string)($rr['created_at'] ?? ''),
+                        'user_id' => null,
+                        'user_name' => 'Routing Engine',
+                        'user_email' => null,
+                        'user_role' => 'admin',
+                        'category' => 'Routing & Fallback Audit',
+                        'service_name' => (string)($rr['service_key'] ?? 'Provider Routing Decision'),
+                        'assigned_provider' => $origProv,
+                        'execution_provider' => $selProv,
+                        'provider_name' => $this->resolveProviderDisplayName($selProv, $baseM, $providerNames),
+                        'execution_method' => ($origProv !== $selProv && $baseM === 'EXTERNAL_PROVIDER') ? 'FALLBACK_REASSIGNED' : $baseM,
+                        'provider_service_code' => (string)($rr['decision_status'] ?? 'routing_decision'),
+                        'provider_reference' => $rRef,
+                        'provider_transaction_id' => (string)($rr['id'] ?? ''),
+                        'reference' => $rRef !== '' ? $rRef : (string)($rr['id'] ?? ''),
+                        'status' => (string)($rr['decision_status'] ?? $rr['outcome'] ?? 'pending'),
+                        'customer_price' => 0.00,
+                        'wholesale_cost' => 0.00,
+                        'counts_in_pnl' => 0,
+                        'metadata' => ['reason' => $rr['reason'] ?? $rr['reason_code'] ?? null],
+                    ];
+                    $ingest($ev);
+                }
+            } catch (Throwable $e) {
+                error_log('[GlobalServiceActivityService::sync] provider_routing_decisions: ' . $e->getMessage());
             }
         }
 
@@ -1532,11 +2109,10 @@ class GlobalServiceActivityService
         );
 
         // Enhanced Provider Performance Report (assigned vs executed vs reassigned + success/failure rates)
+        $providerNames = $this->loadProviderNameMap();
         $providerExecRows = $this->db->fetchAll(
             "SELECT
                 execution_provider AS provider,
-                MAX(provider_name) AS provider_name,
-                MAX(execution_method) AS execution_method,
                 COUNT(*) AS executed_count,
                 SUM(CASE WHEN was_reassigned = 1 THEN 1 ELSE 0 END) AS reassigned_in_count,
                 SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_count,
@@ -1580,10 +2156,11 @@ class GlobalServiceActivityService
             $failCnt = (int)$pr['failed_count'];
             $pendCnt = (int)$pr['pending_count'];
             $am = $assignedMap[$pk] ?? ['assigned_count' => 0, 'reassigned_out_count' => 0];
+            $baseMethod = $this->inferExecutionMethod($pk);
             $providers[] = [
                 'provider' => $pk,
-                'provider_name' => (string)($pr['provider_name'] ?: $this->resolveProviderDisplayName($pk, (string)$pr['execution_method'])),
-                'execution_method' => (string)$pr['execution_method'],
+                'provider_name' => $this->resolveProviderDisplayName($pk, $baseMethod, $providerNames),
+                'execution_method' => $baseMethod,
                 'total_count' => $execCnt,
                 'assigned_count' => $am['assigned_count'],
                 'executed_count' => $execCnt,
@@ -1602,10 +2179,11 @@ class GlobalServiceActivityService
         // Include any assigned-only providers whose requests were all reassigned away
         foreach ($assignedMap as $pk => $am) {
             if (!isset($seenProv[$pk]) && $am['assigned_count'] > 0) {
+                $baseMethod = $this->inferExecutionMethod($pk);
                 $providers[] = [
                     'provider' => $pk,
-                    'provider_name' => $this->resolveProviderDisplayName($pk, $this->inferExecutionMethod($pk)),
-                    'execution_method' => $this->inferExecutionMethod($pk),
+                    'provider_name' => $this->resolveProviderDisplayName($pk, $baseMethod, $providerNames),
+                    'execution_method' => $baseMethod,
                     'total_count' => 0,
                     'assigned_count' => $am['assigned_count'],
                     'executed_count' => 0,
@@ -1805,9 +2383,11 @@ class GlobalServiceActivityService
         }
         $row['provider_history'] = json_decode((string)($row['provider_history_json'] ?? '[]'), true) ?: [];
         $row['metadata'] = json_decode((string)($row['metadata_json'] ?? '{}'), true) ?: [];
+        $providerNames = $this->loadProviderNameMap();
         $row['assigned_provider_name'] = $this->resolveProviderDisplayName(
             (string)($row['assigned_provider'] ?? 'internal_service'),
-            $this->inferExecutionMethod((string)($row['assigned_provider'] ?? 'internal_service'))
+            $this->inferExecutionMethod((string)($row['assigned_provider'] ?? 'internal_service')),
+            $providerNames
         );
         unset($row['provider_history_json'], $row['metadata_json']);
         return $row;
