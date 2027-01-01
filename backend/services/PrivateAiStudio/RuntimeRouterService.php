@@ -23,6 +23,7 @@ final class RuntimeRouterService
         'laptop_toshiba',
         'desktop_or_laptop',
         'android_local',
+        'ios_local',
         'browser_local',
         'mock_test',
     ];
@@ -62,6 +63,9 @@ final class RuntimeRouterService
         if (!empty($hw['is_always_on']) || $mode === 'vps_cpu' || $mode === 'gpu') {
             return ['device_class' => 'always_on_server', 'device_label' => 'Always-On HAMBAK Server', 'is_always_on' => true];
         }
+        if (str_contains($name, 'iphone') || str_contains($name, 'ipad') || str_contains($osPlat, 'ios')) {
+            return ['device_class' => 'ios_local', 'device_label' => 'iOS Local Device', 'is_always_on' => false];
+        }
         if (str_contains($name, 'android') || str_contains($osPlat, 'android') || str_contains($osPlat, 'termux')) {
             return ['device_class' => 'android_local', 'device_label' => 'Android Local Device', 'is_always_on' => false];
         }
@@ -84,6 +88,7 @@ final class RuntimeRouterService
             'laptop_hp' => 'HP Laptop Node',
             'laptop_toshiba' => 'Toshiba Laptop Node',
             'android_local' => 'Android Local Device',
+            'ios_local' => 'iOS Local Device',
             'browser_local' => 'Browser WebLLM (This Device)',
             'mock_test' => 'Mock Test Adapter',
             default => 'Desktop / Laptop Node',
@@ -239,6 +244,8 @@ final class RuntimeRouterService
             'recommended_models' => isset($hw['recommended_models']) && $hw['recommended_models'] !== '' ? (string)$hw['recommended_models'] : null,
             'last_tok_per_sec' => isset($hw['last_tok_per_sec']) && is_numeric($hw['last_tok_per_sec']) ? round((float)$hw['last_tok_per_sec'], 2) : null,
             'wake_lock_active' => array_key_exists('wake_lock_active', $hw) ? (bool)$hw['wake_lock_active'] : null,
+            'paused_reason' => isset($hw['paused_reason']) && $hw['paused_reason'] !== '' ? (string)$hw['paused_reason'] : null,
+            'build_profile' => (isset($hw['build_profile']) && is_array($hw['build_profile'])) ? $hw['build_profile'] : null,
             'gpu_name' => isset($hw['gpu_name']) && $hw['gpu_name'] !== '' ? (string)$hw['gpu_name'] : null,
             'gpu_vram_total_gb' => isset($hw['gpu_vram_total_gb']) && is_numeric($hw['gpu_vram_total_gb']) ? round((float)$hw['gpu_vram_total_gb'], 2) : null,
             'gpu_vram_free_gb' => isset($hw['gpu_vram_free_gb']) && is_numeric($hw['gpu_vram_free_gb']) ? round((float)$hw['gpu_vram_free_gb'], 2) : null,
@@ -438,17 +445,46 @@ final class RuntimeRouterService
                 ];
             }
             if (!$blockedExternal && $preferredEnriched['freshly_online'] && $preferredEnriched['accepts_tasks']) {
+                $preferredHasModel = !$modelRow || self::nodeHasModel($preferredEnriched, $modelRow);
+                if ($preferredHasModel) {
+                    return [
+                        'selected' => $preferredRaw,
+                        'selected_enriched' => $preferredEnriched,
+                        'fallback_used' => false,
+                        'fallback_reason' => null,
+                        'requested_node_status' => 'online',
+                        'explanation' => "Routed to selected online runtime '{$preferredEnriched['name']}' ({$preferredEnriched['device_label']}).",
+                        'alternatives' => array_values(array_filter(
+                            array_map(static fn(array $c): array => $c['enriched'], $scored),
+                            static fn(array $e): bool => $e['id'] !== $preferredEnriched['id']
+                        )),
+                    ];
+                }
+                // Selected node lacks the requested model — prefer an online node that DOES have it, or fail honestly
+                $matchingNodes = array_values(array_filter($scored, static fn(array $c): bool => !empty($c['has_model'])));
+                if (!empty($matchingNodes)) {
+                    $alt = $matchingNodes[0];
+                    $reqName = (string)($modelRow['name'] ?? $modelRow['id'] ?? 'requested model');
+                    $reason = "Selected node '{$preferredEnriched['name']}' does not have '{$reqName}' installed locally — routed to '{$alt['enriched']['name']}' which carries it.";
+                    return [
+                        'selected' => $alt['raw'],
+                        'selected_enriched' => $alt['enriched'],
+                        'fallback_used' => true,
+                        'fallback_reason' => $reason,
+                        'requested_node_status' => 'model_missing',
+                        'explanation' => $reason,
+                        'alternatives' => array_values(array_map(static fn(array $c): array => $c['enriched'], array_slice($matchingNodes, 1))),
+                    ];
+                }
+                $reqName = (string)($modelRow['name'] ?? $modelRow['id'] ?? 'requested model');
                 return [
-                    'selected' => $preferredRaw,
-                    'selected_enriched' => $preferredEnriched,
+                    'selected' => null,
+                    'selected_enriched' => null,
                     'fallback_used' => false,
                     'fallback_reason' => null,
-                    'requested_node_status' => 'online',
-                    'explanation' => "Routed to selected online runtime '{$preferredEnriched['name']}' ({$preferredEnriched['device_label']}).",
-                    'alternatives' => array_values(array_filter(
-                        array_map(static fn(array $c): array => $c['enriched'], $scored),
-                        static fn(array $e): bool => $e['id'] !== $preferredEnriched['id']
-                    )),
+                    'requested_node_status' => 'model_missing',
+                    'explanation' => "Selected node '{$preferredEnriched['name']}' does not have '{$reqName}' installed locally, and no other online private node carries it. Download it to the device first (no different model was substituted).",
+                    'alternatives' => array_values(array_map(static fn(array $c): array => $c['enriched'], $scored)),
                 ];
             }
         }

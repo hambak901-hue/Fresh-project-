@@ -291,4 +291,30 @@ class NodeQueueController
         }
         PrivateAiStudioController::streamModelFileResponse($this->db, $model);
     }
+
+    /**
+     * GET /api/node/v1/runtime/manifest
+     * Returns versioned ABI/ISA runtime binary catalogue (no secrets or server paths).
+     */
+    public function runtimeManifest(Request $request): void
+    {
+        $this->requireNode($request);
+        $manifest = \HambakTech\Services\PrivateAiStudio\RuntimeBinaryCatalogService::getManifest();
+        Response::success($manifest);
+    }
+
+    /**
+     * GET /api/node/v1/runtime/download/:id
+     * Authenticated HTTP Range-capable runtime artifact download.
+     */
+    public function downloadRuntimeArtifact(Request $request, array $params = []): void
+    {
+        $this->requireNode($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $res = \HambakTech\Services\PrivateAiStudio\RuntimeBinaryCatalogService::streamArtifact($id);
+        if (empty($res['ok'])) {
+            Response::error((string)($res['error'] ?? 'Artifact unavailable.'), (int)($res['status'] ?? 404));
+        }
+    }
 }
+

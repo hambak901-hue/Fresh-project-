@@ -531,9 +531,28 @@ export const StudioChatView: React.FC<StudioChatViewProps> = ({
                     </div>
                   )}
 
-                  {msg.runtime_mode?.startsWith('local_browser_webllm') && (
+                  {(msg.runtime_mode?.startsWith('local_browser_webllm') ||
+                    msg.runtime_mode?.startsWith('android_local') ||
+                    msg.runtime_mode?.startsWith('ios_local')) && (
                     <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
-                      <span>Zero Cloud Compute · Generated locally on your device</span>
+                      <span>
+                        {msg.runtime_mode?.startsWith('android_local')
+                          ? 'On-Device Android Inference · Zero Cloud Compute'
+                          : msg.runtime_mode?.startsWith('ios_local')
+                          ? 'On-Device iOS Inference · Zero Cloud Compute'
+                          : 'On-Device Browser WebLLM · Zero Cloud Compute'}
+                      </span>
+                    </div>
+                  )}
+
+                  {msg.runtime_mode &&
+                    msg.status === 'completed' &&
+                    !msg.is_mock &&
+                    !msg.runtime_mode.startsWith('local_browser_webllm') &&
+                    !msg.runtime_mode.startsWith('android_local') &&
+                    !msg.runtime_mode.startsWith('ios_local') && (
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#8AB4F8]">
+                      <span>Remote Private Node Inference · {msg.runtime_mode}</span>
                     </div>
                   )}
 

@@ -6,8 +6,10 @@
   "max_concurrent": 1,
   "accepts_tasks": true,
   "llama_server_path": "",
+  "extra_lib_dirs": [],
   "models_dir": "./models",
   "active_model_file": "",
+  "auto_switch_model": true,
   "llama_host": "127.0.0.1",
   "llama_port": 8089,
   "status_port": 8090,
@@ -17,5 +19,12 @@
   "poll_interval_sec": 1.8,
   "max_tokens_default": 0,
   "auto_start_llama": true,
-  "wake_lock": true
+  "wake_lock": true,
+  "thermal_throttle_c": 42.0,
+  "thermal_pause_c": 49.0,
+  "min_battery_pct": 12,
+  "min_free_storage_gb": 1.5,
+  "max_restart_attempts": 3,
+  "runtime_manifest_url": "/api/node/v1/runtime/manifest",
+  "auto_update_runtime": false
 }

@@ -1531,6 +1531,7 @@ $router->post('/api/admin/ai/file-analysis/extract', [PrivateAiStudioController:
 $router->post('/api/admin/ai/workspace/ask', [PrivateAiStudioController::class, 'askWorkspace']);
 $router->get('/api/admin/ai/node-kit/download', [PrivateAiStudioController::class, 'downloadNodeKit']);
 $router->get('/api/admin/ai/android-kit/download', [PrivateAiStudioController::class, 'downloadAndroidKit']);
+$router->get('/api/admin/ai/runtime/binaries', [PrivateAiStudioController::class, 'listRuntimeBinaries']);
 
 // HAMBAK Private AI Node — Outbound Pull-Based Queue (Node Bearer Auth)
 $router->post('/api/node/v1/heartbeat', [NodeQueueController::class, 'heartbeat']);
@@ -1540,6 +1541,8 @@ $router->post('/api/node/v1/jobs/:id/complete', [NodeQueueController::class, 'co
 $router->post('/api/node/v1/jobs/:id/fail', [NodeQueueController::class, 'failJob']);
 $router->get('/api/node/v1/models', [NodeQueueController::class, 'listRegisteredModels']);
 $router->get('/api/node/v1/models/:id/download', [NodeQueueController::class, 'downloadModel']);
+$router->get('/api/node/v1/runtime/manifest', [NodeQueueController::class, 'runtimeManifest']);
+$router->get('/api/node/v1/runtime/download/:id', [NodeQueueController::class, 'downloadRuntimeArtifact']);
 
 // -----------------------------------------------------------------------------
 // SUPER ADMIN GLOBAL SERVICE ACTIVITY & MONTHLY REPORTING (SUPERADMIN ONLY)

@@ -137,8 +137,8 @@ function runCurlConfig(netrcPath, configLines, allowMissing = false) {
   try {
     for (let attempt = 0; attempt < 3; attempt++) {
       const argsList = allowMissing
-        ? ['-sS', '-m', '45', '-K', cfgPath]
-        : ['-sS', '-m', '60', '--fail-with-body', '-K', cfgPath];
+        ? ['-sS', '-m', '120', '-K', cfgPath]
+        : ['-sS', '-m', '600', '--fail-with-body', '-K', cfgPath];
       const res = spawnSync('curl', argsList, { encoding: 'utf-8', maxBuffer: 20 * 1024 * 1024 });
       if (res.status === 0 || (allowMissing && res.status === 78)) {
         return res.stdout;
@@ -304,7 +304,29 @@ const nodeKitMirrorFiles = collectFiles(
   nodeKitSkipFiles
 );
 const nodeKitFiles = [...nodeKitApiFiles, ...nodeKitMirrorFiles];
-const allUploads = [...distFiles, ...apiFiles, ...backendMirrorFiles, ...nodeKitFiles];
+const androidKitApiFiles = collectFiles(
+  'tools/hambak-android-ai-node',
+  `${remoteRoot}/api/tools/hambak-android-ai-node`,
+  nodeKitSkipDirs,
+  nodeKitSkipFiles
+);
+const androidKitMirrorFiles = collectFiles(
+  'tools/hambak-android-ai-node',
+  `${remoteRoot}/backend/tools/hambak-android-ai-node`,
+  nodeKitSkipDirs,
+  nodeKitSkipFiles
+);
+const androidKitFiles = [...androidKitApiFiles, ...androidKitMirrorFiles];
+const runtimeBinaryFiles = fs.existsSync('public/downloads/runtimes')
+  ? collectFiles('public/downloads/runtimes', `${remoteRoot}/downloads/runtimes`)
+  : [];
+const rawUploads = [...distFiles, ...apiFiles, ...backendMirrorFiles, ...nodeKitFiles, ...androidKitFiles, ...runtimeBinaryFiles];
+const seenRemote = new Set();
+const allUploads = rawUploads.filter((item) => {
+  if (seenRemote.has(item.remotePath)) return false;
+  seenRemote.add(item.remotePath);
+  return true;
+});
 
 if (distFiles.length === 0) {
   fail('dist/ is missing or empty. Run `npm run build` first.');
@@ -312,7 +334,7 @@ if (distFiles.length === 0) {
 
 if (DRY_RUN) {
   console.log(
-    `[DRY RUN] Target=${TARGET} Remote=${remoteRoot} Port=${SFTP_PORT} Files=${allUploads.length} (dist=${distFiles.length}, api=${apiFiles.length}, backend=${backendMirrorFiles.length}, nodeKit=${nodeKitFiles.length})`
+    `[DRY RUN] Target=${TARGET} Remote=${remoteRoot} Port=${SFTP_PORT} Files=${allUploads.length} (dist=${distFiles.length}, api=${apiFiles.length}, backend=${backendMirrorFiles.length}, nodeKit=${nodeKitFiles.length}, androidKit=${androidKitFiles.length}, runtimes=${runtimeBinaryFiles.length})`
   );
   process.exit(0);
 }

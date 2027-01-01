@@ -653,6 +653,7 @@ export type DeviceClass =
   | 'laptop_toshiba'
   | 'desktop_or_laptop'
   | 'android_local'
+  | 'ios_local'
   | 'browser_local'
   | 'mock_test';
 
@@ -663,6 +664,7 @@ export interface UnifiedDeviceModel {
   quantization?: string | null;
   is_mmproj?: boolean;
   standalone_llm?: boolean;
+  lifecycle_state?: string | null;
 }
 
 export interface UnifiedDevice {
@@ -686,6 +688,7 @@ export interface UnifiedDevice {
   os_platform: string | null;
   cpu_cores: number | null;
   cpu_features: string[];
+  cpu_arch?: string | null;
   cpu_load_pct: number | null;
   ram_total_gb: number | null;
   ram_free_gb: number | null;
@@ -697,9 +700,14 @@ export interface UnifiedDevice {
   soc_model?: string | null;
   android_version?: string | null;
   sdk_int?: number | null;
+  form_factor?: string | null;
   battery_pct?: number | null;
   charging?: boolean | null;
   thermal_c?: number | null;
+  thermal_status?: string | null;
+  paused_reason?: string | null;
+  compatibility_status?: string | null;
+  build_profile?: string | null;
   inference_engine?: string | null;
   recommended_tier?: string | null;
   recommended_models?: string | null;
@@ -738,14 +746,60 @@ export interface InfrastructureStatus {
   cost_tiers: InfrastructureCostTier[];
 }
 
+export interface RuntimeBinaryArtifact {
+  id: string;
+  version: string;
+  platform: string;
+  abi: string;
+  cpu_arch?: string;
+  required_features: string[];
+  march_flag?: string;
+  priority?: number;
+  min_sdk?: number;
+  status: string;
+  universal?: boolean;
+  inference_verified?: boolean;
+  filename: string;
+  download_url?: string;
+  static_url?: string;
+  size_bytes: number;
+  sha256: string;
+  shared_libs_bundled?: boolean;
+  file_exists_on_disk?: boolean;
+  available?: boolean;
+  source_evidence?: string;
+}
+
+export interface RuntimeBinaryManifest {
+  schema_version: number;
+  kit_version: string;
+  updated_at?: string;
+  min_android_sdk?: number;
+  recommended_android_sdk?: number;
+  min_physical_ram_gb?: number;
+  min_free_storage_gb?: number;
+  manifest_exists?: boolean;
+  artifacts: RuntimeBinaryArtifact[];
+}
+
 export interface AndroidRuntimeAssessment {
   windows_kit_supported_on_android: boolean;
   android_kit_available?: boolean;
+  android_kit_version?: string;
   android_kit_endpoint?: string;
+  runtime_binaries_endpoint?: string;
   recommended_mobile_mode: string;
   optional_local_options: string[];
   ram_sizing_note?: string;
   storage_note: string;
+}
+
+export interface IosRuntimeAssessment {
+  android_kit_supported_on_ios: boolean;
+  safari_webllm_available: boolean;
+  native_ios_project_path: string;
+  recommended_ios_mode: string;
+  signing_note: string;
 }
 
 export interface DevicesOverviewResponse {
@@ -756,6 +810,8 @@ export interface DevicesOverviewResponse {
   routing_summary: string;
   recent_jobs: StudioInferenceJob[];
   android_runtime_assessment: AndroidRuntimeAssessment;
+  ios_runtime_assessment?: IosRuntimeAssessment;
+  runtime_binaries?: RuntimeBinaryManifest;
   checked_at_utc: string;
 }
 

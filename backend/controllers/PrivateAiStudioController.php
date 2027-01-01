@@ -309,18 +309,37 @@ class PrivateAiStudioController
             'android_runtime_assessment' => [
                 'windows_kit_supported_on_android' => false,
                 'android_kit_available' => true,
+                'android_kit_version' => '1.2.0',
                 'android_kit_endpoint' => '/api/admin/ai/android-kit/download',
-                'recommended_mobile_mode' => 'Dedicated HAMBAK Android Runtime (Termux + ARM64 llama.cpp) for independent on-device AI, or Always-On HAMBAK Server when available.',
+                'runtime_binaries_endpoint' => '/api/admin/ai/runtime/binaries',
+                'recommended_mobile_mode' => 'Dedicated HAMBAK Android Runtime v1.2.0 (Termux + ARM64 llama.cpp) for independent on-device AI, or Always-On HAMBAK Server when available.',
                 'optional_local_options' => [
-                    'HAMBAK Android Runtime Kit (Termux + ARM64 llama.cpp + hambak_android_node.py): runs your own .gguf models locally on-device with zero OpenAI/Gemini/laptop dependency, plus offline chat at http://127.0.0.1:8090.',
-                    'Native Kotlin + CMake + llama.cpp JNI scaffold (android-ai-runtime/) for compiling a standalone APK in Android Studio or CI.',
+                    'HAMBAK Android Runtime Kit v1.2.0 (Termux + ARM64 llama.cpp + hambak_android_node.py): auto-detects $HOME/hambak-build/build-android/bin/llama-server, supports resumable HTTP Range downloads, thermal/battery safeguards, and offline chat at http://127.0.0.1:8090.',
+                    'Native Kotlin + CMake + llama.cpp JNI project (android-ai-runtime/) ready for Android Studio / CI APK compilation (preserves existing android-app/ wrapper APK and signing keys).',
                     'Browser WebLLM (WebGPU) on compatible Chrome devices only (runs pre-converted MLC models, not raw .gguf).',
                 ],
-                'ram_sizing_note' => 'Always size GGUF models using PHYSICAL RAM only — extended/virtual RAM (e.g. RAM Plus, MemFusion, Memory Extension, DRE) is flash swap and too slow for model weights. Compatible ARM64 devices auto-select tiers: 3–4 GB (135M–1B), 6 GB (1B–3B), 8 GB (1.5B–3B, 4B tight), 12+ GB (3B–7B/8B).',
+                'ram_sizing_note' => 'Always size GGUF models using PHYSICAL RAM only — extended/virtual RAM (e.g. RAM Plus, MemFusion, Memory Extension, DRE) is flash swap and too slow for model weights.',
                 'storage_note' => 'Keep models inside Termux home (~/hambak-ai/models/) or app-scoped storage. Set Android battery optimization to Unrestricted for Termux.',
             ],
+            'ios_runtime_assessment' => [
+                'android_kit_supported_on_ios' => false,
+                'safari_webllm_available' => true,
+                'native_ios_project_path' => 'ios-ai-runtime/',
+                'recommended_ios_mode' => 'Safari 18+ WebGPU (WebLLM) today in browser, or native SwiftUI + Metal / llama.cpp XCFramework companion (ios-ai-runtime/, requires macOS/Xcode + Apple signing).',
+                'signing_note' => 'Building or signing an installable iOS IPA requires macOS, Xcode 15+, and an Apple Developer signing identity/provisioning profile.',
+            ],
+            'runtime_binaries' => \HambakTech\Services\PrivateAiStudio\RuntimeBinaryCatalogService::getManifest(),
             'checked_at_utc' => gmdate('c'),
         ]);
+    }
+
+    /**
+     * GET /api/admin/ai/runtime/binaries
+     */
+    public function listRuntimeBinaries(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        Response::success(\HambakTech\Services\PrivateAiStudio\RuntimeBinaryCatalogService::getManifest());
     }
 
     /**
@@ -2088,8 +2107,14 @@ class PrivateAiStudioController
             'hambak_android_node.py',
             'install_android_termux.sh',
             'start_hambak_android.sh',
+            'diagnostics_android.sh',
+            'uninstall_android.sh',
+            'package_prebuilt_android.sh',
             'config.android.example.json',
+            'runtime_manifest.json',
             'README_ANDROID_TERMUX.md',
+            'UPGRADE_AND_ROLLBACK.md',
+            'TROUBLESHOOTING.md',
         ];
         foreach ($allowedFiles as $fname) {
             $path = $kitDir . '/' . $fname;

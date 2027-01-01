@@ -79,6 +79,14 @@ const DEVICE_SLOTS: SlotSpec[] = [
     defaultMode: 'local_runtime',
     icon: Smartphone,
   },
+  {
+    deviceClass: 'ios_local',
+    title: 'iOS Local AI Device',
+    subtitle: 'iPhone/iPad running Safari 18+ WebLLM today, or native SwiftUI/Metal companion (ios-ai-runtime/).',
+    defaultName: 'iOS Local AI (iPhone/iPad)',
+    defaultMode: 'local_runtime',
+    icon: Smartphone,
+  },
 ];
 
 function fmtAge(sec: number | null | undefined): string {
@@ -539,15 +547,25 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
                     Android On-Device AI Runtime
                   </h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleDownloadAndroidKit}
-                  disabled={downloadingAndroidKit}
-                  className="h-8 px-3 rounded-lg bg-[#2F6FED] hover:bg-[#3B7BFA] text-white text-[11.5px] font-medium inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>{downloadingAndroidKit ? 'Downloading…' : 'Download Android Kit (.zip)'}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href="/downloads/hambak-android-ai-runtime-complete-v1.2.0-arm64.tar.gz"
+                    download="hambak-android-ai-runtime-complete-v1.2.0-arm64.tar.gz"
+                    className="h-8 px-3 rounded-lg bg-[#2F6FED] hover:bg-[#3B7BFA] text-white text-[11.5px] font-medium inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Complete Runtime + Engine (76 MB)</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={handleDownloadAndroidKit}
+                    disabled={downloadingAndroidKit}
+                    className="h-8 px-2.5 rounded-lg bg-[#2A2B2E] hover:bg-[#35373A] border border-white/[0.08] text-[#E3E3E3] text-[11.5px] inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{downloadingAndroidKit ? 'Downloading…' : 'Kit Only (.zip)'}</span>
+                  </button>
+                </div>
               </div>
               <div className="rounded-xl bg-[#131314] border border-white/[0.06] p-3 space-y-1.5 text-[12px]">
                 <p className="text-[#E3E3E3]">
@@ -576,6 +594,99 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
                   {data.android_runtime_assessment.storage_note}
                 </p>
               </div>
+            </div>
+          )}
+        </div>
+
+        {/* Runtime Binary Catalogue & iOS Assessment */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {data?.runtime_binaries && (
+            <div className="rounded-2xl bg-[#1E1F20] border border-white/[0.08] p-4 sm:p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Cpu className="w-4 h-4 text-[#C4C7C5]" />
+                  <h3 className="text-[14.5px] font-semibold text-white">
+                    Runtime Binary Catalogue (v{data.runtime_binaries.kit_version})
+                  </h3>
+                </div>
+                <span className="text-[11px] font-mono text-[#8E918F]">
+                  {data.runtime_binaries.artifacts.filter((a) => a.available).length} / {data.runtime_binaries.artifacts.length} imported
+                </span>
+              </div>
+              <div className="space-y-2">
+                {data.runtime_binaries.artifacts.map((art) => (
+                  <div
+                    key={art.id}
+                    className="rounded-xl bg-[#131314] border border-white/[0.06] p-3 space-y-1 text-[11.5px]"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="font-mono text-white text-[11.5px]">{art.id}</span>
+                      <span
+                        className={`font-mono text-[10.5px] ${
+                          art.available
+                            ? 'text-emerald-300'
+                            : art.status === 'pending_binary_import'
+                            ? 'text-amber-300'
+                            : 'text-red-300'
+                        }`}
+                      >
+                        {art.available ? 'available' : art.status}
+                      </span>
+                    </div>
+                    <p className="text-[#9AA0A6]">
+                      {art.abi} · {art.required_features.join(' + ')} · v{art.version}
+                      {art.size_bytes > 0 ? ` · ${(art.size_bytes / (1024 * 1024)).toFixed(1)} MB` : ''}
+                      {' · '}
+                      {art.inference_verified ? 'GGUF inference verified' : 'Inference not yet verified'}
+                    </p>
+                    {art.source_evidence && (
+                      <p className="text-[10.5px] text-[#7D8287] leading-snug">{art.source_evidence}</p>
+                    )}
+                    {art.available && art.static_url && (
+                      <a
+                        href={art.static_url}
+                        download={art.filename}
+                        className="inline-flex items-center gap-1 text-[11px] text-[#8AB4F8] hover:text-white pt-0.5"
+                      >
+                        <Download className="w-3 h-3" />
+                        <span>Download engine archive</span>
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="rounded-xl bg-[#131314] border border-white/[0.06] p-3 text-[11px] text-[#9AA0A6] leading-relaxed">
+                <strong className="text-[#E3E3E3]">No compilation required:</strong>{' '}
+                The universal official <code className="font-mono text-[#E3E3E3]">ggml-org/llama.cpp b13870</code> Android ARM64 archive bundles <code className="font-mono text-[#E3E3E3]">llama-server</code> plus all 7 runtime-dispatched CPU ISA backends (ARMv8.0 through ARMv9.2) with pure Android Bionic dependencies. Physical-device GGUF inference remains marked pending until tested on a phone.
+              </div>
+            </div>
+          )}
+
+          {data?.ios_runtime_assessment && (
+            <div className="rounded-2xl bg-[#1E1F20] border border-white/[0.08] p-4 sm:p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <Smartphone className="w-4 h-4 text-[#C4C7C5]" />
+                <h3 className="text-[14.5px] font-semibold text-white">
+                  iOS On-Device AI Runtime
+                </h3>
+              </div>
+              <div className="rounded-xl bg-[#131314] border border-white/[0.06] p-3 space-y-1.5 text-[12px]">
+                <p className="text-[#E3E3E3]">
+                  <strong>Recommended mode:</strong> {data.ios_runtime_assessment.recommended_ios_mode}
+                </p>
+                <p className="text-[#C4C7C5] text-[11.5px]">
+                  Safari 18+ WebGPU (WebLLM):{' '}
+                  <span className={data.ios_runtime_assessment.safari_webllm_available ? 'text-emerald-300' : 'text-[#9AA0A6]'}>
+                    {data.ios_runtime_assessment.safari_webllm_available ? 'Available in browser' : 'Unavailable'}
+                  </span>
+                </p>
+                <p className="text-[#9AA0A6] text-[11.5px]">
+                  Native project: <code className="font-mono text-[#E3E3E3]">{data.ios_runtime_assessment.native_ios_project_path}</code>
+                </p>
+              </div>
+              <p className="text-[11.5px] text-amber-200/90 leading-relaxed">
+                {data.ios_runtime_assessment.signing_note}
+              </p>
             </div>
           )}
         </div>
@@ -670,29 +781,54 @@ const DeviceCardRow: React.FC<{
         )}
       </div>
 
-      {device.device_class === 'android_local' && (
+      {(device.device_class === 'android_local' || device.device_class === 'ios_local') && (
         <div className="rounded-lg bg-[#1A1B1D] px-2.5 py-2 text-[11px] text-[#C4C7C5] space-y-1">
           <p className="truncate">
-            <span className="text-[#7D8287]">Phone:</span>{' '}
-            {device.device_model || 'Android device'}
+            <span className="text-[#7D8287]">Device:</span>{' '}
+            {device.device_model || (device.device_class === 'ios_local' ? 'iOS device' : 'Android device')}
             {device.android_version ? ` · Android ${device.android_version}` : ''}
             {device.soc_model ? ` · ${device.soc_model}` : ''}
             {device.abi ? ` (${device.abi})` : ''}
           </p>
           <p className="truncate">
-            <span className="text-[#7D8287]">Engine / ISA:</span>{' '}
-            {device.inference_engine || 'llama.cpp ARM64'}
+            <span className="text-[#7D8287]">Engine / Profile:</span>{' '}
+            {device.inference_engine || (device.device_class === 'ios_local' ? 'Metal / CoreML / WebLLM' : 'llama.cpp ARM64')}
+            {device.build_profile ? ` · ${device.build_profile}` : ''}
             {device.cpu_features?.length ? ` · ${device.cpu_features.join(', ')}` : ''}
             {device.last_tok_per_sec ? ` · ${device.last_tok_per_sec} tok/s` : ''}
           </p>
           <p className="truncate">
-            <span className="text-[#7D8287]">Power / Swap:</span>{' '}
+            <span className="text-[#7D8287]">Power / Thermal:</span>{' '}
             {device.battery_pct !== null && device.battery_pct !== undefined
               ? `${device.battery_pct}%${device.charging ? ' charging' : ''}`
               : 'Battery n/a'}
             {device.thermal_c !== null && device.thermal_c !== undefined ? ` · ${device.thermal_c}°C` : ''}
-            {device.swap_total_gb ? ` · ${device.swap_total_gb.toFixed(1)} GB swap (ignored for sizing)` : ''}
+            {device.thermal_status ? ` (${device.thermal_status})` : ''}
+            {device.swap_total_gb ? ` · ${device.swap_total_gb.toFixed(1)} GB swap ignored` : ''}
           </p>
+          {device.compatibility_status && (
+            <p className="truncate">
+              <span className="text-[#7D8287]">Compatibility:</span>{' '}
+              <span className={device.compatibility_status === 'compatible' || device.compatibility_status === 'ready' ? 'text-emerald-300' : 'text-amber-300'}>
+                {device.compatibility_status}
+              </span>
+            </p>
+          )}
+          {device.paused_reason && (
+            <p className="text-amber-300 truncate">
+              Paused: {device.paused_reason}
+            </p>
+          )}
+          {device.available_models.length > 0 && (
+            <p className="truncate text-[#9AA0A6]">
+              <span className="text-[#7D8287]">Inventory:</span>{' '}
+              {device.available_models
+                .slice(0, 3)
+                .map((m) => `${m.filename}${m.lifecycle_state ? ` [${m.lifecycle_state}]` : ''}`)
+                .join(', ')}
+              {device.available_models.length > 3 ? ` +${device.available_models.length - 3} more` : ''}
+            </p>
+          )}
         </div>
       )}
 

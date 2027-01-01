@@ -101,13 +101,40 @@ interface StudioNode {
   endpoint_url: string | null;
   credential_hash: string | null;
   credential_hint: string | null;
-  runtime_type: 'llama_cpp' | 'ollama' | 'vllm' | 'browser_webllm' | 'mock_test';
+  runtime_type: 'llama_cpp' | 'llama_cpp_pull' | 'ollama' | 'vllm' | 'browser_webllm' | 'mock_test';
   runtime_version: string | null;
+  hardware_json?: Record<string, unknown> | null;
+  loaded_models_json?: Array<Record<string, unknown> | string> | null;
+  queue_depth?: number;
+  device_class?: string;
+  is_always_on?: boolean;
   is_external_api: boolean;
   status: 'online' | 'offline' | 'degraded' | 'revoked';
   last_heartbeat_at: string | null;
   revoked_at: string | null;
   created_at: string;
+}
+
+interface StudioPreviewJob {
+  id: string;
+  request_source: string;
+  conversation_id: string | null;
+  node_id: string | null;
+  model_id: string | null;
+  model_name: string | null;
+  runtime_type: string;
+  prompt: string;
+  status: 'queued' | 'claimed' | 'generating' | 'completed' | 'failed' | 'cancelled' | 'expired';
+  streamed_content: string;
+  result_content: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  tokens_per_sec: number | null;
+  latency_ms: number;
+  error_message: string | null;
+  created_at: string;
+  completed_at: string | null;
 }
 
 interface StudioMessage {
@@ -231,6 +258,7 @@ interface StudioState {
   audit_logs: StudioAuditLog[];
   upload_sessions: StudioUploadSession[];
   download_jobs: DownloadJob[];
+  inference_jobs: StudioPreviewJob[];
 }
 
 function defaultState(): StudioState {
@@ -301,6 +329,7 @@ function defaultState(): StudioState {
     audit_logs: [],
     upload_sessions: [],
     download_jobs: [],
+    inference_jobs: [],
   };
 }
 
@@ -849,9 +878,22 @@ privateAiStudioRouter.post('/runtime/nodes/register', (req, res) => {
   const mode = String(req.body?.mode || 'local_runtime') as StudioNode['mode'];
   const endpoint_url = String(req.body?.endpoint_url || '').trim();
   const is_external_api = Boolean(req.body?.is_external_api);
+  const rawDeviceClass = String(req.body?.device_class || '').trim().toLowerCase();
+  const validClasses = [
+    'always_on_server',
+    'laptop_hp',
+    'laptop_toshiba',
+    'desktop_or_laptop',
+    'android_local',
+    'ios_local',
+    'browser_local',
+    'mock_test',
+  ];
+  const device_class = validClasses.includes(rawDeviceClass) ? rawDeviceClass : undefined;
+  const is_always_on = Boolean(req.body?.is_always_on) || device_class === 'always_on_server';
 
   if (!name) return res.status(422).json({ success: false, error: 'Node name is required.' });
-  if (!['llama_cpp', 'ollama', 'vllm', 'browser_webllm', 'mock_test'].includes(runtime_type)) {
+  if (!['llama_cpp', 'llama_cpp_pull', 'ollama', 'vllm', 'browser_webllm', 'mock_test'].includes(runtime_type)) {
     return res.status(422).json({ success: false, error: 'Unsupported runtime type.' });
   }
   if (is_external_api && state.settings.private_local_models_only) {
@@ -861,7 +903,7 @@ privateAiStudioRouter.post('/runtime/nodes/register', (req, res) => {
       error: 'Blocked by Private Local Models Only policy: external API nodes cannot be registered.',
     });
   }
-  if (runtime_type !== 'mock_test' && runtime_type !== 'browser_webllm') {
+  if (runtime_type !== 'mock_test' && runtime_type !== 'browser_webllm' && runtime_type !== 'llama_cpp_pull') {
     const chk = validateNodeEndpoint(endpoint_url);
     if (!chk.ok) return res.status(422).json({ success: false, error: chk.error });
   }
@@ -872,11 +914,19 @@ privateAiStudioRouter.post('/runtime/nodes/register', (req, res) => {
     id: `nod_${crypto.randomBytes(8).toString('hex')}`,
     name,
     mode: ['shared_hosting_management', 'local_runtime', 'vps_cpu', 'gpu'].includes(mode) ? mode : 'local_runtime',
-    endpoint_url: runtime_type === 'mock_test' || runtime_type === 'browser_webllm' ? null : endpoint_url,
+    endpoint_url:
+      runtime_type === 'mock_test' || runtime_type === 'browser_webllm' || runtime_type === 'llama_cpp_pull'
+        ? (endpoint_url || null)
+        : endpoint_url,
     credential_hash: crypto.createHash('sha256').update(rawCredential).digest('hex'),
     credential_hint: `${rawCredential.slice(0, 12)}…`,
     runtime_type,
     runtime_version: runtime_type === 'mock_test' ? 'ui-test-adapter-1.0' : runtime_type === 'browser_webllm' ? '@mlc-ai/web-llm@0.2.89' : null,
+    hardware_json: device_class ? { device_class, is_always_on } : null,
+    loaded_models_json: [],
+    queue_depth: 0,
+    device_class,
+    is_always_on,
     is_external_api: runtime_type === 'browser_webllm' ? false : is_external_api,
     status: runtime_type === 'mock_test' || runtime_type === 'browser_webllm' ? 'online' : 'offline',
     last_heartbeat_at: runtime_type === 'mock_test' || runtime_type === 'browser_webllm' ? now : null,
@@ -884,7 +934,7 @@ privateAiStudioRouter.post('/runtime/nodes/register', (req, res) => {
     created_at: now,
   };
   state.nodes.unshift(node);
-  appendAudit(state, user.id, 'runtime_node_registered', 'runtime_node', node.id, { name, runtime_type, mode });
+  appendAudit(state, user.id, 'runtime_node_registered', 'runtime_node', node.id, { name, runtime_type, mode, device_class: device_class || null });
   saveState(state);
   return res.status(201).json({
     success: true,
@@ -2218,4 +2268,664 @@ privateAiStudioRouter.get('/runtime/hardware-check', (req, res) => {
     },
   });
 });
+
+// ============================================================================
+// Runtime Binary Distribution, Unified Devices, Routing & Node Queue Parity
+// ============================================================================
+
+const RUNTIME_BINARIES_ROOT = path.resolve(PROJECT_ROOT, 'public', 'downloads', 'runtimes');
+const ANDROID_KIT_DIR = path.resolve(PROJECT_ROOT, 'tools', 'hambak-android-ai-node');
+const ANDROID_KIT_ZIP = path.resolve(PROJECT_ROOT, 'public', 'downloads', 'hambak-android-ai-node-v1.2.0.zip');
+const NODE_ONLINE_TTL_SEC = 180;
+
+const DEVICE_CLASS_LABELS: Record<string, string> = {
+  always_on_server: 'Always-On HAMBAK Server',
+  laptop_hp: 'HP Laptop Node',
+  laptop_toshiba: 'Toshiba Laptop Node',
+  android_local: 'Android Local Device',
+  ios_local: 'iOS Local Device',
+  browser_local: 'Browser WebLLM (This Device)',
+  mock_test: 'Mock Test Adapter',
+  desktop_or_laptop: 'Desktop / Laptop Node',
+};
+
+function isPathInsideRoot(candidatePath: string, rootPath: string): boolean {
+  const resolvedRoot = path.resolve(rootPath);
+  const resolvedTarget = path.resolve(candidatePath);
+  return resolvedTarget === resolvedRoot || resolvedTarget.startsWith(resolvedRoot + path.sep);
+}
+
+function fileSha256Hex(filePath: string): string {
+  const hash = crypto.createHash('sha256');
+  const data = fs.readFileSync(filePath);
+  hash.update(data);
+  return hash.digest('hex');
+}
+
+function streamFileWithRange(
+  req: Request,
+  res: Response,
+  filePath: string,
+  downloadName: string,
+  contentType = 'application/octet-stream',
+  extraHeaders: Record<string, string> = {}
+): void {
+  const stat = fs.statSync(filePath);
+  const totalSize = stat.size;
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('Content-Disposition', `attachment; filename="${downloadName.replace(/["\\\r\n]/g, '_')}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  for (const [k, v] of Object.entries(extraHeaders)) {
+    res.setHeader(k, v);
+  }
+
+  const rangeHeader = String(req.headers.range || '').trim();
+  if (rangeHeader && totalSize > 0) {
+    const match = rangeHeader.match(/^bytes=(\d*)-(\d*)$/i);
+    if (!match) {
+      res.setHeader('Content-Range', `bytes */${totalSize}`);
+      res.status(416).json({ success: false, error: 'Malformed Range header.' });
+      return;
+    }
+    let start = match[1] ? Number(match[1]) : 0;
+    let end = match[2] ? Number(match[2]) : totalSize - 1;
+    if (!match[1] && match[2]) {
+      const suffix = Number(match[2]);
+      start = Math.max(0, totalSize - suffix);
+      end = totalSize - 1;
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= totalSize || end < start) {
+      res.setHeader('Content-Range', `bytes */${totalSize}`);
+      res.status(416).json({ success: false, error: 'Requested range not satisfiable.' });
+      return;
+    }
+    end = Math.min(end, totalSize - 1);
+    const chunkLen = end - start + 1;
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${totalSize}`);
+    res.setHeader('Content-Length', String(chunkLen));
+    fs.createReadStream(filePath, { start, end }).pipe(res);
+    return;
+  }
+
+  res.status(200);
+  res.setHeader('Content-Length', String(totalSize));
+  fs.createReadStream(filePath).pipe(res);
+}
+
+function loadRuntimeBinaryManifest() {
+  const manifestPath = path.join(RUNTIME_BINARIES_ROOT, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    return {
+      schema_version: 2,
+      kit_version: '1.2.0',
+      updated_at: new Date().toISOString(),
+      artifacts: [] as any[],
+      manifest_exists: false,
+    };
+  }
+  const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const rawArtifacts = Array.isArray(parsed?.artifacts) ? parsed.artifacts : [];
+  const artifacts = rawArtifacts.map((art: any) => {
+    const id = String(art?.id || '').replace(/[^a-zA-Z0-9._-]/g, '');
+    const filename = path.basename(String(art?.filename || ''));
+    const candidate = id && filename ? path.resolve(RUNTIME_BINARIES_ROOT, id, filename) : '';
+    const existsOnDisk = Boolean(candidate && isPathInsideRoot(candidate, RUNTIME_BINARIES_ROOT) && fs.existsSync(candidate) && fs.statSync(candidate).isFile());
+    const sizeBytes = existsOnDisk ? fs.statSync(candidate).size : Number(art?.size_bytes || 0);
+    const available = existsOnDisk && sizeBytes > 0 && art?.status === 'available';
+    return {
+      ...art,
+      id,
+      filename,
+      file_exists_on_disk: existsOnDisk,
+      available,
+      size_bytes: sizeBytes,
+      status: available ? 'available' : (art?.status === 'available' ? 'missing_on_disk' : String(art?.status || 'pending_binary_import')),
+    };
+  });
+  return {
+    ...parsed,
+    manifest_exists: true,
+    artifacts,
+  };
+}
+
+function classifyPreviewDevice(node: StudioNode): { device_class: string; device_label: string; is_always_on: boolean } {
+  const hw = (node.hardware_json || {}) as Record<string, unknown>;
+  const explicit = String(hw.device_class || node.device_class || '').trim().toLowerCase();
+  const rt = String(node.runtime_type || '').toLowerCase();
+  const name = String(node.name || '').toLowerCase();
+  const osPlat = String(hw.os || hw.os_platform || '').toLowerCase();
+
+  if (rt === 'mock_test') return { device_class: 'mock_test', device_label: DEVICE_CLASS_LABELS.mock_test, is_always_on: false };
+  if (rt === 'browser_webllm') return { device_class: 'browser_local', device_label: DEVICE_CLASS_LABELS.browser_local, is_always_on: false };
+  if (explicit && DEVICE_CLASS_LABELS[explicit]) {
+    return {
+      device_class: explicit,
+      device_label: DEVICE_CLASS_LABELS[explicit],
+      is_always_on: explicit === 'always_on_server' || Boolean(hw.is_always_on ?? node.is_always_on),
+    };
+  }
+  if (hw.is_always_on || node.is_always_on || node.mode === 'vps_cpu' || node.mode === 'gpu') {
+    return { device_class: 'always_on_server', device_label: DEVICE_CLASS_LABELS.always_on_server, is_always_on: true };
+  }
+  if (name.includes('iphone') || name.includes('ipad') || osPlat.includes('ios')) {
+    return { device_class: 'ios_local', device_label: DEVICE_CLASS_LABELS.ios_local, is_always_on: false };
+  }
+  if (name.includes('android') || osPlat.includes('android') || osPlat.includes('termux')) {
+    return { device_class: 'android_local', device_label: DEVICE_CLASS_LABELS.android_local, is_always_on: false };
+  }
+  if (name.includes('toshiba')) return { device_class: 'laptop_toshiba', device_label: DEVICE_CLASS_LABELS.laptop_toshiba, is_always_on: false };
+  if (/\bhp\b/i.test(name) || name.includes('hp laptop')) return { device_class: 'laptop_hp', device_label: DEVICE_CLASS_LABELS.laptop_hp, is_always_on: false };
+  return { device_class: 'desktop_or_laptop', device_label: DEVICE_CLASS_LABELS.desktop_or_laptop, is_always_on: false };
+}
+
+function enrichPreviewNode(node: StudioNode) {
+  const cls = classifyPreviewDevice(node);
+  const hw = (node.hardware_json || {}) as Record<string, any>;
+  const loadedRaw = Array.isArray(node.loaded_models_json) ? node.loaded_models_json : [];
+  const loadedModels = loadedRaw
+    .map((m) => (typeof m === 'string' ? m : String((m as any)?.id || (m as any)?.name || '')))
+    .filter(Boolean);
+  const availModels = Array.isArray(hw.available_models) ? hw.available_models : [];
+
+  const hbMs = node.last_heartbeat_at ? Date.parse(node.last_heartbeat_at) : NaN;
+  const ageSec = Number.isFinite(hbMs) ? Math.max(0, Math.round((Date.now() - hbMs) / 1000)) : null;
+  const freshlyOnline =
+    node.status === 'online' &&
+    (node.runtime_type === 'mock_test' ||
+      node.runtime_type === 'browser_webllm' ||
+      (ageSec !== null && ageSec <= NODE_ONLINE_TTL_SEC));
+
+  const pausedReason = typeof hw.paused_reason === 'string' && hw.paused_reason.trim() ? hw.paused_reason.trim() : null;
+  const acceptsTasks =
+    node.status !== 'revoked' &&
+    freshlyOnline &&
+    !pausedReason &&
+    node.runtime_type !== 'mock_test' &&
+    node.runtime_type !== 'browser_webllm';
+
+  const acceptsTasksReason =
+    node.status === 'revoked'
+      ? 'Revoked'
+      : !freshlyOnline
+      ? 'Node offline or heartbeat stale'
+      : pausedReason
+      ? `Paused: ${pausedReason}`
+      : node.runtime_type === 'mock_test'
+      ? 'Mock test adapter (not a real LLM)'
+      : node.runtime_type === 'browser_webllm'
+      ? 'Runs locally in browser tab only'
+      : loadedModels.length > 0
+      ? `Ready (${loadedModels[0]})`
+      : 'Online & accepting tasks';
+
+  const numOrNull = (v: unknown): number | null => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  return {
+    id: node.id,
+    name: node.name,
+    mode: node.mode,
+    runtime_type: node.runtime_type,
+    runtime_version: node.runtime_version || null,
+    status: (node.status === 'revoked' ? 'revoked' : freshlyOnline ? 'online' : 'offline') as 'online' | 'offline' | 'revoked',
+    raw_status: node.status,
+    is_external_api: node.is_external_api,
+    credential_hint: node.credential_hint,
+    has_outbound_bearer: false,
+    endpoint_url: node.endpoint_url,
+    last_heartbeat_at: node.last_heartbeat_at,
+    heartbeat_age_sec: ageSec,
+    freshly_online: freshlyOnline,
+    device_class: cls.device_class,
+    device_label: cls.device_label,
+    is_always_on: cls.is_always_on,
+    os_platform: (hw.os_platform || hw.os || null) as string | null,
+    cpu_cores: numOrNull(hw.cpu_cores),
+    cpu_features: Array.isArray(hw.cpu_features) ? hw.cpu_features.map(String) : [],
+    cpu_arch: (hw.cpu_arch || hw.arch || null) as string | null,
+    cpu_load_pct: numOrNull(hw.cpu_load_pct),
+    ram_total_gb: numOrNull(hw.ram_total_gb ?? hw.physical_ram_gb),
+    ram_free_gb: numOrNull(hw.ram_free_gb ?? hw.physical_ram_free_gb),
+    disk_free_gb: numOrNull(hw.disk_free_gb ?? hw.storage_free_gb),
+    storage_total_gb: numOrNull(hw.storage_total_gb),
+    swap_total_gb: numOrNull(hw.swap_total_gb),
+    abi: (hw.abi || null) as string | null,
+    device_model: (hw.device_model || null) as string | null,
+    soc_model: (hw.soc_model || null) as string | null,
+    android_version: (hw.android_version || null) as string | null,
+    sdk_int: numOrNull(hw.sdk_int),
+    form_factor: (hw.form_factor || null) as string | null,
+    battery_pct: numOrNull(hw.battery_pct),
+    charging: typeof hw.charging === 'boolean' ? hw.charging : null,
+    thermal_c: numOrNull(hw.thermal_c),
+    thermal_status: (hw.thermal_status || null) as string | null,
+    paused_reason: pausedReason,
+    compatibility_status: (hw.compatibility_status || null) as string | null,
+    build_profile: (hw.build_profile || null) as string | null,
+    inference_engine: (hw.inference_engine || null) as string | null,
+    recommended_tier: (hw.recommended_tier || null) as string | null,
+    recommended_models: (hw.recommended_models || null) as string | null,
+    last_tok_per_sec: numOrNull(hw.last_tok_per_sec),
+    wake_lock_active: typeof hw.wake_lock_active === 'boolean' ? hw.wake_lock_active : null,
+    gpu_name: (hw.gpu_name || null) as string | null,
+    gpu_vram_total_gb: numOrNull(hw.gpu_vram_total_gb),
+    gpu_vram_free_gb: numOrNull(hw.gpu_vram_free_gb),
+    queue_depth: Number(node.queue_depth || 0),
+    max_concurrent: Number(hw.max_concurrent || 1),
+    workload_label: `${Number(node.queue_depth || 0)} queued`,
+    loaded_models: loadedModels,
+    available_models: availModels,
+    accepts_tasks: acceptsTasks,
+    accepts_tasks_reason: acceptsTasksReason,
+    created_at: node.created_at,
+  };
+}
+
+function nodeHasModel(enriched: ReturnType<typeof enrichPreviewNode>, model: StudioModel | null): boolean {
+  if (!model) return true;
+  const targetNames = [
+    model.id,
+    model.name,
+    model.storage_key ? path.basename(model.storage_key) : '',
+  ]
+    .map((s) => String(s || '').trim().toLowerCase())
+    .filter(Boolean);
+  const loadedMatch = enriched.loaded_models.some((m) => targetNames.includes(m.toLowerCase()));
+  const availMatch = enriched.available_models.some((m: any) => {
+    const fn = String(m?.filename || m?.name || m?.id || '').toLowerCase();
+    return Boolean(fn && targetNames.some((t) => fn === t || fn.includes(t)));
+  });
+  return loadedMatch || availMatch;
+}
+
+function selectBestPreviewRuntime(
+  state: StudioState,
+  model: StudioModel | null,
+  preferredNodeId: string | null,
+  privateLocalOnly: boolean
+) {
+  const enrichedAll = state.nodes.map(enrichPreviewNode);
+  const eligible = enrichedAll.filter(
+    (d) => d.accepts_tasks && !(privateLocalOnly && d.is_external_api)
+  );
+  let fallbackUsed = false;
+  let fallbackReason: string | null = null;
+  let requestedNodeStatus: string | null = null;
+
+  if (preferredNodeId) {
+    const target = enrichedAll.find((d) => d.id === preferredNodeId);
+    if (!target) {
+      requestedNodeStatus = 'not_found';
+      fallbackUsed = true;
+      fallbackReason = 'Requested node was not found.';
+    } else if (target.status === 'revoked') {
+      requestedNodeStatus = 'revoked';
+      fallbackUsed = true;
+      fallbackReason = `${target.name} has been revoked.`;
+    } else if (!target.freshly_online) {
+      requestedNodeStatus = 'offline';
+      fallbackUsed = true;
+      fallbackReason = `${target.name} is offline or heartbeat stale.`;
+    } else if (target.paused_reason) {
+      requestedNodeStatus = 'paused';
+      fallbackUsed = true;
+      fallbackReason = `${target.name} is paused (${target.paused_reason}).`;
+    } else if (model && !nodeHasModel(target, model)) {
+      requestedNodeStatus = 'model_missing';
+      const altWithModel = eligible.find((d) => d.id !== target.id && nodeHasModel(d, model));
+      if (altWithModel) {
+        return {
+          selected_device: altWithModel,
+          fallback_used: true,
+          fallback_reason: `${target.name} is online but does not have ${model.name} installed. Routed to ${altWithModel.name}.`,
+          requested_node_status: 'model_missing',
+          explanation: `Fallback to ${altWithModel.name} (${altWithModel.device_label}) because ${target.name} lacks ${model.name}.`,
+          alternatives: eligible.filter((d) => d.id !== altWithModel.id),
+        };
+      }
+      return {
+        selected_device: null,
+        fallback_used: false,
+        fallback_reason: `${target.name} is online but does not have ${model.name} installed, and no other online node holds this model.`,
+        requested_node_status: 'model_missing',
+        explanation: `Cannot route ${model.name} to ${target.name}: model is not installed locally on that device (refused silent wrong-model substitution).`,
+        alternatives: eligible,
+      };
+    } else if (target.accepts_tasks) {
+      return {
+        selected_device: target,
+        fallback_used: false,
+        fallback_reason: null,
+        requested_node_status: 'online',
+        explanation: `Selected ${target.name} (${target.device_label}) directly.`,
+        alternatives: eligible.filter((d) => d.id !== target.id),
+      };
+    }
+  }
+
+  const ranked = [...eligible].sort((a, b) => {
+    const score = (d: typeof a) => {
+      let s = 0;
+      if (model && nodeHasModel(d, model)) s += 100;
+      if (d.device_class === 'always_on_server') s += 40;
+      else if (d.device_class === 'android_local' || d.device_class === 'ios_local') s += 15;
+      else s += 20;
+      s -= d.queue_depth * 2;
+      return s;
+    };
+    return score(b) - score(a);
+  });
+
+  const chosen = ranked[0] || null;
+  if (!chosen) {
+    return {
+      selected_device: null,
+      fallback_used: fallbackUsed,
+      fallback_reason: fallbackReason || 'No compatible private runtime node is currently online.',
+      requested_node_status: requestedNodeStatus,
+      explanation: 'No online HAMBAK private runtime node is available (zero paid cloud fallback).',
+      alternatives: [],
+    };
+  }
+  return {
+    selected_device: chosen,
+    fallback_used: fallbackUsed,
+    fallback_reason: fallbackReason,
+    requested_node_status: requestedNodeStatus,
+    explanation: `Routing to ${chosen.name} (${chosen.device_label})${chosen.paused_reason ? '' : ' — ready'}.`,
+    alternatives: ranked.slice(1),
+  };
+}
+
+privateAiStudioRouter.get('/devices', (_req, res) => {
+  const state = loadState();
+  const devices = state.nodes.map(enrichPreviewNode);
+  const alwaysOnRegistered = devices.filter((d) => d.device_class === 'always_on_server' && d.status !== 'revoked');
+  const alwaysOnOnline = alwaysOnRegistered.filter((d) => d.freshly_online);
+  const laptopsOnline = devices.filter(
+    (d) => ['laptop_hp', 'laptop_toshiba', 'desktop_or_laptop'].includes(d.device_class) && d.freshly_online
+  );
+  const androidOnline = devices.filter((d) => d.device_class === 'android_local' && d.freshly_online);
+  const readyCount = devices.filter((d) => d.accepts_tasks).length;
+  const activeDecision = selectBestPreviewRuntime(state, null, null, state.settings.private_local_models_only);
+
+  return res.json({
+    success: true,
+    devices,
+    infrastructure: {
+      cpanel_control_plane: 'cPanel/Express manages models, queues, tokens, and telemetry — never executes GGUF weights.',
+      always_on_registered_count: alwaysOnRegistered.length,
+      always_on_online_count: alwaysOnOnline.length,
+      always_on_ready: alwaysOnOnline.length > 0,
+      laptops_online_count: laptopsOnline.length,
+      android_online_count: androidOnline.length,
+      ready_runtimes_count: readyCount,
+      laptop_independent: alwaysOnOnline.length > 0 || androidOnline.length > 0,
+      recommendation:
+        alwaysOnOnline.length > 0
+          ? 'Always-on HAMBAK server is online and serving requests independently of your laptops.'
+          : androidOnline.length > 0
+          ? 'Android local AI device is online independently. Register an Ubuntu VPS for 24/7 multi-user capacity.'
+          : 'No always-on server or Android local runtime is currently online. Connect Android Kit v1.2.0 or an Ubuntu VPS.',
+      cost_tiers: [
+        {
+          tier: 'Starter CPU VPS',
+          specs: '4 vCPU · 8 GB RAM · 80 GB NVMe',
+          models: '1B–3B Q4_K_M',
+          est_monthly_usd: '$6–$12/mo',
+        },
+        {
+          tier: 'Standard CPU VPS',
+          specs: '8 vCPU · 16 GB RAM · 160 GB NVMe',
+          models: '7B–8B Q4_K_M',
+          est_monthly_usd: '$18–$32/mo',
+        },
+        {
+          tier: 'GPU Accelerated',
+          specs: 'RTX 4090 / A10G · 24 GB VRAM',
+          models: '14B–32B Q4_K_M',
+          est_monthly_usd: '$120–$260/mo',
+        },
+      ],
+    },
+    recommended_node: activeDecision.selected_device,
+    routing_summary: activeDecision.explanation,
+    recent_jobs: (state.inference_jobs || []).slice(0, 20),
+    android_runtime_assessment: {
+      windows_kit_supported_on_android: false,
+      android_kit_available: fs.existsSync(ANDROID_KIT_ZIP) || fs.existsSync(ANDROID_KIT_DIR),
+      android_kit_version: '1.2.0',
+      android_kit_endpoint: '/api/admin/ai/android-kit/download',
+      runtime_binaries_endpoint: '/api/admin/ai/runtime/binaries',
+      recommended_mobile_mode:
+        'Dedicated HAMBAK Android Runtime v1.2.0 (Termux + ARM64 llama.cpp) for independent on-device AI, or Always-On HAMBAK Server when available.',
+      optional_local_options: [
+        'HAMBAK Android Runtime Kit v1.2.0 (Termux + ARM64 llama.cpp + hambak_android_node.py): auto-detects $HOME/hambak-build/build-android/bin/llama-server, supports resumable HTTP Range downloads, thermal/battery safeguards, and offline chat at http://127.0.0.1:8090.',
+        'Native Kotlin + CMake + llama.cpp JNI project (android-ai-runtime/) ready for Android Studio / CI APK compilation (preserves existing android-app/ wrapper APK and signing keys).',
+        'Browser WebLLM (WebGPU) on compatible Chrome devices only (runs pre-converted MLC models, not raw .gguf).',
+      ],
+      ram_sizing_note:
+        'Always size GGUF models using PHYSICAL RAM only — extended/virtual RAM (e.g. RAM Plus, MemFusion, Memory Extension, DRE) is flash swap and too slow for model weights.',
+      storage_note:
+        'Keep models inside Termux home (~/hambak-ai/models/) or app-scoped storage. Set Android battery optimization to Unrestricted for Termux.',
+    },
+    ios_runtime_assessment: {
+      android_kit_supported_on_ios: false,
+      safari_webllm_available: true,
+      native_ios_project_path: 'ios-ai-runtime/',
+      recommended_ios_mode:
+        'Safari 18+ WebGPU (WebLLM) today in browser, or native SwiftUI + Metal / llama.cpp XCFramework companion (ios-ai-runtime/, requires macOS/Xcode + Apple signing).',
+      signing_note:
+        'Building or signing an installable iOS IPA requires macOS, Xcode 15+, and an Apple Developer signing identity/provisioning profile.',
+    },
+    runtime_binaries: loadRuntimeBinaryManifest(),
+    checked_at_utc: new Date().toISOString(),
+  });
+});
+
+privateAiStudioRouter.post('/runtime/select', (req, res) => {
+  const state = loadState();
+  const modelId = req.body?.model_id ? String(req.body.model_id) : null;
+  const nodeId = req.body?.node_id ? String(req.body.node_id) : null;
+  const model = modelId ? state.models.find((m) => m.id === modelId) || null : null;
+  const decision = selectBestPreviewRuntime(state, model, nodeId, state.settings.private_local_models_only);
+  return res.json({ success: true, ...decision });
+});
+
+privateAiStudioRouter.get('/runtime/binaries', (_req, res) => {
+  return res.json({ success: true, ...loadRuntimeBinaryManifest() });
+});
+
+privateAiStudioRouter.get('/android-kit/download', (req, res) => {
+  if (!fs.existsSync(ANDROID_KIT_ZIP)) {
+    return res.status(404).json({
+      success: false,
+      error: 'Android AI kit archive has not been packaged yet.',
+    });
+  }
+  const sha = fileSha256Hex(ANDROID_KIT_ZIP);
+  return streamFileWithRange(req, res, ANDROID_KIT_ZIP, 'hambak-android-ai-node-v1.2.0.zip', 'application/zip', {
+    'X-Hambak-SHA256': sha,
+    'X-Hambak-Kit-Version': '1.2.0',
+  });
+});
+
+// Pull-based Node Queue API mounted at /api/node/v1/*
+export const nodeQueueRouter = express.Router();
+
+// Public/node-accessible runtime binary manifest and Range-capable artifact download
+nodeQueueRouter.get('/runtime/manifest', (_req, res) => {
+  return res.json({ success: true, ...loadRuntimeBinaryManifest() });
+});
+
+nodeQueueRouter.get('/runtime/download/:id', (req, res) => {
+  const artifactId = String(req.params.id || '').replace(/[^a-zA-Z0-9._-]/g, '');
+  if (!artifactId) {
+    return res.status(400).json({ success: false, error: 'Invalid artifact id.' });
+  }
+  const manifest = loadRuntimeBinaryManifest();
+  const artifact = (manifest.artifacts || []).find((a: any) => a.id === artifactId);
+  if (!artifact) {
+    return res.status(404).json({ success: false, error: `Unknown runtime artifact: ${artifactId}` });
+  }
+  if (!artifact.available || !artifact.file_exists_on_disk) {
+    return res.status(404).json({
+      success: false,
+      status: artifact.status,
+      error: `Runtime binary ${artifactId} is not yet imported on this server (status: ${artifact.status}).`,
+    });
+  }
+  const targetPath = path.resolve(RUNTIME_BINARIES_ROOT, artifact.id, path.basename(String(artifact.filename)));
+  if (!isPathInsideRoot(targetPath, RUNTIME_BINARIES_ROOT) || !fs.existsSync(targetPath)) {
+    return res.status(404).json({ success: false, error: 'Artifact file missing.' });
+  }
+  const sha = artifact.sha256 && /^[a-f0-9]{64}$/i.test(artifact.sha256) ? String(artifact.sha256).toLowerCase() : fileSha256Hex(targetPath);
+  return streamFileWithRange(req, res, targetPath, path.basename(targetPath), 'application/gzip', {
+    'X-Hambak-SHA256': sha,
+    'X-Hambak-Artifact-Id': artifact.id,
+  });
+});
+
+function requireNodeAuth(req: Request, res: Response, next: NextFunction) {
+  const authHeader = String(req.headers.authorization || '').trim();
+  const token = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  if (!token || !token.startsWith('hbk_node_')) {
+    return res.status(401).json({ success: false, error: 'Valid node Bearer token required.' });
+  }
+  const tokenHash = crypto.createHash('sha256').update(token).digest();
+  const state = loadState();
+  const matched = state.nodes.find((n) => {
+    if (n.status === 'revoked' || !n.credential_hash) return false;
+    const stored = Buffer.from(n.credential_hash, 'hex');
+    return stored.length === tokenHash.length && crypto.timingSafeEqual(stored, tokenHash);
+  });
+  if (!matched) {
+    return res.status(401).json({ success: false, error: 'Invalid or revoked node credential.' });
+  }
+  (req as any).nodeId = matched.id;
+  return next();
+}
+
+nodeQueueRouter.use(requireNodeAuth);
+
+nodeQueueRouter.post('/heartbeat', (req, res) => {
+  const nodeId = String((req as any).nodeId);
+  const state = loadState();
+  const node = state.nodes.find((n) => n.id === nodeId);
+  if (!node) return res.status(404).json({ success: false, error: 'Node not found.' });
+
+  const now = new Date().toISOString();
+  node.status = 'online';
+  node.last_heartbeat_at = now;
+  if (typeof req.body?.runtime_version === 'string' && req.body.runtime_version.trim()) {
+    node.runtime_version = req.body.runtime_version.trim().slice(0, 120);
+  }
+  if (req.body?.hardware && typeof req.body.hardware === 'object') {
+    const existingHw = (node.hardware_json || {}) as Record<string, unknown>;
+    node.hardware_json = { ...existingHw, ...req.body.hardware };
+  }
+  if (Array.isArray(req.body?.loaded_models)) {
+    node.loaded_models_json = req.body.loaded_models;
+  }
+  if (Number.isFinite(Number(req.body?.queue_depth))) {
+    node.queue_depth = Math.max(0, Math.floor(Number(req.body.queue_depth)));
+  }
+  saveState(state);
+  return res.json({ success: true, node_id: node.id, status: 'online', server_time: now });
+});
+
+nodeQueueRouter.post('/jobs/claim', (req, res) => {
+  const nodeId = String((req as any).nodeId);
+  const state = loadState();
+  state.inference_jobs = state.inference_jobs || [];
+  const job = state.inference_jobs.find((j) => j.status === 'queued' && (!j.node_id || j.node_id === nodeId));
+  if (!job) {
+    return res.json({ success: true, job: null });
+  }
+  job.status = 'claimed';
+  job.node_id = nodeId;
+  saveState(state);
+  return res.json({ success: true, job });
+});
+
+nodeQueueRouter.post('/jobs/:id/chunk', (req, res) => {
+  const nodeId = String((req as any).nodeId);
+  const state = loadState();
+  const job = (state.inference_jobs || []).find((j) => j.id === req.params.id && j.node_id === nodeId);
+  if (!job) return res.status(404).json({ success: false, error: 'Job not found.' });
+  const delta = String(req.body?.delta || req.body?.chunk || '');
+  const cancelRequested = job.status === 'cancelled';
+  if (!cancelRequested) {
+    job.status = 'generating';
+    job.streamed_content = (job.streamed_content || '') + delta;
+    saveState(state);
+  }
+  return res.json({ success: true, job_id: job.id, cancel_requested: cancelRequested });
+});
+
+nodeQueueRouter.post('/jobs/:id/complete', (req, res) => {
+  const nodeId = String((req as any).nodeId);
+  const state = loadState();
+  const job = (state.inference_jobs || []).find((j) => j.id === req.params.id && j.node_id === nodeId);
+  if (!job) return res.status(404).json({ success: false, error: 'Job not found.' });
+  job.status = 'completed';
+  job.result_content = String(req.body?.content || job.streamed_content || '');
+  job.prompt_tokens = Number(req.body?.prompt_tokens || 0);
+  job.completion_tokens = Number(req.body?.completion_tokens || 0);
+  job.total_tokens = Number(req.body?.total_tokens || job.prompt_tokens + job.completion_tokens);
+  job.tokens_per_sec = Number.isFinite(Number(req.body?.tokens_per_sec)) ? Number(req.body.tokens_per_sec) : null;
+  job.latency_ms = Number(req.body?.latency_ms || 0);
+  job.completed_at = new Date().toISOString();
+  saveState(state);
+  return res.json({ success: true, job_id: job.id, status: 'completed' });
+});
+
+nodeQueueRouter.post('/jobs/:id/fail', (req, res) => {
+  const nodeId = String((req as any).nodeId);
+  const state = loadState();
+  const job = (state.inference_jobs || []).find((j) => j.id === req.params.id && j.node_id === nodeId);
+  if (!job) return res.status(404).json({ success: false, error: 'Job not found.' });
+  job.status = 'failed';
+  job.error_message = String(req.body?.error || 'Node reported job failure.').slice(0, 1000);
+  job.completed_at = new Date().toISOString();
+  saveState(state);
+  return res.json({ success: true, job_id: job.id, status: 'failed' });
+});
+
+nodeQueueRouter.get('/models', (_req, res) => {
+  const state = loadState();
+  const models = state.models.map((m) => ({
+    id: m.id,
+    name: m.name,
+    format: m.format,
+    quantization: m.quantization || null,
+    parameter_count: m.parameter_count || null,
+    size_bytes: m.size_bytes,
+    checksum_sha256: m.checksum_sha256,
+    download_url: `/api/node/v1/models/${encodeURIComponent(m.id)}/download`,
+  }));
+  return res.json({ success: true, models });
+});
+
+nodeQueueRouter.get('/models/:id/download', (req, res) => {
+  const state = loadState();
+  const model = state.models.find((m) => m.id === req.params.id);
+  if (!model || !model.storage_key) {
+    return res.status(404).json({ success: false, error: 'Model not found.' });
+  }
+  const filePath = path.resolve(PRIVATE_STORAGE_ROOT, path.basename(model.storage_key));
+  if (!isPathInsideRoot(filePath, PRIVATE_STORAGE_ROOT) || !fs.existsSync(filePath)) {
+    return res.status(404).json({ success: false, error: 'Model file not present on disk.' });
+  }
+  return streamFileWithRange(req, res, filePath, path.basename(model.storage_key), 'application/octet-stream', {
+    'X-Checksum-SHA256': String(model.checksum_sha256 || ''),
+    'X-Model-Filename': path.basename(model.storage_key),
+  });
+});
+
 

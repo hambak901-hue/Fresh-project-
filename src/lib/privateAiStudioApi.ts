@@ -22,6 +22,7 @@ import type {
   ModelIntegrityReport,
   ModelStorageAudit,
   RoutingInfo,
+  RuntimeBinaryManifest,
   RuntimeRoutePreview,
   StagedWorkspaceFile,
   StudioAuditLog,
@@ -253,6 +254,9 @@ export const privateAiStudioApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  getRuntimeBinaries: () =>
+    requestJson<{ success: boolean } & RuntimeBinaryManifest>('/runtime/binaries'),
 
   registerNode: (body: {
     name: string;
@@ -1060,7 +1064,7 @@ export const privateAiStudioApi = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'hambak-android-ai-node.zip';
+    a.download = 'hambak-android-ai-node-v1.2.0.zip';
     document.body.appendChild(a);
     a.click();
     a.remove();
