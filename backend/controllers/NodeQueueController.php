@@ -94,7 +94,12 @@ class NodeQueueController
             || array_key_exists('backend_load_ok', $body)
             || array_key_exists('backends_colocated_with_exe', $body)
             || array_key_exists('cpu_backends_installed', $body)
-            || array_key_exists('gguf_inference_verified', $body);
+            || array_key_exists('gguf_inference_verified', $body)
+            || array_key_exists('credential_auth_ok', $body)
+            || array_key_exists('job_claim_auth_ok', $body)
+            || array_key_exists('last_claim_ok_at', $body)
+            || array_key_exists('last_auth_error', $body)
+            || array_key_exists('last_auth_failure_at', $body);
         if ($hasDeviceMeta || $localModelsRaw !== null) {
             if ($hardware === null) {
                 $existingHw = json_decode((string)($node['hardware_json'] ?? '{}'), true);
@@ -203,10 +208,59 @@ class NodeQueueController
             if (array_key_exists('gguf_inference_verified', $body)) {
                 $hardware['gguf_inference_verified'] = !empty($body['gguf_inference_verified']);
             }
+            if (array_key_exists('credential_auth_ok', $body)) {
+                $hardware['credential_auth_ok'] = $body['credential_auth_ok'] === null ? null : (bool)$body['credential_auth_ok'];
+            }
+            if (array_key_exists('job_claim_auth_ok', $body)) {
+                $hardware['job_claim_auth_ok'] = $body['job_claim_auth_ok'] === null ? null : (bool)$body['job_claim_auth_ok'];
+            }
+            if (array_key_exists('last_claim_ok_at', $body)) {
+                $hardware['last_claim_ok_at'] = $body['last_claim_ok_at'] !== null && trim((string)$body['last_claim_ok_at']) !== ''
+                    ? mb_substr(trim((string)$body['last_claim_ok_at']), 0, 48)
+                    : ($hardware['last_claim_ok_at'] ?? null);
+            }
+            if (array_key_exists('last_auth_error', $body)) {
+                $hardware['last_auth_error'] = $body['last_auth_error'] !== null && trim((string)$body['last_auth_error']) !== ''
+                    ? mb_substr(NodePullQueueService::redactSecrets(trim((string)$body['last_auth_error'])), 0, 500)
+                    : null;
+            }
+            if (array_key_exists('last_auth_failure_at', $body)) {
+                $hardware['last_auth_failure_at'] = $body['last_auth_failure_at'] !== null && trim((string)$body['last_auth_failure_at']) !== ''
+                    ? mb_substr(trim((string)$body['last_auth_failure_at']), 0, 48)
+                    : null;
+            }
+            // If node explicitly reports a 401/NODE_AUTH_FAILED last_error without a newer claim success, record failure timestamp
+            if (
+                isset($hardware['last_error'])
+                && is_string($hardware['last_error'])
+                && \HambakTech\Services\PrivateAiStudio\RuntimeRouterService::isAuthFailureMessage($hardware['last_error'])
+                && (($hardware['job_claim_auth_ok'] ?? null) !== true)
+            ) {
+                $hardware['job_claim_auth_ok'] = false;
+                if (empty($hardware['last_auth_error'])) {
+                    $hardware['last_auth_error'] = $hardware['last_error'];
+                }
+                if (empty($hardware['last_auth_failure_at'])) {
+                    $hardware['last_auth_failure_at'] = gmdate('c');
+                }
+            }
+            // This heartbeat endpoint itself passed authenticateNodeToken()
+            if (($hardware['job_claim_auth_ok'] ?? null) !== false) {
+                $hardware['credential_auth_ok'] = true;
+            }
+            // If node confirms job claim auth succeeded, clear any stale 401/NODE_AUTH_FAILED error
+            if (($hardware['job_claim_auth_ok'] ?? null) === true) {
+                $hardware['credential_auth_ok'] = true;
+                $hardware['last_auth_error'] = null;
+                $hardware['last_auth_failure_at'] = null;
+                if (isset($hardware['last_error']) && is_string($hardware['last_error']) && \HambakTech\Services\PrivateAiStudio\RuntimeRouterService::isAuthFailureMessage($hardware['last_error'])) {
+                    $hardware['last_error'] = null;
+                }
+            }
         }
         if ($localModelsRaw !== null) {
             $sanitizedLocal = [];
-            $validLifecycle = ['downloaded', 'ready_to_load', 'loading', 'loaded', 'generating', 'unloaded', 'failed', 'unsupported'];
+            $validLifecycle = ['downloaded', 'ready_to_load', 'loading', 'loaded', 'generating', 'unloaded', 'failed', 'insufficient_memory', 'unsupported'];
             foreach (array_slice($localModelsRaw, 0, 50) as $lm) {
                 if (!is_array($lm)) {
                     continue;
@@ -280,8 +334,33 @@ class NodeQueueController
         $nodeId = (string)$node['id'];
         $body = $request->getBody() ?: [];
         $commandsOnly = !empty($body['commands_only']);
-        // Refresh heartbeat on active poll
-        $this->db->execute('UPDATE ai_runtime_nodes SET status = "online", last_heartbeat_at = NOW() WHERE id = :id', ['id' => $nodeId]);
+        // Refresh heartbeat AND record confirmed job-claim authentication state
+        $hw = json_decode((string)($node['hardware_json'] ?? '{}'), true);
+        if (!is_array($hw)) {
+            $hw = [];
+        }
+        $hwChanged = (($hw['job_claim_auth_ok'] ?? null) !== true)
+            || !empty($hw['last_auth_error'])
+            || !empty($hw['last_auth_failure_at'])
+            || (isset($hw['last_error']) && is_string($hw['last_error']) && \HambakTech\Services\PrivateAiStudio\RuntimeRouterService::isAuthFailureMessage($hw['last_error']));
+        $nowUtc = gmdate('c');
+        $prevClaimTs = isset($hw['last_claim_ok_at']) ? strtotime((string)$hw['last_claim_ok_at']) : false;
+        if ($hwChanged || $prevClaimTs === false || (time() - $prevClaimTs) >= 10) {
+            $hw['credential_auth_ok'] = true;
+            $hw['job_claim_auth_ok'] = true;
+            $hw['last_claim_ok_at'] = $nowUtc;
+            $hw['last_auth_error'] = null;
+            $hw['last_auth_failure_at'] = null;
+            if (isset($hw['last_error']) && is_string($hw['last_error']) && \HambakTech\Services\PrivateAiStudio\RuntimeRouterService::isAuthFailureMessage($hw['last_error'])) {
+                $hw['last_error'] = null;
+            }
+            $this->db->execute(
+                'UPDATE ai_runtime_nodes SET status = "online", last_heartbeat_at = NOW(), hardware_json = :hw WHERE id = :id',
+                ['hw' => json_encode($hw, JSON_UNESCAPED_SLASHES), 'id' => $nodeId]
+            );
+        } else {
+            $this->db->execute('UPDATE ai_runtime_nodes SET status = "online", last_heartbeat_at = NOW() WHERE id = :id', ['id' => $nodeId]);
+        }
         $job = NodePullQueueService::claimNextJob($this->db, $nodeId, $commandsOnly);
         Response::success(['job' => $job, 'commands_only' => $commandsOnly]);
     }
@@ -295,11 +374,12 @@ class NodeQueueController
         $jobId = trim((string)($params['id'] ?? ''));
         $body = $request->getBody() ?: [];
         $delta = (string)($body['delta'] ?? '');
+        $fullContent = array_key_exists('full_content', $body) && is_string($body['full_content']) ? $body['full_content'] : null;
         $tps = isset($body['tokens_per_sec']) && is_numeric($body['tokens_per_sec']) ? (float)$body['tokens_per_sec'] : null;
         $compTok = isset($body['completion_tokens']) && is_numeric($body['completion_tokens']) ? (int)$body['completion_tokens'] : null;
 
         $this->db->execute('UPDATE ai_runtime_nodes SET status = "online", last_heartbeat_at = NOW() WHERE id = :id', ['id' => (string)$node['id']]);
-        $res = NodePullQueueService::appendChunk($this->db, (string)$node['id'], $jobId, $delta, $tps, $compTok);
+        $res = NodePullQueueService::appendChunk($this->db, (string)$node['id'], $jobId, $delta, $tps, $compTok, $fullContent);
         if (empty($res['ok'])) {
             Response::error((string)($res['error'] ?? 'Unable to append chunk.'), 409, $res);
         }

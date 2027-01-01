@@ -38,3 +38,14 @@
 bash ~/hambak-ai/package_prebuilt_android.sh "$HOME/hambak-build/build-android/bin/llama-server" android-arm64-v8.2-dotprod-fp16
 ```
 Upload the generated archive to `public/downloads/runtimes/android-arm64-v8.2-dotprod-fp16/` and merge `runtime-manifest-entry.json` into `public/downloads/runtimes/manifest.json`.
+
+## Node Goes Offline When Termux Is Minimized / Screen Off
+- Start via the supervised daemon: `bash ~/hambak-ai/start.sh daemon` (keeps `supervisor.lock`, refreshes `termux-wake-lock`, and shows an ongoing notification when `Termux:API` is installed).
+- Run `python3 ~/hambak-ai/hambak_android_node.py status` — if `last_stop_reason` reports *Unexpected stop detected*, Android Force Stop, Low Memory Killer, or OEM battery optimization terminated Termux.
+- Run `python3 ~/hambak-ai/hambak_android_node.py battery-guide` and configure **Unrestricted** battery, disable *Pause app activity if unused*, and allow Termux in your OEM Auto-start manager (e.g., TECNO/Infinix Phone Master → Auto-start & Battery Lab).
+- On Android 12+, if child processes are still killed, enable Developer Options → **Disable child process restrictions** (Android 14+).
+- Android **Force Stop** or swiping Termux away with strict OEM cleaners always terminates non-system apps until reopened; optional `Termux:Boot` recovery can be enabled with `python3 ~/hambak-ai/hambak_android_node.py enable-boot`.
+
+## HTTP 401 / Auth Required (Local Model Still Works)
+- In Studio → Devices → **New Key → Copy API Key**, copy the **full** `hbk_node_...` key (never the masked `…` prefix hint).
+- Run `python3 ~/hambak-ai/hambak_android_node.py set-token` — it writes `config.json` atomically (`chmod 600`) and triggers immediate hot-reload without stopping `llama-server` or unloading your GGUF model.

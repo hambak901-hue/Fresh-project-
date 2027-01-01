@@ -31,3 +31,11 @@ for p in "$BASE_DIR/bin/llama-server" "$HOME/hambak-build/build-android/bin/llam
     echo ""
   fi
 done
+echo "=== Background Service Diagnostics (Zero Secrets) ==="
+python3 "$BASE_DIR/hambak_android_node.py" status || true
+echo ""
+python3 "$BASE_DIR/hambak_android_node.py" boot-status || true
+if [ -f "$BASE_DIR/logs/lifecycle_events.jsonl" ]; then
+  echo "--- recent lifecycle events ---"
+  tail -n 12 "$BASE_DIR/logs/lifecycle_events.jsonl" 2>/dev/null || true
+fi

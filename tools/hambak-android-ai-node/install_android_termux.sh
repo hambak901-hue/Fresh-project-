@@ -38,17 +38,12 @@ if [ -f "$CONFIG_FILE" ]; then
   chmod 600 "$CFG_BAK" 2>/dev/null || true
 fi
 if [ "${HAMBAK_AUTO_START:-0}" = "1" ]; then
-  if [ -f "$INSTALL_DIR/start_hambak_android.sh" ] && grep -q 'start_daemon()' "$INSTALL_DIR/start_hambak_android.sh" 2>/dev/null; then
+  if [ -f "$INSTALL_DIR/hambak_android_node.py" ]; then
+    python3 "$INSTALL_DIR/hambak_android_node.py" stop >/dev/null 2>&1 || true
+  elif [ -f "$INSTALL_DIR/start_hambak_android.sh" ] && grep -q 'start_daemon()' "$INSTALL_DIR/start_hambak_android.sh" 2>/dev/null; then
     bash "$INSTALL_DIR/start_hambak_android.sh" stop >/dev/null 2>&1 || true
   fi
-  if [ -f "$INSTALL_DIR/logs/node.pid" ]; then
-    OLD_NODE_PID="$(tr -cd '0-9' < "$INSTALL_DIR/logs/node.pid" 2>/dev/null || true)"
-    [ -n "$OLD_NODE_PID" ] && kill -TERM "$OLD_NODE_PID" 2>/dev/null || true
-  fi
-  pkill -TERM -f '[h]ambak_android_node\.py run' 2>/dev/null || true
-  pkill -TERM -f "$INSTALL_DIR/bin/[l]lama-server" 2>/dev/null || true
-  sleep 1
-  pkill -KILL -f "$INSTALL_DIR/bin/[l]lama-server" 2>/dev/null || true
+  sleep 0.6
 fi
 if [ -f "$INSTALL_DIR/hambak_android_node.py" ]; then
   mkdir -p "$BACKUP_DIR/agent"

@@ -214,6 +214,15 @@ export interface StudioNode {
   accepts_tasks?: boolean;
   accepts_tasks_reason?: string;
   loaded_models?: string[];
+  heartbeat_online?: boolean;
+  credential_authenticated?: boolean | null;
+  job_claim_authenticated?: boolean | null;
+  runtime_ready?: boolean;
+  model_loaded?: boolean;
+  auth_failure_active?: boolean;
+  last_claim_ok_at?: string | null;
+  last_auth_error?: string | null;
+  last_auth_failure_at?: string | null;
 }
 
 export interface StudioRuntimeHealth {
@@ -732,7 +741,7 @@ export interface UnifiedDevice {
   backend_warning?: string | null;
   gguf_inference_verified?: boolean | null;
   compatibility_status?: string | null;
-  build_profile?: string | null;
+  build_profile?: string | { label?: string; march_flag?: string; profile_id?: string; supported?: boolean } | null;
   inference_engine?: string | null;
   recommended_tier?: string | null;
   recommended_models?: string | null;
@@ -748,6 +757,15 @@ export interface UnifiedDevice {
   available_models: UnifiedDeviceModel[];
   accepts_tasks: boolean;
   accepts_tasks_reason: string;
+  heartbeat_online?: boolean;
+  credential_authenticated?: boolean | null;
+  job_claim_authenticated?: boolean | null;
+  runtime_ready?: boolean;
+  model_loaded?: boolean;
+  auth_failure_active?: boolean;
+  last_claim_ok_at?: string | null;
+  last_auth_error?: string | null;
+  last_auth_failure_at?: string | null;
   created_at: string | null;
 }
 

@@ -23,21 +23,31 @@ What the installer does automatically:
 6. Installs the standalone universal ARM64 `llama-server`, 6 core `.so` libraries, and all 7 multi-ISA `libggml-cpu-android_*.so` backends **co-located in `~/hambak-ai/bin/`** (migrating any stale split `.so` copies out of `lib/`).
 7. Runs `verify-runtime` (checksums, ELF arch, `NEEDED` resolution, co-location check, `--version`, `--help`, and `--list-devices` backend probe) and creates `~/hambak-ai/start.sh`.
 
-## Start & Use
+## Start & Run in Background
 
 ```bash
-bash ~/hambak-ai/start.sh
+bash ~/hambak-ai/start.sh daemon          # Start supervised background service (default)
+bash ~/hambak-ai/start.sh status          # Check supervisor, agent, llama-server, wake-lock & auth
+bash ~/hambak-ai/start.sh restart         # Clean restart
+bash ~/hambak-ai/start.sh stop            # Stop supervisor, agent, llama-server & release wake-lock
+bash ~/hambak-ai/start.sh battery-guide   # Device-specific Android battery optimization steps
 ```
 
-- **100% Offline Local Chat:** Open `http://127.0.0.1:8090` in Chrome/Firefox on the device.
-- **HAMBAK Private AI Studio Sync:** Paste your one-time `hbk_node_...` token into `~/hambak-ai/config.json` (`"node_token"`).
+- **Runs while Termux is minimized:** An independent single-instance supervisor (`logs/supervisor.lock`) keeps the agent running, refreshes `termux-wake-lock`, displays an ongoing notification (when `Termux:API` is installed), and restarts the agent automatically on unexpected exit while **keeping a healthy loaded GGUF model warm**.
+- **Required Android battery setting:** Set Termux → Battery → **Unrestricted**, disable *Pause app activity if unused*, and lock Termux in Recent Apps. On Android 12+, if OEM/Phantom Process Killer still terminates Termux, run `bash ~/hambak-ai/start.sh battery-guide`.
+- **Optional Boot Recovery (opt-in only):** If you install **Termux:Boot** and explicitly want auto-start after reboot, run `python3 ~/hambak-ai/hambak_android_node.py enable-boot` (remove with `disable-boot`).
+- **100% Offline Local Chat:** Open `http://127.0.0.1:8090` in Chrome/Firefox on the device. Local inference continues even if Studio is temporarily unreachable.
+- **HAMBAK Private AI Studio Sync:** Rotate/copy a full `hbk_node_...` key in Studio → Devices → **New Key**, then save it atomically with immediate hot-reload (no model unload):
+  ```bash
+  python3 ~/hambak-ai/hambak_android_node.py set-token
+  ```
 - **Resumable Model Download (HTTP Range + SHA-256):**
   ```bash
   cd ~/hambak-ai
   python3 hambak_android_node.py models
   python3 hambak_android_node.py download 1
   ```
-- **First Physical GGUF Inference Test:**
+- **Local GGUF Inference Test:**
   ```bash
   cd ~/hambak-ai && python3 hambak_android_node.py test-local
   ```

@@ -473,23 +473,56 @@ class PrivateAiStudioController
     {
         $user = $this->requireSuperAdmin($request);
         $id = trim((string)($params['id'] ?? ''));
-        $existing = $this->db->fetchOne('SELECT id, name, status FROM ai_runtime_nodes WHERE id = :id LIMIT 1', ['id' => $id]);
-        if (!$existing) {
+        $rawToken = 'hbk_node_' . bin2hex(random_bytes(18));
+        $newHash = hash('sha256', $rawToken);
+        $hint = substr($rawToken, 0, 12) . '…';
+
+        $txOutcome = null;
+        try {
+            $txOutcome = $this->db->withTransaction(function ($db) use ($id, $newHash, $hint): string {
+                $existing = $db->fetchOne('SELECT id, name, status, runtime_type, hardware_json FROM ai_runtime_nodes WHERE id = :id LIMIT 1 FOR UPDATE', ['id' => $id]);
+                if (!$existing) {
+                    return 'not_found';
+                }
+                if (($existing['status'] ?? '') === 'revoked') {
+                    return 'revoked';
+                }
+                $hw = json_decode((string)($existing['hardware_json'] ?? '{}'), true);
+                if (!is_array($hw)) {
+                    $hw = [];
+                }
+                // Clear stale auth errors belonging to the previous credential so the new key starts clean
+                unset($hw['last_auth_error'], $hw['last_auth_failure_at'], $hw['job_claim_auth_ok'], $hw['credential_auth_ok'], $hw['last_claim_ok_at']);
+                if (isset($hw['last_error']) && is_string($hw['last_error']) && RuntimeRouterService::isAuthFailureMessage($hw['last_error'])) {
+                    unset($hw['last_error']);
+                }
+                $hw['credential_rotated_at'] = gmdate('c');
+
+                $db->execute(
+                    'UPDATE ai_runtime_nodes
+                     SET credential_hash = :ch,
+                         credential_hint = :hint,
+                         hardware_json = :hw,
+                         status = IF(runtime_type = "llama_cpp_pull", "offline", status)
+                     WHERE id = :id AND status <> "revoked"',
+                    ['ch' => $newHash, 'hint' => $hint, 'hw' => json_encode($hw, JSON_UNESCAPED_SLASHES), 'id' => $id]
+                );
+                $verify = $db->fetchOne('SELECT credential_hash FROM ai_runtime_nodes WHERE id = :id LIMIT 1', ['id' => $id]);
+                if (!$verify || !hash_equals(strtolower((string)($verify['credential_hash'] ?? '')), $newHash)) {
+                    throw new \RuntimeException('Credential hash verification failed after update.');
+                }
+                return 'ok';
+            });
+        } catch (\Throwable $e) {
+            Response::error('Failed to rotate node API key atomically; previous key was preserved.', 500, null, 'KEY_ROTATION_FAILED');
+        }
+        if ($txOutcome === 'not_found') {
             Response::notFound('Runtime node not found.');
         }
-        if (($existing['status'] ?? '') === 'revoked') {
+        if ($txOutcome === 'revoked') {
             Response::error('Cannot rotate the API key of a revoked runtime node. Register a new node instead.', 422, null, 'NODE_REVOKED');
         }
-        $rawToken = 'hbk_node_' . bin2hex(random_bytes(18));
-        $hint = substr($rawToken, 0, 12) . '…';
-        $this->db->execute(
-            'UPDATE ai_runtime_nodes
-             SET credential_hash = :ch,
-                 credential_hint = :hint,
-                 status = IF(runtime_type = "llama_cpp_pull", "offline", status)
-             WHERE id = :id',
-            ['ch' => hash('sha256', $rawToken), 'hint' => $hint, 'id' => $id]
-        );
+
         PrivateAiStudioService::audit(
             $this->db,
             (string)$user['id'],
@@ -551,7 +584,7 @@ class PrivateAiStudioController
             if (!$mRow) {
                 Response::notFound('Requested HAMBAK Library model was not found.');
             }
-            $enriched = PrivateAiStudioService::enrichModelRow($this->db, $mRow);
+            $enriched = $this->enrichModelsForLibrary([$mRow], [])[0] ?? $mRow;
             if (strtolower((string)($enriched['format'] ?? '')) !== 'gguf') {
                 Response::error('Only GGUF models can be downloaded to remote llama.cpp devices.', 422, null, 'UNSUPPORTED_FORMAT');
             }

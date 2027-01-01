@@ -320,6 +320,12 @@ const nodeKitMirrorFiles = collectFiles(
   nodeKitSkipFiles
 );
 const nodeKitFiles = [...nodeKitApiFiles, ...nodeKitMirrorFiles];
+const androidKitRootFiles = collectFiles(
+  'tools/hambak-android-ai-node',
+  `${remoteRoot}/tools/hambak-android-ai-node`,
+  nodeKitSkipDirs,
+  nodeKitSkipFiles
+);
 const androidKitApiFiles = collectFiles(
   'tools/hambak-android-ai-node',
   `${remoteRoot}/api/tools/hambak-android-ai-node`,
@@ -332,7 +338,7 @@ const androidKitMirrorFiles = collectFiles(
   nodeKitSkipDirs,
   nodeKitSkipFiles
 );
-const androidKitFiles = [...androidKitApiFiles, ...androidKitMirrorFiles];
+const androidKitFiles = [...androidKitRootFiles, ...androidKitApiFiles, ...androidKitMirrorFiles];
 const runtimeBinaryFiles = fs.existsSync('public/downloads/runtimes')
   ? collectFiles('public/downloads/runtimes', `${remoteRoot}/downloads/runtimes`)
   : [];

@@ -14,8 +14,12 @@ Modes:
   python3 hambak_android_node.py download <id|index>       Resumable HTTP Range download + SHA-256 verify GGUF
   python3 hambak_android_node.py diag [--json]             Zero-secret diagnostic bundle (with crash exit codes)
   python3 hambak_android_node.py test-local [--model F]    Run real GGUF load + token generation check
+  python3 hambak_android_node.py daemon | restart          Start/restart persistent supervised background service
+  python3 hambak_android_node.py status | stop             Inspect or cleanly stop supervisor, agent & llama-server
+  python3 hambak_android_node.py enable-boot | disable-boot | boot-status  Opt-in Termux:Boot recovery
+  python3 hambak_android_node.py battery-guide             Show device-specific Android battery optimization steps
   python3 hambak_android_node.py uninstall [--purge-models] Cleanly remove runtime files (keeps models by default)
-  python3 hambak_android_node.py run                       Start local llama-server + diagnostic UI + Studio sync
+  python3 hambak_android_node.py run [--supervised]        Run agent directly (use 'daemon' for background)
 """
 
 from __future__ import annotations
@@ -43,7 +47,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import getpass
+import random
 import socket
+import tempfile
+
+try:
+    import fcntl
+except Exception:
+    fcntl = None  # type: ignore[assignment]
 
 VERSION = "hambak-android-node-1.2.2"
 KIT_VERSION = "1.2.2"
@@ -58,9 +69,25 @@ LOCAL_MANIFEST_PATH = BASE_DIR / "runtime_manifest.json"
 RUNTIME_CHECKSUMS_PATH = BASE_DIR / "runtime_checksums.json"
 BACKUP_BIN_DIR = BASE_DIR / "bin.bak"
 BACKUP_LIB_DIR = BASE_DIR / "lib.bak"
+SUPERVISOR_PID_PATH = LOGS_DIR / "supervisor.pid"
+SUPERVISOR_LOCK_PATH = LOGS_DIR / "supervisor.lock"
 NODE_PID_PATH = LOGS_DIR / "node.pid"
+NODE_LOCK_PATH = LOGS_DIR / "node.lock"
 LLAMA_PID_PATH = LOGS_DIR / "llama.pid"
+STOP_FLAG_PATH = LOGS_DIR / "stop.flag"
+LIFECYCLE_LOG_PATH = LOGS_DIR / "lifecycle_events.jsonl"
+ACTIVE_JOB_PATH = LOGS_DIR / "active_job.json"
+PENDING_COMPLETIONS_PATH = LOGS_DIR / "pending_completions.json"
+NOTIFICATION_ID = "hambak-ai-node"
+BOOT_SCRIPT_PATH = Path.home() / ".termux" / "boot" / "hambak-ai-node.sh"
 STOP_EVENT = threading.Event()
+HB_WAKE_EVENT = threading.Event()
+WORKER_WAKE_EVENT = threading.Event()
+
+
+def _wake_all_loops() -> None:
+    HB_WAKE_EVENT.set()
+    WORKER_WAKE_EVENT.set()
 
 LLAMA_LOCK = threading.Lock()
 _SECRET_TOKEN_RE = re.compile(r"hbk_node_[A-Za-z0-9]{12,}")
@@ -145,10 +172,15 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "context_size": 0,
     "cpu_threads": 0,
     "heartbeat_interval_sec": 12,
+    "heartbeat_timeout_sec": 10,
     "poll_interval_sec": 1.8,
     "max_tokens_default": 0,
     "auto_start_llama": True,
     "wake_lock": True,
+    "wake_lock_refresh_sec": 90,
+    "foreground_notification": True,
+    "supervisor_enabled": True,
+    "max_supervisor_backoff_sec": 60,
     "thermal_throttle_c": 42.0,
     "thermal_pause_c": 49.0,
     "min_battery_pct": 12,
@@ -235,10 +267,106 @@ class NodeState:
         self.backend_diag_ts: float = 0.0
         self.auth_error_logged: bool = False
         self.config_mtime: float = 0.0
+        self.config_sig: Tuple[int, int] = (0, 0)
         self.hb_connected_logged: bool = False
+        self.credential_auth_ok: Optional[bool] = None
+        self.job_claim_auth_ok: Optional[bool] = None
+        self.last_claim_ok_at: Optional[str] = None
+        self.last_auth_error: Optional[str] = None
+        self.last_auth_failure_at: Optional[str] = None
+        self.instance_lock_fd: Optional[Any] = None
+        self.supervised: bool = False
+        self.supervisor_active: bool = False
+        self.notification_active: bool = False
+        self.last_notification_text: str = ""
+        self.last_notification_ts: float = 0.0
+        self.last_wake_refresh_ts: float = 0.0
+        self.last_heartbeat_ok_at: Optional[str] = None
+        self.last_heartbeat_ts: float = 0.0
+        self.consecutive_hb_failures: int = 0
+        self.cloud_backoff_sec: float = 0.0
+        self.last_llama_health_ts: float = 0.0
+        self.llama_health_failures: int = 0
+        self.battery_cache: Optional[Dict[str, Any]] = None
+        self.battery_cache_ts: float = 0.0
+        self.models_cache_ts: float = 0.0
+        self.models_dir_mtime: float = 0.0
+        self.last_signal_received: Optional[int] = None
+        self.agent_started_ts: float = 0.0
+        self.active_job_id: Optional[str] = None
+        self.active_job_tokens: int = 0
+        self.active_job_started_ts: float = 0.0
+        self.pending_completions_count: int = 0
+        self.last_http_status: Optional[int] = None
+        self.consecutive_net_errors: int = 0
+        self.notif_fail_count: int = 0
+        self.notif_next_retry_ts: float = 0.0
 
 
 STATE = NodeState()
+
+
+def _record_lifecycle_event(event: str, details: Optional[Dict[str, Any]] = None) -> None:
+    """Append a redacted, bounded lifecycle event for honest background-stop diagnostics."""
+    try:
+        LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        if LIFECYCLE_LOG_PATH.exists() and LIFECYCLE_LOG_PATH.stat().st_size > 256 * 1024:
+            prev = LOGS_DIR / "lifecycle_events.jsonl.prev"
+            LIFECYCLE_LOG_PATH.replace(prev)
+        rec: Dict[str, Any] = {"ts": _utc_iso(), "event": event, "pid": os.getpid()}
+        if details:
+            clean_d: Dict[str, Any] = {}
+            for k, v in details.items():
+                if isinstance(v, str):
+                    clean_d[k] = _redact_secrets(v)[:300]
+                elif isinstance(v, (int, float, bool)) or v is None:
+                    clean_d[k] = v
+                else:
+                    clean_d[k] = _redact_secrets(str(v))[:200]
+            rec.update(clean_d)
+        with open(LIFECYCLE_LOG_PATH, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec) + "\n")
+    except Exception:
+        pass
+
+
+def _read_recent_lifecycle_events(limit: int = 10) -> List[Dict[str, Any]]:
+    events: List[Dict[str, Any]] = []
+    try:
+        if LIFECYCLE_LOG_PATH.exists():
+            lines = LIFECYCLE_LOG_PATH.read_text(encoding="utf-8", errors="ignore").splitlines()
+            for line in lines[-max(1, min(50, limit)):]:
+                try:
+                    obj = json.loads(line)
+                    if isinstance(obj, dict):
+                        events.append(obj)
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    return events
+
+
+def _mark_stop_flag(reason: str = "user_stop") -> None:
+    try:
+        LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        STOP_FLAG_PATH.write_text(json.dumps({"reason": reason, "ts": _utc_iso()}) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _clear_stop_flag() -> None:
+    try:
+        STOP_FLAG_PATH.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def _stop_flag_present() -> bool:
+    try:
+        return STOP_FLAG_PATH.exists()
+    except Exception:
+        return False
 
 
 class _SafeStream:
@@ -398,22 +526,160 @@ def cleanup_orphan_llama_server(cfg: Dict[str, Any]) -> int:
     return killed
 
 
-def reload_node_token_if_changed(cfg: Dict[str, Any]) -> bool:
-    """Reload rotated node_token from config.json if the file was updated while running."""
+def _utc_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _is_auth_failure_text(msg: Optional[str]) -> bool:
+    if not msg:
+        return False
+    low = str(msg).lower()
+    return (
+        "http 401" in low
+        or "node_auth_failed" in low
+        or "invalid node_token" in low
+        or "node token was rejected" in low
+        or "unauthorized" in low
+    )
+
+
+def _is_connection_error_text(msg: Optional[str]) -> bool:
+    if not msg:
+        return False
+    low = str(msg).lower()
+    return any(k in low for k in (
+        "connection error on",
+        "timed out",
+        "temporary failure",
+        "connection abort",
+        "errno 103",
+        "errno 104",
+        "connection reset",
+        "broken pipe",
+        "remote end closed",
+        "unexpected_eof",
+        "eof occurred",
+    ))
+
+
+def _is_transient_socket_error(exc: BaseException) -> bool:
+    """Detect normal Android background/Doze/radio-handoff socket resets (e.g. Errno 103 ECONNABORTED)."""
+    import errno as _errno
+    transient_errnos = {
+        _errno.ECONNABORTED,
+        _errno.ECONNRESET,
+        _errno.EPIPE,
+        _errno.ETIMEDOUT,
+        getattr(_errno, "ECONNREFUSED", 111),
+        getattr(_errno, "EHOSTUNREACH", 113),
+        getattr(_errno, "ENETUNREACH", 101),
+    }
+    err_no = getattr(exc, "errno", None)
+    if err_no in transient_errnos:
+        return True
+    reason = getattr(exc, "reason", None)
+    if reason is not None:
+        r_no = getattr(reason, "errno", None)
+        if r_no in transient_errnos:
+            return True
+    low = str(exc).lower()
+    return any(k in low for k in (
+        "errno 103",
+        "errno 104",
+        "errno 32",
+        "software caused connection abort",
+        "connection reset by peer",
+        "broken pipe",
+        "remote end closed",
+        "timed out",
+        "unexpected_eof",
+        "eof occurred",
+    ))
+
+
+def _detect_termux_api_status() -> Dict[str, Any]:
+    """Distinguish between the Termux CLI package (`termux-api`) and the Android companion APK (`com.termux.api`)."""
+    cli_ok = bool(shutil.which("termux-notification"))
+    pkg = "com.termux.api"
+    is_android = (
+        Path("/system/build.prop").exists()
+        or bool(os.environ.get("TERMUX_VERSION"))
+        or str(os.environ.get("PREFIX", "")).startswith("/data/data/com.termux")
+    )
+    app_status = "not_android"
+    if is_android:
+        app_status = "missing_or_unverified"
+        try:
+            if Path(f"/data/data/{pkg}").exists():
+                app_status = "installed"
+        except PermissionError:
+            app_status = "unknown_visibility"
+        except Exception:
+            pass
+        if app_status != "installed":
+            for argv in (["cmd", "package", "path", pkg], ["pm", "path", pkg], ["pm", "list", "packages", pkg]):
+                if not shutil.which(argv[0]):
+                    continue
+                try:
+                    r = subprocess.run(argv, capture_output=True, text=True, timeout=3.0)
+                    out = ((r.stdout or "") + "\n" + (r.stderr or "")).lower()
+                    if f"package:{pkg}" in out or "package:/" in out:
+                        app_status = "installed"
+                        break
+                    if any(k in out for k in ("permission", "securityexception", "denied")):
+                        app_status = "unknown_visibility"
+                except Exception:
+                    continue
+    return {"cli_installed": cli_ok, "app_status": app_status}
+
+
+def _config_file_sig(path: Path) -> Tuple[int, int]:
+    st = path.stat()
+    mtime_ns = getattr(st, "st_mtime_ns", int(st.st_mtime * 1_000_000_000))
+    return (int(mtime_ns), int(st.st_size))
+
+
+def reload_node_token_if_changed(cfg: Dict[str, Any], force: bool = False) -> bool:
+    """Reload rotated node_token from config.json when file changes or force=True (e.g. after HTTP 401)."""
     try:
         if not CONFIG_PATH.exists():
             return False
-        st = CONFIG_PATH.stat()
-        if st.st_mtime <= STATE.config_mtime:
+        sig = _config_file_sig(CONFIG_PATH)
+        if not force and sig == STATE.config_sig:
             return False
         loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
         if not isinstance(loaded, dict):
             return False
         new_token = str(loaded.get("node_token") or "").strip()
-        STATE.config_mtime = st.st_mtime
-        if new_token and new_token != str(cfg.get("node_token") or "").strip():
+        STATE.config_sig = sig
+        STATE.config_mtime = float(CONFIG_PATH.stat().st_mtime)
+        current = str(cfg.get("node_token") or "").strip()
+        if not new_token:
+            if current:
+                cfg["node_token"] = ""
+                STATE.credential_auth_ok = False
+                STATE.job_claim_auth_ok = False
+                STATE.connected = False
+                STATE.last_auth_error = "node_token is empty in config.json"
+                STATE.last_auth_failure_at = _utc_iso()
+                _record_lifecycle_event("auth_token_cleared")
+            return False
+        ok, reason = _validate_node_token(new_token)
+        if not ok:
+            STATE.credential_auth_ok = False
+            STATE.job_claim_auth_ok = False
+            STATE.connected = False
+            STATE.last_auth_error = f"Invalid node_token in config.json: {reason}"
+            STATE.last_auth_failure_at = _utc_iso()
+            _record_lifecycle_event("auth_token_invalid", {"reason": reason})
+            return False
+        if new_token != current:
             cfg["node_token"] = new_token
             STATE.auth_error_logged = False
+            STATE.consecutive_hb_failures = 0
+            STATE.cloud_backoff_sec = 0.0
+            _wake_all_loops()
+            _record_lifecycle_event("auth_token_reloaded")
             print("[AUTH] Reloaded updated node token from config.json (value hidden).")
             return True
     except Exception:
@@ -453,7 +719,6 @@ def select_startup_model(cfg: Dict[str, Any], models_dir: Path, hw: Dict[str, An
         compat_models.sort(
             key=lambda m: (
                 0 if m.get("filename") in verified_map else 1,
-                0 if "smollm" in str(m.get("filename") or "").lower() else 1,
                 float(m.get("size_bytes") or 0),
             )
         )
@@ -685,7 +950,10 @@ def detect_form_factor() -> str:
     return "linux_host"
 
 
-def detect_thermal_and_battery() -> Dict[str, Any]:
+def detect_thermal_and_battery(use_cache: bool = False) -> Dict[str, Any]:
+    now_ts = time.time()
+    if use_cache and STATE.battery_cache is not None and (now_ts - STATE.battery_cache_ts) < 45.0:
+        return dict(STATE.battery_cache)
     out: Dict[str, Any] = {
         "battery_pct": None,
         "charging": None,
@@ -693,7 +961,7 @@ def detect_thermal_and_battery() -> Dict[str, Any]:
         "thermal_status": "unknown",
     }
     if shutil.which("termux-battery-status"):
-        raw = _run_cmd(["termux-battery-status"], timeout=3.0)
+        raw = _run_cmd(["termux-battery-status"], timeout=1.5)
         if raw:
             try:
                 data = json.loads(raw)
@@ -734,6 +1002,8 @@ def detect_thermal_and_battery() -> Dict[str, Any]:
             out["thermal_status"] = "warm"
         else:
             out["thermal_status"] = "cool"
+    STATE.battery_cache = dict(out)
+    STATE.battery_cache_ts = now_ts
     return out
 
 
@@ -914,7 +1184,7 @@ def evaluate_compatibility(hw: Dict[str, Any]) -> Dict[str, Any]:
     return {"status": status, "can_install": status != "unsupported", "blockers": reasons_block, "warnings": reasons_warn, "notes": reasons_info}
 
 
-def probe_hardware(models_dir: Path, cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def probe_hardware(models_dir: Path, cfg: Optional[Dict[str, Any]] = None, fast_cache: bool = False) -> Dict[str, Any]:
     ram_total, ram_free, swap_total = get_memory_info_gb()
     disk_free_gb = storage_total_gb = None
     try:
@@ -938,7 +1208,7 @@ def probe_hardware(models_dir: Path, cfg: Optional[Dict[str, Any]] = None) -> Di
     soc_model = getprop("ro.soc.model") or getprop("ro.hardware") or detect_soc_from_cpuinfo() or None
     cores = os.cpu_count() or 1
     form_factor = detect_form_factor()
-    power = detect_thermal_and_battery()
+    power = detect_thermal_and_battery(use_cache=fast_cache)
     tier = compute_recommended_tier(ram_total)
     build_profile = select_llama_build_profile(abi, cpu_arch, cpu_features)
     os_label = f"Android {android_ver} (Termux)" if android_ver else (
@@ -1043,6 +1313,18 @@ def estimate_kv_cache_mb(ctx: int, size_bytes: int, quant: Optional[str]) -> int
     return int(base_buf + (ctx / 1024.0) * per_1k_ctx)
 
 
+KNOWN_LLAMA_CPP_ARCHS = {
+    "llama", "qwen", "qwen2", "qwen2moe", "qwen2vl", "qwen3", "qwen3moe",
+    "mistral", "mixtral", "gemma", "gemma2", "gemma3", "deepseek", "deepseek2",
+    "phi2", "phi3", "starcoder", "starcoder2", "codellama", "olmo", "olmo2",
+    "granite", "internlm2", "command-r", "mpt", "falcon", "baichuan", "chatglm",
+    "bloom", "gpt2", "gptneox", "stablelm", "smollm", "minicpm", "yi", "orion",
+    "persimmon", "refact", "plamo", "dbrx", "arctic", "nemotron", "exaone",
+}
+
+UNSUPPORTED_QUANT_PREFIXES = ("TQ1_", "TQ2_", "UNKNOWN")
+
+
 def evaluate_model_fit(
     size_bytes: int,
     ram_total_gb: Optional[float],
@@ -1050,32 +1332,134 @@ def evaluate_model_fit(
     ctx: int,
     is_mmproj: bool,
     quant: Optional[str] = None,
+    arch: Optional[str] = None,
+    is_gguf: bool = True,
+    backend_available: bool = True,
+    disk_free_gb: Optional[float] = None,
+    load_failed_msg: Optional[str] = None,
 ) -> Dict[str, Any]:
+    """Classify any GGUF dynamically by hardware resources & metadata (zero hardcoded size ceiling)."""
+    if not is_gguf:
+        return {
+            "label": "INVALID FORMAT",
+            "compatible": False,
+            "compatibility_code": "unsupported_format_or_quant",
+            "compatibility_reason": "File is not a valid GGUF model (bad header magic).",
+            "estimated_ram_mb": 0,
+            "kv_cache_mb": 0,
+        }
     if is_mmproj:
-        return {"label": "MMPROJ (projector)", "compatible": False, "estimated_ram_mb": 0, "kv_cache_mb": 0}
+        return {
+            "label": "MMPROJ (projector)",
+            "compatible": False,
+            "compatibility_code": "unsupported_format_or_quant",
+            "compatibility_reason": "Vision projector (mmproj), not a standalone text LLM.",
+            "estimated_ram_mb": 0,
+            "kv_cache_mb": 0,
+        }
+    arch_l = (arch or "").strip().lower()
+    if arch_l and arch_l not in KNOWN_LLAMA_CPP_ARCHS and arch_l not in ("clip", "mmproj"):
+        return {
+            "label": f"UNSUPPORTED ARCH ({arch_l})",
+            "compatible": False,
+            "compatibility_code": "unsupported_architecture",
+            "compatibility_reason": f"GGUF architecture '{arch_l}' is not confirmed supported by this llama.cpp build.",
+            "estimated_ram_mb": 0,
+            "kv_cache_mb": 0,
+        }
+    quant_u = (quant or "").strip().upper()
+    if quant_u and any(quant_u.startswith(p) for p in UNSUPPORTED_QUANT_PREFIXES):
+        return {
+            "label": f"UNSUPPORTED QUANT ({quant_u})",
+            "compatible": False,
+            "compatibility_code": "unsupported_format_or_quant",
+            "compatibility_reason": f"Quantization '{quant_u}' is not supported by this runtime build.",
+            "estimated_ram_mb": 0,
+            "kv_cache_mb": 0,
+        }
+    if not backend_available:
+        return {
+            "label": "BACKEND UNAVAILABLE",
+            "compatible": False,
+            "compatibility_code": "backend_unavailable",
+            "compatibility_reason": "No runnable llama.cpp compute backend is available on this device.",
+            "estimated_ram_mb": 0,
+            "kv_cache_mb": 0,
+        }
     kv_mb = estimate_kv_cache_mb(ctx, size_bytes, quant)
     weights_mb = size_bytes / (1024**2)
     est_total_mb = int(weights_mb * 1.12 + kv_mb)
+    if disk_free_gb is not None and size_bytes <= 0 and disk_free_gb < 1.0:
+        return {
+            "label": "LOW STORAGE",
+            "compatible": False,
+            "compatibility_code": "insufficient_storage",
+            "compatibility_reason": f"Only {disk_free_gb:.1f} GB free storage remaining.",
+            "estimated_ram_mb": est_total_mb,
+            "kv_cache_mb": kv_mb,
+        }
+    if load_failed_msg:
+        return {
+            "label": "LOAD FAILED",
+            "compatible": False,
+            "compatibility_code": "model_load_failed",
+            "compatibility_reason": _redact_secrets(load_failed_msg)[:200],
+            "estimated_ram_mb": est_total_mb,
+            "kv_cache_mb": kv_mb,
+        }
     if ram_total_gb is None:
-        return {"label": "CHECK RAM", "compatible": True, "estimated_ram_mb": est_total_mb, "kv_cache_mb": kv_mb}
+        return {
+            "label": "CHECK RAM",
+            "compatible": True,
+            "compatibility_code": "supported_ready",
+            "compatibility_reason": "GGUF is valid; physical RAM could not be detected precisely.",
+            "estimated_ram_mb": est_total_mb,
+            "kv_cache_mb": kv_mb,
+        }
     tier = compute_recommended_tier(ram_total_gb)
     max_safe_mb = float(tier["max_safe_gguf_gb"]) * 1024.0
     if max_safe_mb <= 0 or weights_mb > max_safe_mb * 1.25:
-        label = "TOO LARGE (avoid)"
+        label = "INSUFFICIENT RAM (device total)"
         compatible = False
+        code = "supported_insufficient_memory"
+        reason = (
+            f"Supported GGUF ({round(weights_mb)} MB, est. {est_total_mb} MB RAM), "
+            f"but exceeds safe budget ({round(max_safe_mb)} MB) for {ram_total_gb:.1f} GB physical RAM."
+        )
     elif ram_free_gb is not None and ram_free_gb * 1024 < est_total_mb * 0.90:
-        label = "TOO LARGE (low free RAM)"
+        label = "INSUFFICIENT FREE RAM"
         compatible = False
+        code = "supported_insufficient_memory"
+        reason = (
+            f"Supported GGUF (est. {est_total_mb} MB RAM needed), "
+            f"but only {ram_free_gb:.1f} GB physical RAM is free right now — close background apps or use a higher-RAM device."
+        )
     elif weights_mb <= max_safe_mb * 0.72 and (ram_free_gb is None or ram_free_gb * 1024 >= est_total_mb + 512):
         label = "FIT (recommended)"
         compatible = True
+        code = "supported_ready"
+        reason = f"Supported and ready (~{est_total_mb} MB est. RAM incl. {kv_mb} MB KV cache)."
     elif weights_mb <= max_safe_mb:
         label = "TIGHT (close apps)"
         compatible = True
+        code = "supported_ready"
+        reason = f"Supported with tight headroom (~{est_total_mb} MB est. RAM) — close background apps for stability."
     else:
-        label = "TOO LARGE (avoid)"
+        label = "INSUFFICIENT RAM (headroom)"
         compatible = False
-    return {"label": label, "compatible": compatible, "estimated_ram_mb": est_total_mb, "kv_cache_mb": kv_mb}
+        code = "supported_insufficient_memory"
+        reason = (
+            f"Supported GGUF ({round(weights_mb)} MB), "
+            f"currently above safe headroom on {ram_total_gb:.1f} GB physical RAM (extended RAM ignored)."
+        )
+    return {
+        "label": label,
+        "compatible": compatible,
+        "compatibility_code": code,
+        "compatibility_reason": reason,
+        "estimated_ram_mb": est_total_mb,
+        "kv_cache_mb": kv_mb,
+    }
 
 
 def inspect_gguf(path: Path, hw: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -1113,11 +1497,14 @@ def inspect_gguf(path: Path, hw: Optional[Dict[str, Any]] = None) -> Dict[str, A
                 val = _skip_gguf_val(fh, vt)
                 if key in (
                     "general.architecture", "general.name", "general.file_type",
-                    "general.type", "clip.projector_type", "clip.has_vision_encoder",
+                    "general.type", "general.size_label", "clip.projector_type",
+                    "clip.has_vision_encoder",
                 ) or key.endswith(".context_length"):
                     kv[key] = val
             arch = str(kv.get("general.architecture") or "").lower()
             info["architecture"] = arch or None
+            if kv.get("general.size_label"):
+                info["size_label"] = str(kv["general.size_label"])
             ft = kv.get("general.file_type")
             if isinstance(ft, int):
                 info["quantization"] = FILE_TYPES.get(ft, f"FT_{ft}")
@@ -1132,11 +1519,29 @@ def inspect_gguf(path: Path, hw: Optional[Dict[str, Any]] = None) -> Dict[str, A
     except Exception as exc:
         info["error"] = str(exc)
 
-    # Evaluate accurate model lifecycle state (NEVER mark ready_to_load as loaded or usable!)
+    # Evaluate accurate 7-state compatibility & lifecycle (never conflate low free RAM with unsupported arch!)
     ram_total = hw.get("ram_total_gb") if hw else None
     ram_free = hw.get("ram_free_gb") if hw else None
+    disk_free = hw.get("disk_free_gb") if hw else None
     ctx = int(hw.get("recommended_context") or 1024) if hw else 1024
-    fit = evaluate_model_fit(size_bytes, ram_total, ram_free, ctx, bool(info["is_mmproj"]), info.get("quantization"))
+    if info.get("context_length"):
+        ctx = min(ctx, int(info["context_length"]))
+    bdiag = STATE.backend_diag_cache
+    backend_ok = True if bdiag is None else bool(bdiag.get("overall_ok", True))
+    load_err = STATE.model_errors.get(path.name) if STATE.model_states.get(path.name) == "failed" else None
+    fit = evaluate_model_fit(
+        size_bytes,
+        ram_total,
+        ram_free,
+        ctx,
+        bool(info["is_mmproj"]),
+        info.get("quantization"),
+        arch=info.get("architecture"),
+        is_gguf=bool(info["is_gguf"]),
+        backend_available=backend_ok,
+        disk_free_gb=disk_free,
+        load_failed_msg=load_err,
+    )
     info["fit"] = fit
 
     sha_rec = STATE.sha256_models.get(path.name)
@@ -1147,7 +1552,11 @@ def inspect_gguf(path: Path, hw: Optional[Dict[str, Any]] = None) -> Dict[str, A
     info["error_message"] = STATE.model_errors.get(path.name)
 
     transient = STATE.model_states.get(path.name)
-    if not info["standalone_llm"] or not fit["compatible"]:
+    if not info["standalone_llm"]:
+        info["lifecycle_state"] = "unsupported"
+    elif fit.get("compatibility_code") == "supported_insufficient_memory":
+        info["lifecycle_state"] = "insufficient_memory"
+    elif not fit["compatible"] and fit.get("compatibility_code") != "model_load_failed":
         info["lifecycle_state"] = "unsupported"
     elif transient == "loading":
         info["lifecycle_state"] = "loading"
@@ -1563,44 +1972,220 @@ def verify_llama_binary(exe: Optional[Path], cfg: Dict[str, Any], skip_exec: boo
     return info
 
 
-def acquire_wake_lock(enabled: bool) -> None:
+def acquire_wake_lock(enabled: bool, quiet: bool = False) -> bool:
     if not enabled or not shutil.which("termux-wake-lock"):
-        return
+        return False
     try:
-        subprocess.run(["termux-wake-lock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
-        STATE.wake_lock_active = True
-        print("[POWER] Acquired termux-wake-lock.")
+        res = subprocess.run(["termux-wake-lock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+        ok = (res.returncode == 0)
+        if ok:
+            was_active = STATE.wake_lock_active
+            STATE.wake_lock_active = True
+            STATE.last_wake_refresh_ts = time.time()
+            if not quiet and not was_active:
+                print("[POWER] Acquired termux-wake-lock.")
+        return ok
     except Exception:
-        STATE.wake_lock_active = False
+        if not quiet:
+            STATE.wake_lock_active = False
+        return False
 
 
-def release_wake_lock() -> None:
-    if not STATE.wake_lock_active or not shutil.which("termux-wake-unlock"):
+def refresh_wake_lock_if_due(cfg: Dict[str, Any]) -> None:
+    if not cfg.get("wake_lock", True):
+        return
+    base_interval = max(30, int(cfg.get("wake_lock_refresh_sec", 90)))
+    # Refresh more proactively during active background inference so OEMs do not release wake-lock mid-response.
+    interval = min(60, base_interval) if STATE.active_requests > 0 else base_interval
+    if (time.time() - STATE.last_wake_refresh_ts) >= interval:
+        acquire_wake_lock(True, quiet=True)
+
+
+def release_wake_lock(force: bool = False) -> None:
+    if (not force and not STATE.wake_lock_active) or not shutil.which("termux-wake-unlock"):
         return
     try:
         subprocess.run(["termux-wake-unlock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
     except Exception:
         pass
     STATE.wake_lock_active = False
+    STATE.last_wake_refresh_ts = 0.0
 
 
-def resolve_effective_tuning(cfg: Dict[str, Any], hw: Dict[str, Any]) -> Tuple[int, int, int]:
+def update_foreground_notification(cfg: Dict[str, Any], title: str, content: str, force: bool = False) -> bool:
+    """Display/update a persistent ongoing Termux notification when Termux:API is installed."""
+    if not cfg.get("foreground_notification", True) or not shutil.which("termux-notification"):
+        STATE.notification_active = False
+        return False
+    now_ts = time.time()
+    # If Termux:API CLI is installed WITHOUT the companion APK, back off so we don't hang every 15s.
+    if STATE.notif_next_retry_ts > 0.0 and now_ts < STATE.notif_next_retry_ts:
+        return STATE.notification_active
+    signature = f"{title}|{content}"
+    if not force and signature == STATE.last_notification_text and (now_ts - STATE.last_notification_ts) < 120.0:
+        return STATE.notification_active
+    try:
+        res = subprocess.run(
+            [
+                "termux-notification",
+                "--id", NOTIFICATION_ID,
+                "--ongoing",
+                "--priority", "low",
+                "--title", title[:64],
+                "--content", content[:160],
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        )
+        ok = (res.returncode == 0)
+        if ok:
+            STATE.notification_active = True
+            STATE.last_notification_text = signature
+            STATE.last_notification_ts = now_ts
+            STATE.notif_fail_count = 0
+            STATE.notif_next_retry_ts = 0.0
+        else:
+            STATE.notification_active = False
+            STATE.notif_fail_count += 1
+            if STATE.notif_fail_count >= 2:
+                STATE.notif_next_retry_ts = now_ts + 300.0
+        return ok
+    except Exception:
+        STATE.notification_active = False
+        STATE.notif_fail_count += 1
+        if STATE.notif_fail_count >= 2:
+            STATE.notif_next_retry_ts = now_ts + 300.0
+        return False
+
+
+def clear_foreground_notification() -> None:
+    if not shutil.which("termux-notification-remove"):
+        STATE.notification_active = False
+        return
+    try:
+        subprocess.run(
+            ["termux-notification-remove", NOTIFICATION_ID],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        )
+    except Exception:
+        pass
+    STATE.notification_active = False
+    STATE.last_notification_text = ""
+
+
+def _probe_llama_health(cfg: Dict[str, Any], timeout: float = 2.0) -> Tuple[bool, Optional[str]]:
+    """Query local llama-server /health and /v1/models to verify liveness and active model name."""
+    host = str(cfg.get("llama_host") or "127.0.0.1")
+    port = int(cfg.get("llama_port") or 8089)
+    try:
+        with urllib.request.urlopen(f"http://{host}:{port}/health", timeout=timeout) as resp:
+            if resp.status != 200:
+                return False, None
+    except Exception:
+        return False, None
+    model_name: Optional[str] = None
+    try:
+        with urllib.request.urlopen(f"http://{host}:{port}/v1/models", timeout=timeout) as resp:
+            if resp.status == 200:
+                data = json.loads(resp.read().decode("utf-8"))
+                items = data.get("data") or []
+                if items and isinstance(items[0], dict):
+                    raw_id = str(items[0].get("id") or "").strip()
+                    if raw_id:
+                        model_name = os.path.basename(raw_id)
+    except Exception:
+        pass
+    return True, model_name
+
+
+def adopt_existing_llama_server(cfg: Dict[str, Any]) -> bool:
+    """Adopt a healthy already-running llama-server (keeps GGUF warm across agent crash/restart)."""
+    saved_pid = _read_pid_file(LLAMA_PID_PATH)
+    if saved_pid and _pid_alive(saved_pid):
+        cmd = _pid_cmdline(saved_pid)
+        if "llama-server" in cmd:
+            ok, detected_model = _probe_llama_health(cfg, timeout=2.0)
+            if ok:
+                model_path: Optional[str] = None
+                m = re.search(r"-m\s+(\S+)", cmd)
+                if m:
+                    cand = Path(m.group(1))
+                    if cand.is_file():
+                        model_path = str(cand)
+                        if not detected_model:
+                            detected_model = cand.name
+                STATE.llama_running = True
+                STATE.llama_proc = None
+                STATE.runtime_phase = "loaded"
+                STATE.auto_restart_allowed = True
+                STATE.active_model = detected_model or STATE.active_model or "local.gguf"
+                if model_path:
+                    STATE.active_model_path = model_path
+                STATE.llama_health_failures = 0
+                STATE.last_llama_health_ts = time.time()
+                _record_lifecycle_event("llama_adopted", {"llama_pid": saved_pid, "model": STATE.active_model})
+                print(f"[RECOVERY] Adopted healthy running llama-server (pid={saved_pid}, model={STATE.active_model}) — model stayed loaded.")
+                return True
+    return False
+
+
+def _is_llama_pid_alive(cfg: Dict[str, Any]) -> bool:
+    if STATE.llama_proc is not None and STATE.llama_proc.poll() is None:
+        return True
+    saved_pid = _read_pid_file(LLAMA_PID_PATH)
+    if saved_pid and _pid_alive(saved_pid) and "llama-server" in _pid_cmdline(saved_pid):
+        return True
+    return False
+
+
+def resolve_effective_tuning(cfg: Dict[str, Any], hw: Dict[str, Any], model_info: Optional[Dict[str, Any]] = None) -> Tuple[int, int, int]:
+    plan = resolve_dynamic_execution_plan(cfg, hw, model_info=model_info)
+    return int(plan["threads"]), int(plan["ctx"]), int(plan["max_tokens"])
+
+
+def resolve_dynamic_execution_plan(cfg: Dict[str, Any], hw: Dict[str, Any], model_info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Dynamically choose threads, context, batch sizes, and GPU offload from device & GGUF metadata."""
     cfg_threads = int(cfg.get("cpu_threads") or 0)
     threads = cfg_threads if cfg_threads > 0 else int(hw.get("recommended_threads") or 2)
     threads = max(1, min(16, threads))
-    # Thermal throttle protection: drop to 2 threads when warm
     tc = hw.get("thermal_c")
     if isinstance(tc, (int, float)) and tc >= float(cfg.get("thermal_throttle_c", 42.0)):
         threads = max(1, min(threads, 2))
 
     cfg_ctx = int(cfg.get("context_size") or 0)
     ctx = cfg_ctx if cfg_ctx > 0 else int(hw.get("recommended_context") or 1024)
+    if model_info and isinstance(model_info.get("context_length"), int) and model_info["context_length"] > 0:
+        ctx = min(ctx, int(model_info["context_length"]))
     ctx = max(512, min(16384, ctx))
 
     cfg_max_tok = int(cfg.get("max_tokens_default") or 0)
     max_tok = cfg_max_tok if cfg_max_tok > 0 else int(hw.get("recommended_max_tokens") or 256)
     max_tok = max(64, min(2048, max_tok))
-    return threads, ctx, max_tok
+
+    ram_free = hw.get("ram_free_gb")
+    size_mb = float((model_info or {}).get("size_mb") or 0.0)
+    if isinstance(ram_free, (int, float)) and ram_free >= 5.0 and size_mb < 3500:
+        batch_size, ubatch_size = 512, 256
+    elif isinstance(ram_free, (int, float)) and ram_free >= 2.5:
+        batch_size, ubatch_size = 256, 128
+    else:
+        batch_size, ubatch_size = 128, 64
+
+    # Only enable GPU layer offload when a genuine GPU backend is explicitly configured/detected
+    gpu_supported = bool(hw.get("gpu_backend_available")) and bool(cfg.get("enable_gpu_offload", False))
+    ngl = int(cfg.get("gpu_layers") or 99) if gpu_supported else 0
+    return {
+        "threads": threads,
+        "ctx": ctx,
+        "max_tokens": max_tok,
+        "batch_size": batch_size,
+        "ubatch_size": ubatch_size,
+        "ngl": max(0, ngl),
+        "backend": "gpu" if ngl > 0 else "cpu",
+    }
 
 
 def check_runtime_safety_pause(cfg: Dict[str, Any], hw: Dict[str, Any]) -> Optional[str]:
@@ -1760,7 +2345,8 @@ def start_llama_server(cfg: Dict[str, Any], model_path: Path, is_auto_restart: b
 
         LOGS_DIR.mkdir(parents=True, exist_ok=True)
         log_path = LOGS_DIR / "llama-server.log"
-        threads, ctx, _ = resolve_effective_tuning(cfg, hw)
+        plan = resolve_dynamic_execution_plan(cfg, hw, model_info=m_info)
+        threads, ctx = int(plan["threads"]), int(plan["ctx"])
         env = build_llama_env(exe, cfg)
         cmd = [
             str(exe),
@@ -1769,6 +2355,9 @@ def start_llama_server(cfg: Dict[str, Any], model_path: Path, is_auto_restart: b
             "--port", str(port),
             "-c", str(ctx),
             "-t", str(threads),
+            "-b", str(plan["batch_size"]),
+            "-ub", str(plan["ubatch_size"]),
+            "-ngl", str(plan["ngl"]),
             "--parallel", "1",
         ]
         if not is_auto_restart:
@@ -1781,7 +2370,10 @@ def start_llama_server(cfg: Dict[str, Any], model_path: Path, is_auto_restart: b
         STATE.last_exit_code = None
         STATE.last_exit_reason = None
         STATE.last_stderr_tail = None
-        print(f"[LLAMA] Starting ({threads} threads, ctx {ctx}, est {fit.get('estimated_ram_mb')} MB RAM): {exe.name} -m {model_path.name}")
+        print(
+            f"[LLAMA] Starting ({threads}t, ctx={ctx}, batch={plan['batch_size']}/{plan['ubatch_size']}, "
+            f"backend={plan['backend']}, est={fit.get('estimated_ram_mb')} MB RAM): {exe.name} -m {model_path.name}"
+        )
         try:
             start_offset = log_path.stat().st_size if log_path.exists() else 0
             log_fh = open(log_path, "ab")
@@ -1792,7 +2384,15 @@ def start_llama_server(cfg: Dict[str, Any], model_path: Path, is_auto_restart: b
                 f"CMD={' '.join(cmd)} ===\n".encode("utf-8")
             )
             log_fh.flush()
-            proc = subprocess.Popen(cmd, env=env, stdout=log_fh, stderr=subprocess.STDOUT)
+            proc = subprocess.Popen(
+                cmd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                close_fds=True,
+            )
             log_fh.close()
             STATE.llama_proc = proc
             _write_pid_file(LLAMA_PID_PATH, proc.pid)
@@ -1864,6 +2464,10 @@ def stop_llama_server(user_requested: bool = False) -> None:
                 proc.kill()
             except Exception:
                 pass
+    else:
+        saved_pid = _read_pid_file(LLAMA_PID_PATH)
+        if saved_pid and _pid_alive(saved_pid) and "llama-server" in _pid_cmdline(saved_pid):
+            _terminate_pid(saved_pid, timeout_sec=6.0)
     STATE.llama_proc = None
     STATE.llama_running = False
     _remove_pid_file(LLAMA_PID_PATH)
@@ -1878,55 +2482,250 @@ def stop_llama_server(user_requested: bool = False) -> None:
         print(f"[LLAMA] Stopped cleanly{f' (unloaded {prev_model})' if prev_model else ''}.")
 
 
-def api_request(cfg: Dict[str, Any], method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: int = 20) -> Optional[Dict[str, Any]]:
+def api_request(
+    cfg: Dict[str, Any],
+    method: str,
+    path: str,
+    payload: Optional[Dict[str, Any]] = None,
+    timeout: int = 20,
+    _retried_auth: bool = False,
+    _retried_net: int = 0,
+) -> Optional[Dict[str, Any]]:
     base = str(cfg["server_url"]).rstrip("/")
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
-    extra = {"Content-Type": "application/json; charset=utf-8"} if data is not None else None
+    extra = {"Connection": "close"}
+    if data is not None:
+        extra["Content-Type"] = "application/json; charset=utf-8"
+    is_heartbeat = path.startswith("/api/node/v1/heartbeat")
+    is_claim = path.startswith("/api/node/v1/jobs/claim")
+    is_node_api = path.startswith("/api/node/v1/")
+
     headers, token_err = _build_auth_headers(cfg, extra=extra)
     if token_err:
         STATE.connected = False
-        reloaded = reload_node_token_if_changed(cfg)
-        if reloaded:
+        if reload_node_token_if_changed(cfg, force=True):
             headers, token_err = _build_auth_headers(cfg, extra=extra)
     if token_err:
-        STATE.last_error = f"Invalid node_token in config.json: {token_err}"
+        msg = f"Invalid node_token in config.json: {token_err}"
+        STATE.last_error = msg
+        STATE.last_auth_error = msg
+        STATE.last_auth_failure_at = _utc_iso()
+        STATE.credential_auth_ok = False
+        if is_claim or is_heartbeat:
+            STATE.job_claim_auth_ok = False
         if not STATE.auth_error_logged:
             STATE.auth_error_logged = True
+            _record_lifecycle_event("auth_failed", {"path": path, "reason": token_err})
             print(
                 f"[AUTH] Invalid node_token in config.json ({token_err}). "
-                "Generate a full key via Private AI Studio -> Devices -> New Key, then save it with: "
-                "python3 ~/hambak-ai/hambak_android_node.py set-token"
+                "Local offline inference remains available. Generate a full key via Private AI Studio -> Devices -> New Key, "
+                "then save it with: python3 ~/hambak-ai/hambak_android_node.py set-token"
             )
         return None
     try:
         req = urllib.request.Request(f"{base}{path}", data=data, method=method, headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             parsed = json.loads(resp.read().decode("utf-8"))
-            if STATE.auth_error_logged:
+            STATE.consecutive_net_errors = 0
+            if is_heartbeat:
+                STATE.credential_auth_ok = True
+                STATE.consecutive_hb_failures = 0
+                STATE.cloud_backoff_sec = 0.0
+                if STATE.last_error and ("/api/node/v1/heartbeat" in STATE.last_error or _is_connection_error_text(STATE.last_error)):
+                    if not (STATE.job_claim_auth_ok is False and _is_auth_failure_text(STATE.last_error)):
+                        STATE.last_error = None
+            elif is_claim:
+                STATE.credential_auth_ok = True
+                STATE.job_claim_auth_ok = True
+                STATE.last_claim_ok_at = _utc_iso()
+                STATE.last_auth_error = None
+                STATE.last_auth_failure_at = None
+                if STATE.last_error and (_is_auth_failure_text(STATE.last_error) or _is_connection_error_text(STATE.last_error) or "/api/node/v1/jobs/claim" in STATE.last_error):
+                    STATE.last_error = None
+            elif is_node_api:
+                STATE.credential_auth_ok = True
+            if STATE.auth_error_logged and (is_claim or STATE.job_claim_auth_ok is not False):
                 STATE.auth_error_logged = False
+                _record_lifecycle_event("auth_recovered", {"path": path})
                 print("[AUTH] Studio authentication recovered.")
             return parsed
     except urllib.error.HTTPError as exc:
+        STATE.last_http_status = int(exc.code)
         body = _redact_secrets(exc.read().decode("utf-8", errors="ignore")[:300])
-        STATE.last_error = f"HTTP {exc.code} on {path}: {body}"
+        err_msg = f"HTTP {exc.code} on {path}: {body}"
+        if exc.code == 401 and not _retried_auth:
+            if reload_node_token_if_changed(cfg, force=True):
+                print(f"[AUTH] Retrying {path} once with reloaded node token.")
+                return api_request(cfg, method, path, payload, timeout=timeout, _retried_auth=True)
+        STATE.last_error = err_msg
         if exc.code == 401:
             STATE.connected = False
-            reloaded = reload_node_token_if_changed(cfg)
-            if not reloaded and not STATE.auth_error_logged:
+            STATE.credential_auth_ok = False
+            STATE.last_auth_error = err_msg
+            STATE.last_auth_failure_at = _utc_iso()
+            if is_node_api:
+                STATE.job_claim_auth_ok = False
+            if not STATE.auth_error_logged:
                 STATE.auth_error_logged = True
+                _record_lifecycle_event("auth_failed", {"path": path, "http": 401})
                 print(
                     f"[AUTH] HTTP 401 on {path} — node token was rejected or rotated. "
-                    "Save the new full key with: python3 ~/hambak-ai/hambak_android_node.py set-token"
+                    "Local offline inference remains active. Save the new full key with: "
+                    "python3 ~/hambak-ai/hambak_android_node.py set-token"
                 )
         return None
     except Exception as exc:
-        STATE.last_error = _redact_secrets(f"Connection error on {path}: {exc}")
-        STATE.connected = False
+        STATE.last_http_status = None
+        is_transient = _is_transient_socket_error(exc)
+        # Normal Android Doze/radio-handoff socket abort (e.g. Errno 103): retry once immediately on a fresh socket!
+        if is_transient and _retried_net < 1 and not STOP_EVENT.is_set():
+            time.sleep(0.6)
+            return api_request(cfg, method, path, payload, timeout=timeout, _retried_auth=_retried_auth, _retried_net=_retried_net + 1)
+        STATE.consecutive_net_errors += 1
+        err_msg = _redact_secrets(f"Connection error on {path}: {exc}")
+        # Suppress isolated transient socket glitches from Studio's red runtime-error banner;
+        # escalate only when >=3 consecutive network failures persist (or non-transient errors occur).
+        if (not is_transient) or STATE.consecutive_net_errors >= 3:
+            STATE.last_error = err_msg
+        else:
+            _record_lifecycle_event("transient_net_abort", {"path": path, "count": STATE.consecutive_net_errors})
+        # Only flip cloud connected=False immediately on heartbeat failures or when heartbeat itself is stale (>30s).
+        if is_heartbeat or (time.time() - STATE.last_heartbeat_ts) >= 30.0:
+            STATE.connected = False
         return None
 
 
 def api_post(cfg: Dict[str, Any], path: str, payload: Dict[str, Any], timeout: int = 20) -> Optional[Dict[str, Any]]:
     return api_request(cfg, "POST", path, payload, timeout=timeout)
+
+
+def _api_post_with_status(cfg: Dict[str, Any], path: str, payload: Dict[str, Any], timeout: int = 20) -> Tuple[Optional[Dict[str, Any]], Optional[int]]:
+    STATE.last_http_status = None
+    res = api_request(cfg, "POST", path, payload, timeout=timeout)
+    return res, (200 if isinstance(res, dict) else STATE.last_http_status)
+
+
+_JOB_PERSIST_LOCK = threading.Lock()
+
+
+def _atomic_write_json_0600(path: Path, data: Any) -> None:
+    try:
+        LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = path.parent / f".{path.name}.tmp.{os.getpid()}.{threading.get_ident()}"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.chmod(tmp, 0o600)
+        except Exception:
+            pass
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+def _load_pending_completions() -> Dict[str, Dict[str, Any]]:
+    try:
+        if PENDING_COMPLETIONS_PATH.is_file():
+            raw = json.loads(PENDING_COMPLETIONS_PATH.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return {str(k): v for k, v in raw.items() if isinstance(v, dict)}
+    except Exception:
+        pass
+    return {}
+
+
+def _save_pending_completion(job_id: str, complete_payload: Dict[str, Any]) -> None:
+    with _JOB_PERSIST_LOCK:
+        pending = _load_pending_completions()
+        pending[str(job_id)] = {
+            "job_id": str(job_id),
+            "saved_at": _utc_iso(),
+            "attempts": int((pending.get(str(job_id)) or {}).get("attempts") or 0),
+            "payload": complete_payload,
+        }
+        # Bound disk queue to the 25 most recent items
+        if len(pending) > 25:
+            ordered = sorted(pending.items(), key=lambda kv: str(kv[1].get("saved_at") or ""))
+            pending = dict(ordered[-25:])
+        _atomic_write_json_0600(PENDING_COMPLETIONS_PATH, pending)
+        STATE.pending_completions_count = len(pending)
+
+
+def _remove_pending_completion(job_id: str) -> None:
+    with _JOB_PERSIST_LOCK:
+        pending = _load_pending_completions()
+        if str(job_id) in pending:
+            pending.pop(str(job_id), None)
+            if pending:
+                _atomic_write_json_0600(PENDING_COMPLETIONS_PATH, pending)
+            else:
+                try:
+                    PENDING_COMPLETIONS_PATH.unlink(missing_ok=True)
+                except Exception:
+                    pass
+        STATE.pending_completions_count = len(pending)
+
+
+def _is_job_pending_completion(job_id: str) -> bool:
+    with _JOB_PERSIST_LOCK:
+        return str(job_id) in _load_pending_completions()
+
+
+def _save_active_job(job_id: str, model_name: str, started_ts: float, comp_tokens: int, partial_text: str) -> None:
+    _atomic_write_json_0600(ACTIVE_JOB_PATH, {
+        "job_id": str(job_id),
+        "model_name": model_name,
+        "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started_ts)),
+        "updated_at": _utc_iso(),
+        "completion_tokens": int(comp_tokens),
+        "content_chars": len(partial_text),
+    })
+
+
+def _clear_active_job() -> None:
+    try:
+        ACTIVE_JOB_PATH.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def flush_pending_completions(cfg: Dict[str, Any], max_items: int = 5) -> int:
+    """Retry delivering persisted finished responses after background network outages (idempotent)."""
+    with _JOB_PERSIST_LOCK:
+        pending = _load_pending_completions()
+        STATE.pending_completions_count = len(pending)
+        if not pending:
+            return 0
+        items = sorted(pending.items(), key=lambda kv: str(kv[1].get("saved_at") or ""))[:max(1, max_items)]
+
+    delivered = 0
+    for job_id, entry in items:
+        payload = entry.get("payload")
+        if not isinstance(payload, dict):
+            _remove_pending_completion(job_id)
+            continue
+        res, http_code = _api_post_with_status(cfg, f"/api/node/v1/jobs/{job_id}/complete", payload, timeout=18)
+        if isinstance(res, dict) and res.get("ok"):
+            _remove_pending_completion(job_id)
+            delivered += 1
+            _record_lifecycle_event("pending_completion_delivered", {"job_id": job_id, "duplicate": bool(res.get("duplicate"))})
+            print(f"[RECOVERY] Delivered persisted response for job {job_id}.")
+        elif http_code in (404, 409):
+            # Server explicitly rejected (job deleted/reassigned/already closed) — stop retrying forever.
+            _remove_pending_completion(job_id)
+            _record_lifecycle_event("pending_completion_dropped", {"job_id": job_id, "http": http_code})
+        else:
+            # Transient outage or 401 — keep safely on disk and retry later!
+            with _JOB_PERSIST_LOCK:
+                cur = _load_pending_completions()
+                if job_id in cur:
+                    cur[job_id]["attempts"] = int(cur[job_id].get("attempts") or 0) + 1
+                    cur[job_id]["last_attempt_at"] = _utc_iso()
+                    _atomic_write_json_0600(PENDING_COMPLETIONS_PATH, cur)
+            break
+    return delivered
 
 
 def sanitize_filename(raw: str) -> str:
@@ -2217,15 +3016,39 @@ def cmd_install_runtime(cfg: Dict[str, Any], force: bool = False) -> None:
     )
 
 
-def send_heartbeat_now(cfg: Dict[str, Any]) -> None:
-    """Push an immediate status/model-lifecycle update to Private AI Studio."""
-    if not cfg.get("node_token"):
-        return
+def _scan_models_cached(models_dir: Path, hw: Dict[str, Any], force: bool = False) -> List[Dict[str, Any]]:
+    now_ts = time.time()
+    dir_mtime = 0.0
+    try:
+        if models_dir.exists():
+            dir_mtime = float(models_dir.stat().st_mtime)
+    except Exception:
+        pass
+    if (
+        not force
+        and STATE.models_found
+        and (now_ts - STATE.models_cache_ts) < 25.0
+        and dir_mtime == STATE.models_dir_mtime
+    ):
+        return STATE.models_found
+    models = scan_models(models_dir, hw=hw)
+    STATE.models_found = models
+    STATE.models_cache_ts = now_ts
+    STATE.models_dir_mtime = dir_mtime
+    return models
+
+
+def send_heartbeat_now(cfg: Dict[str, Any], force_scan: bool = False) -> bool:
+    """Push an immediate, fast status/model-lifecycle update to Private AI Studio."""
+    reload_node_token_if_changed(cfg)
+    if not str(cfg.get("node_token") or "").strip():
+        STATE.connected = False
+        return False
     models_dir = Path(cfg["models_dir"])
-    STATE.hardware = probe_hardware(models_dir, cfg)
+    STATE.hardware = probe_hardware(models_dir, cfg, fast_cache=not force_scan)
     STATE.paused_reason = check_runtime_safety_pause(cfg, STATE.hardware)
     try:
-        STATE.models_found = scan_models(models_dir, hw=STATE.hardware)
+        STATE.models_found = _scan_models_cached(models_dir, STATE.hardware, force=force_scan)
     except Exception:
         pass
     loaded = [{"id": STATE.active_model}] if (STATE.llama_running and STATE.active_model) else []
@@ -2259,20 +3082,34 @@ def send_heartbeat_now(cfg: Dict[str, Any]) -> None:
     bdiag = STATE.backend_diag_cache or {}
     hw_payload = dict(STATE.hardware)
     hw_payload["llama_running"] = STATE.llama_running
+    hw_payload["local_inference_ready"] = bool(STATE.llama_running and STATE.active_model and STATE.paused_reason is None)
     hw_payload["active_model"] = STATE.active_model if STATE.llama_running else None
     hw_payload["runtime_phase"] = STATE.runtime_phase
     hw_payload["restart_count"] = STATE.restart_count
     hw_payload["auto_restart_allowed"] = STATE.auto_restart_allowed
-    hw_payload["last_error"] = _redact_secrets(str(STATE.last_error or "")) or None
+    hw_payload["supervisor_active"] = STATE.supervisor_active
+    hw_payload["wake_lock_active"] = STATE.wake_lock_active
+    hw_payload["foreground_notification_active"] = STATE.notification_active
+    hw_payload["boot_recovery_enabled"] = BOOT_SCRIPT_PATH.is_file()
+    reported_err = _redact_secrets(str(STATE.last_error or "")) or None
+    if reported_err and _is_connection_error_text(reported_err) and STATE.consecutive_net_errors < 3:
+        reported_err = None
+    hw_payload["last_error"] = reported_err
     hw_payload["last_exit_code"] = STATE.last_exit_code
     hw_payload["last_exit_reason"] = _redact_secrets(str(STATE.last_exit_reason or "")) or None
     hw_payload["last_stderr_tail"] = _redact_secrets(str(STATE.last_stderr_tail or ""))[:800] or None
+    hw_payload["credential_auth_ok"] = STATE.credential_auth_ok
+    hw_payload["job_claim_auth_ok"] = STATE.job_claim_auth_ok
+    hw_payload["last_claim_ok_at"] = STATE.last_claim_ok_at
+    hw_payload["last_auth_error"] = _redact_secrets(str(STATE.last_auth_error or "")) or None
+    hw_payload["last_auth_failure_at"] = STATE.last_auth_failure_at
 
     accepts_tasks = (
         bool(cfg.get("accepts_tasks", True))
         and STATE.llama_running
         and bool(STATE.active_model)
         and STATE.paused_reason is None
+        and STATE.job_claim_auth_ok is not False
     )
     payload: Dict[str, Any] = {
         "runtime_version": VERSION,
@@ -2291,27 +3128,45 @@ def send_heartbeat_now(cfg: Dict[str, Any]) -> None:
         "backend_error": _redact_secrets(str(bdiag.get("backend_error") or "")) or None,
         "backend_warning": _redact_secrets(str(bdiag.get("backend_warning") or "")) or None,
         "gguf_inference_verified": bool(STATE.verified_models),
+        "credential_auth_ok": STATE.credential_auth_ok,
+        "job_claim_auth_ok": STATE.job_claim_auth_ok,
+        "last_claim_ok_at": STATE.last_claim_ok_at,
+        "last_auth_error": _redact_secrets(str(STATE.last_auth_error or "")) or None,
+        "last_auth_failure_at": STATE.last_auth_failure_at,
         "hardware": hw_payload,
         "loaded_models": loaded,
         "local_models": local_models,
         "active_requests": STATE.active_requests,
     }
-    res = api_post(cfg, "/api/node/v1/heartbeat", payload, timeout=15)
+    hb_timeout = max(5, min(20, int(cfg.get("heartbeat_timeout_sec", 10))))
+    res = api_post(cfg, "/api/node/v1/heartbeat", payload, timeout=hb_timeout)
     if res and res.get("success"):
         was_connected = STATE.connected
         STATE.connected = True
         STATE.last_heartbeat = time.strftime("%Y-%m-%d %H:%M:%S")
+        STATE.last_heartbeat_ok_at = _utc_iso()
+        STATE.last_heartbeat_ts = time.time()
+        STATE.consecutive_hb_failures = 0
+        STATE.cloud_backoff_sec = 0.0
         if not was_connected or not STATE.hb_connected_logged:
+            if STATE.hb_connected_logged and not was_connected:
+                _record_lifecycle_event("cloud_recovered", {"model": STATE.active_model})
             STATE.hb_connected_logged = True
             print(
                 f"[SYNC] Studio heartbeat OK ({STATE.last_heartbeat}) — "
                 f"phase={STATE.runtime_phase}, active_model={STATE.active_model if STATE.llama_running else 'none'}, "
                 f"accepts_tasks={accepts_tasks}, verified_models={len(STATE.verified_models)}"
             )
-    else:
-        if STATE.connected:
-            print(f"[SYNC] Heartbeat lost ({_redact_secrets(str(STATE.last_error or 'unreachable'))}); will keep retrying.")
-        STATE.connected = False
+        return True
+    STATE.consecutive_hb_failures = min(10, STATE.consecutive_hb_failures + 1)
+    if STATE.connected:
+        _record_lifecycle_event("cloud_offline", {"error": str(STATE.last_error or "unreachable")[:160]})
+        print(
+            f"[SYNC] Heartbeat lost ({_redact_secrets(str(STATE.last_error or 'unreachable'))}); "
+            "keeping local model warm and retrying with backoff."
+        )
+    STATE.connected = False
+    return False
 
 
 def execute_node_command(cfg: Dict[str, Any], job: Dict[str, Any]) -> None:
@@ -2465,6 +3320,11 @@ def execute_job(cfg: Dict[str, Any], job: Dict[str, Any]) -> None:
         return
 
     job_id = str(job["id"])
+    if _is_job_pending_completion(job_id):
+        print(f"[JOB] {job_id} already completed locally — flushing persisted response instead of re-running.")
+        flush_pending_completions(cfg)
+        return
+
     messages = job.get("messages") or []
     options = opts if isinstance(opts, dict) else {}
     models_dir = Path(cfg["models_dir"])
@@ -2477,7 +3337,7 @@ def execute_job(cfg: Dict[str, Any], job: Dict[str, Any]) -> None:
         return
 
     # Strict per-job model verification (NEVER silently run the wrong model or cloud fallback!)
-    STATE.models_found = scan_models(models_dir, hw=hw)
+    STATE.models_found = _scan_models_cached(models_dir, hw=hw)
     target_path = resolve_local_model_for_job(job, STATE.models_found)
     requested_label = str(job.get("model_name") or job.get("model_id") or "")
     if requested_label and requested_label.lower() not in ("private local gguf", "local-default"):
@@ -2504,21 +3364,71 @@ def execute_job(cfg: Dict[str, Any], job: Dict[str, Any]) -> None:
     temperature = float(options.get("temperature") or 0.35)
     url = f"http://{cfg['llama_host']}:{cfg['llama_port']}/v1/chat/completions"
 
+    started = time.time()
+    active_model_name = STATE.active_model or "android-local-gguf"
     with STATE.lock:
         STATE.active_requests += 1
+        STATE.active_job_id = job_id
+        STATE.active_job_tokens = 0
+        STATE.active_job_started_ts = started
         STATE.runtime_phase = "generating"
         if STATE.active_model:
             STATE.model_states[STATE.active_model] = "generating"
 
-    started = time.time()
+    _save_active_job(job_id, active_model_name, started, 0, "")
+    update_foreground_notification(cfg, "HAMBAK AI Node v1.2.2", f"Generating · {active_model_name}", force=True)
+
+    # Decoupled snapshot state shared between the SSE reader (never blocked by network!)
+    # and the background chunk publisher thread (uses idempotent full_content snapshots).
+    snap_lock = threading.Lock()
+    snap: Dict[str, Any] = {"collected": "", "tokens": 0, "done": False}
+    cancel_ev = threading.Event()
+    pub_wake = threading.Event()
+
+    def _chunk_publisher() -> None:
+        last_sent_len = 0
+        last_keepalive_ts = 0.0
+        while not STOP_EVENT.is_set() and not cancel_ev.is_set():
+            pub_wake.wait(0.65)
+            pub_wake.clear()
+            with snap_lock:
+                cur_text = str(snap["collected"])
+                cur_tok = int(snap["tokens"])
+                is_done = bool(snap["done"])
+            now = time.time()
+            should_send = (len(cur_text) > last_sent_len) or (
+                not is_done and (now - last_keepalive_ts) >= 20.0
+            )
+            if should_send and cur_text:
+                delta_part = cur_text[last_sent_len:] if len(cur_text) >= last_sent_len else ""
+                elapsed = max(0.05, now - started)
+                res = api_post(cfg, f"/api/node/v1/jobs/{job_id}/chunk", {
+                    "delta": delta_part,
+                    "full_content": cur_text,
+                    "tokens_per_sec": round(cur_tok / elapsed, 2),
+                    "completion_tokens": cur_tok,
+                }, timeout=8)
+                if isinstance(res, dict):
+                    last_sent_len = len(cur_text)
+                    last_keepalive_ts = now
+                    if res.get("cancel_requested"):
+                        cancel_ev.set()
+                        break
+            if is_done:
+                break
+
+    pub_thread = threading.Thread(target=_chunk_publisher, daemon=True)
+    pub_thread.start()
+
     collected = ""
     comp_tokens = 0
     cancelled = False
+    last_disk_save = started
     try:
         req = urllib.request.Request(
             url,
             data=json.dumps({
-                "model": STATE.active_model or "android-local-gguf",
+                "model": active_model_name,
                 "messages": messages,
                 "max_tokens": max(32, min(2048, max_tokens)),
                 "temperature": max(0.0, min(1.5, temperature)),
@@ -2527,10 +3437,11 @@ def execute_job(cfg: Dict[str, Any], job: Dict[str, Any]) -> None:
             method="POST",
             headers={"Content-Type": "application/json"},
         )
-        buffer = ""
-        last_flush = time.time()
-        with urllib.request.urlopen(req, timeout=240) as resp:
+        with urllib.request.urlopen(req, timeout=300) as resp:
             for raw_line in resp:
+                if cancel_ev.is_set() or STOP_EVENT.is_set():
+                    cancelled = cancel_ev.is_set()
+                    break
                 line = raw_line.decode("utf-8", errors="ignore").strip()
                 if not line.startswith("data:"):
                     continue
@@ -2545,28 +3456,23 @@ def execute_job(cfg: Dict[str, Any], job: Dict[str, Any]) -> None:
                 if not delta:
                     continue
                 collected += delta
-                buffer += delta
                 comp_tokens += 1
+                with snap_lock:
+                    snap["collected"] = collected
+                    snap["tokens"] = comp_tokens
+                with STATE.lock:
+                    STATE.active_job_tokens = comp_tokens
                 now = time.time()
-                if len(buffer) >= 40 or (now - last_flush) >= 0.45:
-                    elapsed = max(0.05, now - started)
-                    res = api_post(cfg, f"/api/node/v1/jobs/{job_id}/chunk", {
-                        "delta": buffer,
-                        "tokens_per_sec": round(comp_tokens / elapsed, 2),
-                        "completion_tokens": comp_tokens,
-                    }, timeout=15)
-                    buffer = ""
-                    last_flush = now
-                    if res and res.get("cancel_requested"):
-                        cancelled = True
-                        break
-        if buffer and not cancelled:
-            elapsed = max(0.05, time.time() - started)
-            api_post(cfg, f"/api/node/v1/jobs/{job_id}/chunk", {
-                "delta": buffer,
-                "tokens_per_sec": round(comp_tokens / elapsed, 2),
-                "completion_tokens": comp_tokens,
-            }, timeout=15)
+                if (now - last_disk_save) >= 5.0:
+                    _save_active_job(job_id, active_model_name, started, comp_tokens, collected)
+                    last_disk_save = now
+                if len(collected) >= 32 and comp_tokens % 2 == 0:
+                    pub_wake.set()
+
+        with snap_lock:
+            snap["done"] = True
+        pub_wake.set()
+        pub_thread.join(timeout=4.0)
 
         latency_ms = int((time.time() - started) * 1000)
         tps = round(comp_tokens / max(0.05, latency_ms / 1000.0), 2)
@@ -2574,20 +3480,44 @@ def execute_job(cfg: Dict[str, Any], job: Dict[str, Any]) -> None:
         if not cancelled and comp_tokens > 0 and STATE.active_model:
             mark_model_inference_verified(STATE.active_model, tps, latency_ms)
         prompt_est = max(1, sum(len(str(m.get("content", ""))) for m in messages) // 4)
-        api_post(cfg, f"/api/node/v1/jobs/{job_id}/complete", {
+        complete_payload = {
             "content": collected,
-            "model_name": STATE.active_model or "android-local-gguf",
+            "model_name": active_model_name,
             "prompt_tokens": prompt_est,
             "completion_tokens": comp_tokens,
             "total_tokens": prompt_est + comp_tokens,
             "tokens_per_sec": tps,
             "latency_ms": latency_ms,
             "cancelled": cancelled,
-        }, timeout=20)
+        }
+        # Persist BEFORE sending /complete so temporary background network loss NEVER loses a finished answer!
+        _save_pending_completion(job_id, complete_payload)
+        delivered = False
+        for attempt, delay in enumerate((0.0, 2.0, 5.0)):
+            if delay > 0:
+                if _sleep_interruptible(delay):
+                    break
+            comp_res, http_code = _api_post_with_status(cfg, f"/api/node/v1/jobs/{job_id}/complete", complete_payload, timeout=18)
+            if isinstance(comp_res, dict) and comp_res.get("ok"):
+                _remove_pending_completion(job_id)
+                delivered = True
+                break
+            if http_code in (404, 409):
+                _remove_pending_completion(job_id)
+                delivered = True
+                break
         with STATE.lock:
             STATE.completed_requests += 1
-        print(f"[JOB] {job_id} {'cancelled' if cancelled else 'completed'} ({comp_tokens} tok, {tps} tok/s, {latency_ms} ms)")
+        if delivered:
+            print(f"[JOB] {job_id} {'cancelled' if cancelled else 'completed'} ({comp_tokens} tok, {tps} tok/s, {latency_ms} ms)")
+        else:
+            _record_lifecycle_event("completion_queued_offline", {"job_id": job_id, "tokens": comp_tokens})
+            print(f"[JOB] {job_id} finished locally ({comp_tokens} tok) — saved to pending_completions.json for auto-delivery on reconnect.")
     except Exception as exc:
+        with snap_lock:
+            snap["done"] = True
+        pub_wake.set()
+        pub_thread.join(timeout=2.0)
         err_msg = _redact_secrets(str(exc))
         STATE.last_error = err_msg
         with STATE.lock:
@@ -2595,24 +3525,148 @@ def execute_job(cfg: Dict[str, Any], job: Dict[str, Any]) -> None:
         api_post(cfg, f"/api/node/v1/jobs/{job_id}/fail", {"error": err_msg}, timeout=15)
         print(f"[JOB] {job_id} failed: {err_msg}")
     finally:
+        _clear_active_job()
         with STATE.lock:
             STATE.active_requests = max(0, STATE.active_requests - 1)
+            STATE.active_job_id = None
+            STATE.active_job_tokens = 0
+            STATE.active_job_started_ts = 0.0
             if STATE.llama_running:
                 STATE.runtime_phase = "loaded"
                 if STATE.active_model:
                     STATE.model_states[STATE.active_model] = "loaded"
+        title, content = _notification_summary()
+        update_foreground_notification(cfg, title, content, force=True)
+
+
+def _sleep_interruptible(seconds: float, wake_ev: Optional[threading.Event] = None) -> bool:
+    """Wait up to seconds; return True if STOP_EVENT fired, False on timeout or wake_ev."""
+    deadline = time.time() + max(0.1, seconds)
+    while not STOP_EVENT.is_set():
+        if wake_ev is not None and wake_ev.is_set():
+            wake_ev.clear()
+            return False
+        rem = deadline - time.time()
+        if rem <= 0:
+            return False
+        STOP_EVENT.wait(min(0.5, rem))
+    return True
+
+
+def _notification_summary() -> Tuple[str, str]:
+    title = "HAMBAK AI Node v1.2.2"
+    model = STATE.active_model if STATE.llama_running else None
+    if STATE.active_requests > 0:
+        tok = STATE.active_job_tokens
+        return title, f"Generating ({tok} tok) · {model or 'local'}"
+    if STATE.job_claim_auth_ok is False or STATE.credential_auth_ok is False:
+        return title, f"Auth required · Local: {model or 'standby'}"
+    if STATE.connected and model:
+        return title, f"Online · {model}"
+    if STATE.llama_running and model:
+        return title, f"Offline local · {model} (retrying sync)"
+    if STATE.connected:
+        return title, "Online · Standby (no model loaded)"
+    return title, "Running in background · retrying sync"
+
+
+def keepalive_loop(cfg: Dict[str, Any]) -> None:
+    """Network-independent thread keeping wake-lock & foreground notification alive during outages/generation."""
+    while not STOP_EVENT.is_set():
+        try:
+            refresh_wake_lock_if_due(cfg)
+            title, content = _notification_summary()
+            update_foreground_notification(cfg, title, content, force=(STATE.active_requests > 0))
+        except Exception:
+            pass
+        if _sleep_interruptible(15.0):
+            break
+
+
+def _check_llama_liveness(cfg: Dict[str, Any], max_restarts: int) -> None:
+    """Detect exited OR hung llama-server (including adopted processes) and recover safely."""
+    if STATE.user_stopped or not STATE.auto_restart_allowed or not STATE.active_model_path:
+        return
+    crashed = False
+    rc: Optional[int] = None
+    if STATE.llama_proc is not None and STATE.llama_proc.poll() is not None:
+        crashed = True
+        rc = STATE.llama_proc.poll()
+    elif STATE.llama_running and (time.time() - STATE.last_llama_health_ts) >= 20.0:
+        STATE.last_llama_health_ts = time.time()
+        if not _is_llama_pid_alive(cfg):
+            crashed = True
+            rc = None
+        else:
+            healthy, _ = _probe_llama_health(cfg, timeout=2.0)
+            if healthy:
+                STATE.llama_health_failures = 0
+            else:
+                STATE.llama_health_failures += 1
+                if STATE.llama_health_failures >= 3:
+                    crashed = True
+                    _record_lifecycle_event("llama_unhealthy", {"model": STATE.active_model, "failures": STATE.llama_health_failures})
+                    stop_llama_server(user_requested=False)
+
+    if not crashed:
+        return
+
+    tail = _read_log_tail(LOGS_DIR / "llama-server.log", 1000)
+    reason, recoverable = classify_llama_failure(rc, tail)
+    if not recoverable:
+        _record_runtime_failure(Path(STATE.active_model_path).name, f"{reason} (exit {rc})", rc, reason, tail, False)
+        _record_lifecycle_event("llama_fatal_exit", {"exit_code": rc, "reason": reason})
+        send_heartbeat_now(cfg)
+    elif STATE.restart_count < max_restarts and STATE.paused_reason is None:
+        STATE.restart_count += 1
+        backoff = min(30, 2 ** STATE.restart_count)
+        print(f"[RECOVERY] llama-server exited/unhealthy (code {rc}: {reason}); restart {STATE.restart_count}/{max_restarts} in {backoff}s...")
+        _record_lifecycle_event("llama_restart", {"attempt": STATE.restart_count, "exit_code": rc})
+        STATE.llama_running = False
+        STATE.llama_health_failures = 0
+        STATE.runtime_phase = "loading"
+        send_heartbeat_now(cfg)
+        if _sleep_interruptible(backoff, WORKER_WAKE_EVENT):
+            return
+        if not STATE.user_stopped and start_llama_server(cfg, Path(STATE.active_model_path), is_auto_restart=True):
+            STATE.restart_count = 0
+        send_heartbeat_now(cfg)
+    else:
+        _record_runtime_failure(
+            Path(STATE.active_model_path).name,
+            f"Stopped restarting after {STATE.restart_count} failed attempts. Last exit {rc}: {reason}",
+            rc, reason, tail, False,
+        )
+        _record_lifecycle_event("llama_restart_exhausted", {"attempts": STATE.restart_count, "exit_code": rc})
+        send_heartbeat_now(cfg)
 
 
 def heartbeat_loop(cfg: Dict[str, Any]) -> None:
-    interval = max(8, int(cfg.get("heartbeat_interval_sec", 12)))
+    base_interval = max(8, int(cfg.get("heartbeat_interval_sec", 12)))
     while not STOP_EVENT.is_set():
         try:
-            send_heartbeat_now(cfg)
+            refresh_wake_lock_if_due(cfg)
+            # Keep foreground indicator updated without spamming Termux:API
+            title, content = _notification_summary()
+            update_foreground_notification(cfg, title, content)
+            ok = send_heartbeat_now(cfg)
+            if ok:
+                wait_sec = float(base_interval)
+            elif STATE.job_claim_auth_ok is False or STATE.credential_auth_ok is False:
+                # Auth failure: check config hot-reload quickly via HB_WAKE_EVENT, avoid hammering 401
+                wait_sec = min(30.0, max(12.0, float(base_interval) * 2.0))
+            else:
+                # Cloud unreachable: exponential backoff with jitter capped inside Studio's window
+                n = min(6, max(1, STATE.consecutive_hb_failures))
+                wait_sec = min(45.0, max(6.0, 4.0 * (1.6 ** n))) + random.uniform(0.2, 1.5)
+                STATE.cloud_backoff_sec = round(wait_sec, 1)
         except Exception as exc:
             STATE.connected = False
             STATE.last_error = _redact_secrets(f"Heartbeat loop error: {exc}")
             print(f"[WARN] Heartbeat iteration failed (retrying): {STATE.last_error}")
-        STOP_EVENT.wait(interval)
+            wait_sec = float(base_interval)
+        if _sleep_interruptible(wait_sec, HB_WAKE_EVENT):
+            break
 
 
 def worker_loop(cfg: Dict[str, Any]) -> None:
@@ -2621,67 +3675,45 @@ def worker_loop(cfg: Dict[str, Any]) -> None:
     consecutive_errors = 0
     while not STOP_EVENT.is_set():
         try:
-            # Controlled crash recovery ONLY if llama-server died AFTER previously starting cleanly!
-            # Permanent errors (missing .so, SIGILL, OOM, bad GGUF, port conflict) disable auto-restart.
-            if (
-                not STATE.user_stopped
-                and STATE.auto_restart_allowed
-                and STATE.active_model_path
-                and STATE.llama_proc is not None
-                and STATE.llama_proc.poll() is not None
-            ):
-                rc = STATE.llama_proc.poll()
-                tail = _read_log_tail(LOGS_DIR / "llama-server.log", 1000)
-                reason, recoverable = classify_llama_failure(rc, tail)
-                if not recoverable:
-                    _record_runtime_failure(Path(STATE.active_model_path).name, f"{reason} (exit {rc})", rc, reason, tail, False)
-                    send_heartbeat_now(cfg)
-                elif STATE.restart_count < max_restarts and STATE.paused_reason is None:
-                    STATE.restart_count += 1
-                    backoff = min(30, 2 ** STATE.restart_count)
-                    print(f"[RECOVERY] llama-server exited (code {rc}: {reason}); restart {STATE.restart_count}/{max_restarts} in {backoff}s...")
-                    STATE.llama_running = False
-                    STATE.runtime_phase = "loading"
-                    send_heartbeat_now(cfg)
-                    if STOP_EVENT.wait(backoff):
-                        break
-                    if not STATE.user_stopped and start_llama_server(cfg, Path(STATE.active_model_path), is_auto_restart=True):
-                        STATE.restart_count = 0
-                    send_heartbeat_now(cfg)
-                else:
-                    _record_runtime_failure(
-                        Path(STATE.active_model_path).name,
-                        f"Stopped restarting after {STATE.restart_count} failed attempts. Last exit {rc}: {reason}",
-                        rc, reason, tail, False,
-                    )
-                    send_heartbeat_now(cfg)
+            _check_llama_liveness(cfg, max_restarts)
+            if STOP_EVENT.is_set():
+                break
 
-            if not cfg.get("node_token"):
-                reload_node_token_if_changed(cfg)
-                STOP_EVENT.wait(2.5)
+            reload_node_token_if_changed(cfg)
+            if not str(cfg.get("node_token") or "").strip():
+                _sleep_interruptible(2.5, WORKER_WAKE_EVENT)
                 continue
+
+            # Flush any persisted completed responses before claiming new jobs (never drop answers across outages!)
+            flush_pending_completions(cfg)
 
             # Always poll Studio for control commands (load_model / download_model / delete_model)
             # even when llama-server is stopped or failed — pass commands_only=True so we never steal chat jobs!
             commands_only = (not STATE.llama_running) or (STATE.paused_reason is not None)
-            res = api_post(cfg, "/api/node/v1/jobs/claim", {"commands_only": commands_only}, timeout=15)
+            res = api_post(cfg, "/api/node/v1/jobs/claim", {"commands_only": commands_only}, timeout=12)
             if isinstance(res, dict):
                 consecutive_errors = 0
                 job = res.get("job")
                 if job and job.get("id"):
                     execute_job(cfg, job)
                 else:
-                    STOP_EVENT.wait(poll_sec if not commands_only else max(2.2, poll_sec))
+                    if _sleep_interruptible(poll_sec if not commands_only else max(2.2, poll_sec), WORKER_WAKE_EVENT):
+                        break
             else:
-                consecutive_errors = min(6, consecutive_errors + 1)
-                backoff = min(15.0, poll_sec * (1.5 ** consecutive_errors))
-                STOP_EVENT.wait(backoff)
+                consecutive_errors = min(7, consecutive_errors + 1)
+                if STATE.job_claim_auth_ok is False:
+                    backoff = min(30.0, 5.0 + consecutive_errors * 3.0)
+                else:
+                    backoff = min(30.0, poll_sec * (1.5 ** consecutive_errors)) + random.uniform(0.1, 0.8)
+                if _sleep_interruptible(backoff, WORKER_WAKE_EVENT):
+                    break
         except Exception as exc:
-            consecutive_errors = min(6, consecutive_errors + 1)
+            consecutive_errors = min(7, consecutive_errors + 1)
             err_msg = _redact_secrets(str(exc))
             STATE.last_error = f"Worker loop error: {err_msg}"
             print(f"[WARN] Worker loop recovered from error (retrying): {err_msg}")
-            STOP_EVENT.wait(min(15.0, 2.0 * consecutive_errors))
+            if _sleep_interruptible(min(20.0, 2.0 * consecutive_errors), WORKER_WAKE_EVENT):
+                break
 
 
 def make_handler(cfg: Dict[str, Any]):
@@ -2779,6 +3811,17 @@ def make_handler(cfg: Dict[str, Any]):
                 self._send_json(200, {"ok": True, "deleted": fname})
                 return
 
+            if self.path == "/api/local/auth/reload":
+                reloaded = reload_node_token_if_changed(cfg, force=True)
+                _wake_all_loops()
+                self._send_json(200, {
+                    "ok": True,
+                    "reloaded": reloaded,
+                    "token_configured": bool(str(cfg.get("node_token") or "").strip()),
+                    "llama_running": STATE.llama_running,
+                })
+                return
+
             if self.path != "/api/local/chat":
                 self._send_json(404, {"error": "Not found"})
                 return
@@ -2845,10 +3888,29 @@ def make_handler(cfg: Dict[str, Any]):
 
         def do_GET(self) -> None:
             if self.path == "/api/local/status":
-                hw = STATE.hardware or probe_hardware(Path(cfg["models_dir"]), cfg)
+                hw = STATE.hardware or probe_hardware(Path(cfg["models_dir"]), cfg, fast_cache=True)
                 self._send_json(200, {
                     "version": VERSION,
                     "connected": STATE.connected,
+                    "local_inference_ready": bool(STATE.llama_running and STATE.active_model and STATE.paused_reason is None),
+                    "last_heartbeat_ok_at": STATE.last_heartbeat_ok_at,
+                    "cloud_backoff_sec": STATE.cloud_backoff_sec,
+                    "consecutive_hb_failures": STATE.consecutive_hb_failures,
+                    "credential_auth_ok": STATE.credential_auth_ok,
+                    "job_claim_auth_ok": STATE.job_claim_auth_ok,
+                    "last_claim_ok_at": STATE.last_claim_ok_at,
+                    "last_auth_error": _redact_secrets(str(STATE.last_auth_error or "")) or None,
+                    "last_auth_failure_at": STATE.last_auth_failure_at,
+                    "supervised": STATE.supervised,
+                    "supervisor_active": STATE.supervisor_active,
+                    "wake_lock_active": STATE.wake_lock_active,
+                    "foreground_notification_active": STATE.notification_active,
+                    "termux_wake_lock_available": bool(shutil.which("termux-wake-lock")),
+                    "termux_notification_available": bool(shutil.which("termux-notification")),
+                    "active_job_id": STATE.active_job_id,
+                    "active_job_tokens": STATE.active_job_tokens,
+                    "pending_completions_count": STATE.pending_completions_count,
+                    "boot_recovery_enabled": BOOT_SCRIPT_PATH.is_file(),
                     "llama_running": STATE.llama_running,
                     "runtime_phase": STATE.runtime_phase,
                     "active_model": STATE.active_model,
@@ -2856,25 +3918,27 @@ def make_handler(cfg: Dict[str, Any]):
                     "active_context": STATE.active_context,
                     "paused_reason": STATE.paused_reason,
                     "last_tok_per_sec": STATE.last_tok_per_sec,
-                    "last_error": STATE.last_error,
+                    "last_error": _redact_secrets(str(STATE.last_error or "")) or None,
                     "last_exit_code": STATE.last_exit_code,
-                    "last_exit_reason": STATE.last_exit_reason,
-                    "last_stderr_tail": STATE.last_stderr_tail,
+                    "last_exit_reason": _redact_secrets(str(STATE.last_exit_reason or "")) or None,
+                    "last_stderr_tail": _redact_secrets(str(STATE.last_stderr_tail or ""))[:800] or None,
                     "restart_count": STATE.restart_count,
                     "auto_restart_allowed": STATE.auto_restart_allowed,
                     "log_tail": _read_log_tail(LOGS_DIR / "llama-server.log", 1000),
                     "completed_requests": STATE.completed_requests,
                     "failed_requests": STATE.failed_requests,
                     "hardware": hw,
-                    "models": scan_models(Path(cfg["models_dir"]), hw=hw),
+                    "models": _scan_models_cached(Path(cfg["models_dir"]), hw),
                 })
                 return
             hw = STATE.hardware or {}
             compat = hw.get("compatibility") or {}
             bp = hw.get("build_profile") or {}
             studio_url = html.escape(str(cfg.get("server_url") or "https://hambaktech.com.ng"))
-            badge = "STUDIO SYNCED" if STATE.connected else ("OFFLINE LOCAL" if STATE.llama_running else ("ERROR" if STATE.runtime_phase == "error" else "STANDBY"))
-            badge_bg = "#10b981" if STATE.connected else ("#3b82f6" if STATE.llama_running else ("#ef4444" if STATE.runtime_phase == "error" else "#f59e0b"))
+            cloud_badge = "AUTH REQUIRED" if (STATE.job_claim_auth_ok is False or STATE.credential_auth_ok is False) else ("STUDIO SYNCED" if STATE.connected else "CLOUD OFFLINE")
+            cloud_bg = "#ef4444" if cloud_badge == "AUTH REQUIRED" else ("#10b981" if STATE.connected else "#f59e0b")
+            local_badge = "LOCAL AI READY" if (STATE.llama_running and STATE.active_model and not STATE.paused_reason) else ("ERROR" if STATE.runtime_phase == "error" else "LOCAL STANDBY")
+            local_bg = "#3b82f6" if local_badge == "LOCAL AI READY" else ("#ef4444" if local_badge == "ERROR" else "#64748b")
             bat = hw.get("battery_pct")
             bat_str = f"{bat}%" + (" (charging)" if hw.get("charging") else "") if bat is not None else "n/a"
             temp_str = f" · {hw['thermal_c']}°C ({hw.get('thermal_status')})" if hw.get("thermal_c") is not None else ""
@@ -2889,7 +3953,7 @@ def make_handler(cfg: Dict[str, Any]):
                 )
             pause_html = f"<p style='color:#fbbf24;font-size:12px'><strong>Paused:</strong> {html.escape(STATE.paused_reason)}</p>" if STATE.paused_reason else ""
             model_rows = ""
-            for m in scan_models(Path(cfg["models_dir"]), hw=hw):
+            for m in _scan_models_cached(Path(cfg["models_dir"]), hw):
                 fn = html.escape(m["filename"])
                 fn_js = html.escape(json.dumps(m["filename"]), quote=True)
                 st = html.escape(str(m.get("lifecycle_state") or "downloaded"))
@@ -2915,13 +3979,14 @@ def make_handler(cfg: Dict[str, Any]):
             b_coloc = bool(bdiag.get("backends_colocated_with_exe"))
             backends_lbl = f"{b_cnt} in bin/" if (b_cnt > 0 and b_coloc) else (f"{b_cnt} misplaced" if b_cnt > 0 else "Not checked")
             inf_ver_lbl = "YES" if STATE.verified_models else "Not yet verified"
+            bg_lbl = f"Sup:{'ON' if STATE.supervisor_active else 'OFF'} · Wake:{'ON' if STATE.wake_lock_active else 'OFF'} · Notif:{'ON' if STATE.notification_active else 'OFF'}"
             page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>HAMBAK Android AI Diagnostics v{KIT_VERSION}</title>
 <style>
 *{{box-sizing:border-box}}body{{margin:0;background:#131314;color:#e3e3e3;font-family:system-ui,-apple-system,sans-serif;padding:clamp(12px,3vw,24px);max-width:980px;margin-inline:auto}}
 .card{{background:#1e1f20;border:1px solid rgba(255,255,255,.09);border-radius:16px;padding:16px;margin-bottom:14px}}
-.badge{{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;background:{badge_bg};color:#0b1116;margin-left:6px}}
+.badge{{display:inline-block;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;color:#0b1116;margin-left:6px}}
 .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;font-size:12px}}
 .stat{{background:#131314;border-radius:10px;padding:9px 11px;word-break:break-word}}.stat span{{display:block;color:#8e918f;font-size:10px;text-transform:uppercase;margin-bottom:2px}}
 textarea{{width:100%;background:#131314;color:#fff;border:1px solid rgba(255,255,255,.15);border-radius:12px;padding:12px;font:inherit;min-height:92px}}
@@ -2932,8 +3997,8 @@ code{{background:#131314;padding:1px 5px;border-radius:5px;font-size:11.5px}}ul{
 a{{color:#8ab4f8}}
 @media(min-width:720px){{.layout{{display:grid;grid-template-columns:1.1fr .9fr;gap:14px;align-items:start}}}}
 </style></head><body>
-<h2>HAMBAK Android AI Diagnostics v{KIT_VERSION} <span class="badge">{badge}</span></h2>
-<p style="font-size:12.5px;color:#9aa0a6;margin:0 0 12px">Primary chat workspace: <a href="{studio_url}">HAMBAK Private AI Studio</a>. This local address is for <strong>Direct Offline Mode</strong> &amp; diagnostics.</p>
+<h2>HAMBAK Android AI Diagnostics v{KIT_VERSION} <span class="badge" style="background:{cloud_bg}">{cloud_badge}</span><span class="badge" style="background:{local_bg}">{local_badge}</span></h2>
+<p style="font-size:12.5px;color:#9aa0a6;margin:0 0 12px">Primary chat workspace: <a href="{studio_url}">HAMBAK Private AI Studio</a>. Local inference stays active even when Studio is temporarily unreachable.</p>
 {pause_html}{err_html}
 <div class="layout"><div class="card"><strong>Direct On-Device Chat (Offline Local)</strong>
 <p style="font-size:12px;color:#9aa0a6;margin:4px 0 10px">Runs strictly on this phone. Works without internet. Zero cloud API fallback.</p>
@@ -2944,11 +4009,13 @@ a{{color:#8ab4f8}}
 <div class="stat"><span>Device</span>{html.escape(str(hw.get('device_model') or hw.get('abi') or 'Android'))}</div>
 <div class="stat"><span>Profile</span>{html.escape(str(bp.get('profile_id') or 'n/a'))}</div>
 <div class="stat"><span>Loaded Model</span>{html.escape(str(STATE.active_model if STATE.llama_running else 'None loaded'))}</div>
+<div class="stat"><span>Background</span>{html.escape(bg_lbl)}</div>
 <div class="stat"><span>Physical RAM</span>{html.escape(str(hw.get('ram_free_gb')))} / {html.escape(str(hw.get('ram_total_gb')))} GB</div>
 <div class="stat"><span>Storage Free</span>{html.escape(str(hw.get('disk_free_gb')))} GB</div>
 <div class="stat"><span>Power / Thermal</span>{html.escape(bat_str + temp_str)}</div>
 <div class="stat"><span>CPU Backends</span>{html.escape(backends_lbl)}</div>
 <div class="stat"><span>GGUF Verified</span>{html.escape(inf_ver_lbl)}</div>
+<div class="stat"><span>Last Sync</span>{html.escape(str(STATE.last_heartbeat_ok_at or 'never'))}</div>
 <div class="stat"><span>Compatibility</span>{html.escape(str(compat.get('status') or 'unknown').upper())}</div>
 <div class="stat"><span>Last Speed</span>{html.escape(str(STATE.last_tok_per_sec or '—'))} tok/s</div>
 </div></div><div class="card"><strong>Local Models</strong><ul>{model_rows}</ul></div></div></div>
@@ -3059,12 +4126,21 @@ def cmd_diag(cfg: Dict[str, Any], as_json: bool = False) -> None:
     models_dir = Path(cfg["models_dir"])
     hw = probe_hardware(models_dir, cfg)
     exe = find_llama_server(cfg)
+    sup_pid = _read_pid_file(SUPERVISOR_PID_PATH)
+    sup_alive = bool(sup_pid and _pid_alive(sup_pid) and "hambak_android_node" in _pid_cmdline(sup_pid))
     report = {
         "version": VERSION,
         "generated_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "base_dir": str(BASE_DIR),
         "config_present": CONFIG_PATH.exists(),
         "node_token_configured": bool(cfg.get("node_token")),
+        "background": {
+            "supervisor_running": sup_alive,
+            "supervisor_pid": sup_pid if sup_alive else None,
+            "stop_flag_present": _stop_flag_present(),
+            "boot_recovery_enabled": BOOT_SCRIPT_PATH.is_file(),
+            "recent_lifecycle_events": _read_recent_lifecycle_events(12),
+        },
         "hardware": hw,
         "runtime_binary": verify_llama_binary(exe, cfg),
         "models": scan_models(models_dir, hw=hw),
@@ -3249,51 +4325,707 @@ def cmd_uninstall(purge_models: bool = False) -> None:
         print("[INFO] Downloaded models in ./models were preserved. Pass --purge-models to remove them.")
 
 
+def _iter_supervisor_pids() -> List[int]:
+    pids: List[int] = []
+    proc_root = Path("/proc")
+    if proc_root.is_dir():
+        for entry in proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            pid = int(entry.name)
+            if pid <= 1 or pid == os.getpid():
+                continue
+            cmd = _pid_cmdline(pid)
+            if "hambak_android_node" in cmd and " supervise" in cmd:
+                pids.append(pid)
+    return pids
+
+
+def _iter_agent_pids() -> List[int]:
+    pids: List[int] = []
+    proc_root = Path("/proc")
+    if proc_root.is_dir():
+        for entry in proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            pid = int(entry.name)
+            if pid <= 1 or pid == os.getpid():
+                continue
+            cmd = _pid_cmdline(pid)
+            if "hambak_android_node" in cmd and any(tok in cmd for tok in (" run", " start")):
+                pids.append(pid)
+    return pids
+
+
+def _fetch_local_status(cfg: Dict[str, Any], timeout: float = 3.0) -> Optional[Dict[str, Any]]:
+    status_port = int(cfg.get("status_port", 8090))
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{status_port}/api/local/status", timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
+def _build_detached_env() -> Dict[str, str]:
+    env = os.environ.copy()
+    env["PYTHONUNBUFFERED"] = "1"
+    lib_paths = [str(BASE_DIR / "bin"), str(BASE_DIR / "lib")]
+    if env.get("HAMBAK_ALLOW_TERMUX_LIBS") == "1" and env.get("PREFIX"):
+        pref_lib = os.path.join(env["PREFIX"], "lib")
+        if os.path.isdir(pref_lib):
+            lib_paths.append(pref_lib)
+    existing_ld = env.get("LD_LIBRARY_PATH", "")
+    env["LD_LIBRARY_PATH"] = ":".join(lib_paths + ([existing_ld] if existing_ld else []))
+    if env.get("GGML_BACKEND_PATH") and not os.path.isfile(env["GGML_BACKEND_PATH"]):
+        env.pop("GGML_BACKEND_PATH", None)
+    return env
+
+
+def _rotate_node_log_if_large(log_path: Path) -> None:
+    try:
+        if log_path.exists() and log_path.stat().st_size > 5 * 1024 * 1024:
+            prev = LOGS_DIR / "node.log.prev"
+            log_path.replace(prev)
+    except Exception:
+        pass
+
+
+def cmd_battery_guide() -> None:
+    mfg = (getprop("ro.product.manufacturer") or "").strip().lower()
+    sdk_raw = getprop("ro.build.version.sdk")
+    sdk = int(sdk_raw) if sdk_raw.isdigit() else 0
+    print("=== Android Background & Battery Optimization Guide ===")
+    print("Required so Android does not suspend Termux when minimized or screen-off:")
+    print("1. Termux App Info -> Battery -> select 'Unrestricted' (or 'No restrictions').")
+    print("2. Termux App Info -> disable 'Pause app activity if unused' / 'Remove permissions if unused'.")
+    print("3. Lock Termux in Recent Apps (swipe up -> tap icon or pull down -> Lock).")
+    print("4. Keep Termux's persistent notification enabled (shows wake-lock is held).")
+    if sdk >= 31:
+        print("5. Android 12+ Phantom Process Killer: if background kills persist, disable child-process")
+        print("   restrictions via Developer Options -> 'Disable child process restrictions' (Android 14+).")
+    if any(k in mfg for k in ("tecno", "infinix", "itel", "transsion")):
+        print("6. TECNO/Infinix/Transsion (HiOS/XOS): Phone Master -> Auto-start management -> Allow Termux;")
+        print("   Battery Lab -> Advanced Settings -> disable battery optimization for Termux & Termux:API.")
+    elif any(k in mfg for k in ("xiaomi", "redmi", "poco")):
+        print("6. Xiaomi/Redmi/POCO (MIUI/HyperOS): Termux -> Autostart ON; Battery saver -> 'No restrictions'.")
+    elif "samsung" in mfg:
+        print("6. Samsung (One UI): Settings -> Battery -> Background usage limits -> Never sleeping apps -> add Termux.")
+    elif any(k in mfg for k in ("oppo", "realme", "oneplus")):
+        print("6. Oppo/Realme/OnePlus (ColorOS/OxygenOS): Allow background activity & Auto-launch for Termux.")
+    elif any(k in mfg for k in ("huawei", "honor")):
+        print("6. Huawei/Honor: App launch -> Termux -> Manage manually -> enable Auto-launch, Secondary launch & Run in background.")
+    print("Note: Android 'Force Stop' or user task-kill always stops any non-system app until reopened.")
+
+
+def _detect_termux_boot_app() -> Dict[str, Any]:
+    """Best-effort, non-root detection of the com.termux.boot companion app on Android."""
+    pkg = "com.termux.boot"
+    is_android = (
+        Path("/system/build.prop").exists()
+        or bool(os.environ.get("TERMUX_VERSION"))
+        or str(os.environ.get("PREFIX", "")).startswith("/data/data/com.termux")
+    )
+    if not is_android:
+        return {
+            "status": "not_android",
+            "installed": False,
+            "detection_method": "platform_check",
+            "note": "Not running inside Android/Termux.",
+        }
+
+    # Check data directory existence (works on some builds without pm visibility)
+    try:
+        if Path(f"/data/data/{pkg}").exists():
+            return {
+                "status": "installed",
+                "installed": True,
+                "detection_method": "data_dir",
+                "note": "Termux:Boot app directory detected.",
+            }
+    except PermissionError:
+        # On Android 11+ SELinux/scoped data often raises EACCES when the directory exists.
+        pass
+    except Exception:
+        pass
+
+    # Try Android package manager commands (may be hidden on Android 11+ due to package visibility)
+    pm_cmds = [
+        (["cmd", "package", "path", pkg], "cmd_package_path"),
+        (["pm", "path", pkg], "pm_path"),
+        (["pm", "list", "packages", pkg], "pm_list"),
+    ]
+    saw_permission_err = False
+    for argv, method in pm_cmds:
+        if not shutil.which(argv[0]):
+            continue
+        try:
+            res = subprocess.run(argv, capture_output=True, text=True, timeout=4.0)
+            out = ((res.stdout or "") + "\n" + (res.stderr or "")).strip()
+            if f"package:{pkg}" in out or "package:/" in out:
+                return {
+                    "status": "installed",
+                    "installed": True,
+                    "detection_method": method,
+                    "note": "Termux:Boot companion app detected via Android package manager.",
+                }
+            if any(k in out.lower() for k in ("permission", "securityexception", "denied", "not allowed")):
+                saw_permission_err = True
+        except Exception:
+            continue
+
+    if saw_permission_err:
+        return {
+            "status": "unknown_visibility",
+            "installed": None,
+            "detection_method": "restricted_pm",
+            "note": "Android restricted package visibility; confirm Termux:Boot is installed manually.",
+        }
+    return {
+        "status": "missing_or_unverified",
+        "installed": False,
+        "detection_method": "pm_and_fs",
+        "note": "Termux:Boot companion app was not detected (not installed or hidden by Android 11+).",
+    }
+
+
+def _print_termux_boot_install_guide() -> None:
+    print("Termux:Boot setup instructions (required for auto-start after Android restart):")
+    print("  1. Install the 'Termux:Boot' app from the SAME source as Termux:")
+    print("     - F-Droid: https://f-droid.org/packages/com.termux.boot/")
+    print("     - GitHub : https://github.com/termux/termux-boot/releases")
+    print("     (Do NOT mix Play Store and F-Droid/GitHub builds — signatures differ.)")
+    print("  2. Open Termux:Boot ONCE from your app drawer so Android registers its boot receiver.")
+    print("  3. Set Battery -> 'Unrestricted' (and allow Auto-start) for BOTH Termux and Termux:Boot.")
+    print("  4. Restart Android once, wait ~15s, then check: cat ~/hambak-ai/logs/boot.log")
+
+
+def _resolve_boot_app_dir_expr() -> Tuple[Path, str]:
+    """Return (actual_base_dir, shell_expr) preferring $HOME/hambak-ai when installed under HOME."""
+    base_resolved = BASE_DIR.resolve()
+    home_resolved = Path.home().resolve()
+    try:
+        rel = base_resolved.relative_to(home_resolved)
+        rel_str = rel.as_posix()
+        if rel_str and rel_str != ".":
+            return base_resolved, f"$HOME/{rel_str}"
+        return base_resolved, "$HOME"
+    except ValueError:
+        base_esc = str(base_resolved).replace("\\", "\\\\").replace('"', '\\"')
+        return base_resolved, base_esc
+
+
+def _build_boot_script_content(boot_delay_sec: int = 8) -> str:
+    """Build an idempotent, zero-secret Termux:Boot launcher script using LF endings."""
+    delay = max(3, min(60, int(boot_delay_sec)))
+    base_resolved, app_dir_expr = _resolve_boot_app_dir_expr()
+    home_fallback = str(Path.home().resolve()).replace("\\", "\\\\").replace('"', '\\"')
+    prefix_val = os.environ.get("PREFIX") or "/data/data/com.termux/files/usr"
+    prefix_esc = prefix_val.replace("\\", "\\\\").replace('"', '\\"')
+    shebang = "#!/data/data/com.termux/files/usr/bin/sh"
+    lines = [
+        shebang,
+        "# HAMBAK Android AI v1.2.2 — Opt-in Termux:Boot recovery launcher",
+        "# Preserves config.json (token & node ID), bin/ (engine), and models/ (GGUF).",
+        "# Does NOT install, delete, or overwrite runtime binaries or models.",
+        "set -u",
+        f'if [ -z "${{HOME:-}}" ]; then HOME="{home_fallback}"; fi',
+        f'if [ -z "${{PREFIX:-}}" ]; then PREFIX="{prefix_esc}"; fi',
+        "export HOME PREFIX",
+        'export PATH="$PREFIX/bin:/usr/local/bin:/usr/bin:/bin:${PATH:-}"',
+        f'APP_DIR="{app_dir_expr}"',
+        'LOG_DIR="$APP_DIR/logs"',
+        'BOOT_LOG="$LOG_DIR/boot.log"',
+        'BOOT_LOCK="$LOG_DIR/boot.lock"',
+        'START_SCRIPT="$APP_DIR/start_hambak_android.sh"',
+        'mkdir -p "$LOG_DIR" 2>/dev/null || true',
+        'log_boot() { printf "[%s] %s\\n" "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date)" "$1" >> "$BOOT_LOG" 2>/dev/null || true; }',
+        'log_boot "Termux:Boot triggered (app_dir=$APP_DIR)."',
+        'if [ ! -f "$START_SCRIPT" ]; then',
+        '  log_boot "ERROR: start_hambak_android.sh not found in $APP_DIR; aborting."',
+        '  exit 0',
+        'fi',
+        'if command -v termux-wake-lock >/dev/null 2>&1; then',
+        '  termux-wake-lock >/dev/null 2>&1 || true',
+        'fi',
+        f'DELAY_SEC="${{HAMBAK_BOOT_DELAY_SEC:-{delay}}}"',
+        'case "$DELAY_SEC" in *[!0-9]*|"") DELAY_SEC=8 ;; esac',
+        'sleep "$DELAY_SEC"',
+        'BASH_BIN="$(command -v bash 2>/dev/null || true)"',
+        'if [ -z "$BASH_BIN" ] && [ -x "$PREFIX/bin/bash" ]; then BASH_BIN="$PREFIX/bin/bash"; fi',
+        'if [ -z "$BASH_BIN" ]; then',
+        '  log_boot "ERROR: bash not found; cannot launch start_hambak_android.sh."',
+        '  exit 0',
+        'fi',
+        'cd "$APP_DIR" || { log_boot "ERROR: cannot cd to $APP_DIR"; exit 0; }',
+        '# Idempotent launch guard: prevent overlapping boot runs from starting duplicates.',
+        'if command -v flock >/dev/null 2>&1; then',
+        '  exec 9>"$BOOT_LOCK"',
+        '  if ! flock -n 9; then',
+        '    log_boot "Another boot launch already holds boot.lock; skipping duplicate start."',
+        '    exit 0',
+        '  fi',
+        'fi',
+        '# Check existing supervisor PID before invoking daemon (daemon also enforces supervisor.lock).',
+        'if [ -f "$LOG_DIR/supervisor.pid" ]; then',
+        '  SUP_PID="$(tr -cd "0-9" < "$LOG_DIR/supervisor.pid" 2>/dev/null || true)"',
+        '  if [ -n "$SUP_PID" ] && kill -0 "$SUP_PID" 2>/dev/null; then',
+        '    if [ -r "/proc/$SUP_PID/cmdline" ] && tr "\\0" " " < "/proc/$SUP_PID/cmdline" 2>/dev/null | grep -q "hambak_android_node"; then',
+        '      log_boot "Supervisor already running (pid=$SUP_PID); skipping duplicate launch."',
+        '      exit 0',
+        '    fi',
+        '  fi',
+        'fi',
+        '"$BASH_BIN" "$START_SCRIPT" daemon >> "$BOOT_LOG" 2>&1',
+        'RC=$?',
+        'log_boot "Boot launch finished (exit=$RC)."',
+        'exit 0',
+        "",
+    ]
+    _ = base_resolved
+    return "\n".join(lines)
+
+
+def _get_boot_status_payload() -> Dict[str, Any]:
+    installed = BOOT_SCRIPT_PATH.is_file()
+    boot_dir = BOOT_SCRIPT_PATH.parent.is_dir()
+    executable = False
+    has_expected_marker = False
+    if installed:
+        try:
+            executable = os.access(BOOT_SCRIPT_PATH, os.X_OK)
+            text = BOOT_SCRIPT_PATH.read_text(encoding="utf-8", errors="ignore")
+            has_expected_marker = (
+                "start_hambak_android.sh" in text
+                and "daemon" in text
+                and "hambak_android_node" in text
+            )
+        except Exception:
+            pass
+    app_info = _detect_termux_boot_app()
+    boot_log_path = LOGS_DIR / "boot.log"
+    last_boot_line = ""
+    if boot_log_path.is_file():
+        try:
+            tail = _read_log_tail(boot_log_path, 400).strip().splitlines()
+            if tail:
+                last_boot_line = _redact_secrets(tail[-1])
+        except Exception:
+            pass
+    return {
+        "version": VERSION,
+        "app_dir": str(BASE_DIR.resolve()),
+        "start_script_present": (BASE_DIR / "start_hambak_android.sh").is_file(),
+        "config_present": CONFIG_PATH.is_file(),
+        "termux_boot_dir": "present" if boot_dir else "not_found",
+        "boot_script_path": str(BOOT_SCRIPT_PATH),
+        "boot_script_enabled": installed,
+        "boot_script_executable": executable,
+        "boot_script_valid": bool(installed and has_expected_marker and executable),
+        "termux_boot_app": app_info,
+        "last_boot_log": last_boot_line or None,
+        "boot_recovery_physically_verified": False,
+    }
+
+
+def cmd_boot_status(as_json: bool = False) -> None:
+    info = _get_boot_status_payload()
+    if as_json:
+        print(json.dumps(info, indent=2))
+        return
+    app = info["termux_boot_app"]
+    app_label = str(app.get("status") or "unknown").upper()
+    script_state = (
+        f"ENABLED ({info['boot_script_path']}, chmod={'OK' if info['boot_script_executable'] else 'NOT_EXECUTABLE'}, valid={'YES' if info['boot_script_valid'] else 'NEEDS_REFRESH'})"
+        if info["boot_script_enabled"]
+        else "DISABLED"
+    )
+    print(f"version           : {info['version']}")
+    print(f"app_dir           : {info['app_dir']}")
+    print(f"start_script      : {'present' if info['start_script_present'] else 'MISSING'}")
+    print(f"config_present    : {'present (preserved)' if info['config_present'] else 'not found'}")
+    print(f"termux_boot_dir   : {info['termux_boot_dir']}")
+    print(f"termux_boot_app   : {app_label} ({app.get('note')})")
+    print(f"boot_script       : {script_state}")
+    if info["last_boot_log"]:
+        print(f"last_boot_log     : {info['last_boot_log']}")
+    print("restart_verified  : NO (confirm after an actual Android restart)")
+    if not app.get("installed"):
+        _print_termux_boot_install_guide()
+
+
+def cmd_enable_boot(as_json: bool = False) -> None:
+    app_info = _detect_termux_boot_app()
+    BOOT_SCRIPT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    script = _build_boot_script_content(boot_delay_sec=8)
+    tmp_path = BOOT_SCRIPT_PATH.parent / f".{BOOT_SCRIPT_PATH.name}.tmp.{os.getpid()}"
+    try:
+        with open(tmp_path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(script)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp_path, 0o700)
+        os.replace(tmp_path, BOOT_SCRIPT_PATH)
+    except Exception:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
+    _record_lifecycle_event("boot_recovery_enabled", {"termux_boot_app_status": app_info.get("status")})
+    payload = _get_boot_status_payload()
+    if as_json:
+        print(json.dumps(payload, indent=2))
+        return
+    print(f"[OK] Wrote idempotent Termux:Boot script: {BOOT_SCRIPT_PATH} (chmod 700).")
+    print(f"     Target app dir  : {payload['app_dir']}")
+    print(f"     Preserved files : config.json (token & node ID), bin/ (engine), models/ (GGUF)")
+    print(f"     Termux:Boot app : {str(app_info.get('status') or 'unknown').upper()} — {app_info.get('note')}")
+    print("     Note            : Automatic boot recovery is NOT verified until tested after an actual Android restart.")
+    if not app_info.get("installed"):
+        _print_termux_boot_install_guide()
+    else:
+        print("     Next step       : Open Termux:Boot once (if not done yet), reboot Android, then inspect ~/hambak-ai/logs/boot.log.")
+
+
+def cmd_disable_boot(as_json: bool = False) -> None:
+    removed = False
+    if BOOT_SCRIPT_PATH.exists():
+        BOOT_SCRIPT_PATH.unlink(missing_ok=True)
+        removed = True
+        _record_lifecycle_event("boot_recovery_disabled")
+    if as_json:
+        print(json.dumps({"removed": removed, "boot_script_path": str(BOOT_SCRIPT_PATH), "boot_script_enabled": False}, indent=2))
+        return
+    if removed:
+        print(f"[OK] Removed Termux:Boot script: {BOOT_SCRIPT_PATH}")
+        print("     Running node, config.json, token, node ID, engine & GGUF models were preserved.")
+    else:
+        print("[OK] Termux:Boot recovery was already disabled.")
+
+
 def cmd_status(cfg: Dict[str, Any]) -> None:
+    sup_pid = _read_pid_file(SUPERVISOR_PID_PATH)
     node_pid = _read_pid_file(NODE_PID_PATH)
     llama_pid = _read_pid_file(LLAMA_PID_PATH)
+    sup_alive = bool(sup_pid and _pid_alive(sup_pid) and "hambak_android_node" in _pid_cmdline(sup_pid))
     node_alive = bool(node_pid and _pid_alive(node_pid) and "hambak_android_node" in _pid_cmdline(node_pid))
     llama_alive = bool(llama_pid and _pid_alive(llama_pid) and "llama-server" in _pid_cmdline(llama_pid))
-    status_port = int(cfg.get("status_port", 8090))
-    print(f"version      : {VERSION}")
-    print(f"agent_running: {'YES (pid ' + str(node_pid) + ')' if node_alive else 'NO'}")
-    print(f"llama_running: {'YES (pid ' + str(llama_pid) + ')' if llama_alive else 'NO'}")
+    print(f"version           : {VERSION}")
+    print(f"supervisor_running: {'YES (pid ' + str(sup_pid) + ')' if sup_alive else 'NO'}")
+    print(f"agent_running     : {'YES (pid ' + str(node_pid) + ')' if node_alive else 'NO'}")
+    print(f"llama_running     : {'YES (pid ' + str(llama_pid) + ')' if llama_alive else 'NO'}")
+    print(f"boot_recovery     : {'ENABLED' if BOOT_SCRIPT_PATH.is_file() else 'DISABLED'}")
     if node_alive:
+        st = _fetch_local_status(cfg, timeout=3.0)
+        if isinstance(st, dict):
+            print(f"cloud_connected   : {st.get('connected')}")
+            print(f"local_ready       : {st.get('local_inference_ready')}")
+            print(f"wake_lock_active  : {st.get('wake_lock_active')}")
+            print(f"notification_on   : {st.get('foreground_notification_active')}")
+            print(f"active_job        : {st.get('active_job_id') or 'none'}{' (' + str(st.get('active_job_tokens')) + ' tok)' if st.get('active_job_id') else ''}")
+            print(f"pending_delivery  : {st.get('pending_completions_count', 0)}")
+            if st.get("termux_notification_available") is False or st.get("foreground_notification_active") is False:
+                tapi = _detect_termux_api_status()
+                if not tapi["cli_installed"]:
+                    print("termux_api        : CLI MISSING — run 'pkg install -y termux-api' AND install the Termux:API app from the same source as Termux (F-Droid/GitHub).")
+                elif tapi["app_status"] != "installed":
+                    print(f"termux_api        : CLI present, companion app {str(tapi['app_status']).upper()} — install & open Termux:API app from same source as Termux (F-Droid/GitHub).")
+                else:
+                    print("termux_api        : CLI and app detected, but notification is off — open Termux:API once and allow Notifications in Android Settings.")
+            print(f"auth_ok           : {st.get('credential_auth_ok')}")
+            print(f"job_claim_ok      : {st.get('job_claim_auth_ok')}")
+            print(f"last_heartbeat_ok : {st.get('last_heartbeat_ok_at') or 'never'}")
+            print(f"last_claim_ok     : {st.get('last_claim_ok_at') or 'never'}")
+            print(f"phase             : {st.get('runtime_phase')}")
+            print(f"active_model      : {st.get('active_model') or 'none'}")
+            if st.get("last_auth_error"):
+                print(f"auth_error        : {_redact_secrets(str(st.get('last_auth_error')))}")
+            if st.get("last_error"):
+                print(f"last_error        : {_redact_secrets(str(st.get('last_error')))}")
+    elif not sup_alive and (sup_pid or node_pid) and not _stop_flag_present():
+        print("last_stop_reason  : Unexpected stop detected (likely Android Force Stop, Low Memory Killer, or OEM battery restriction).")
+        print("tip               : Run 'python3 hambak_android_node.py battery-guide' to review battery settings.")
+    elif _stop_flag_present():
+        print("last_stop_reason  : Clean user stop (stop.flag present).")
+
+
+def cmd_stop(cfg: Dict[str, Any]) -> None:
+    _mark_stop_flag("user_stop")
+    # 1. Stop supervisor(s) FIRST so nothing respawns the agent
+    seen_sup = set()
+    sup_pid = _read_pid_file(SUPERVISOR_PID_PATH)
+    if sup_pid and _pid_alive(sup_pid) and "hambak_android_node" in _pid_cmdline(sup_pid):
+        seen_sup.add(sup_pid)
+        print(f"[STOP] Stopping supervisor (pid={sup_pid})...")
+        _terminate_pid(sup_pid, timeout_sec=6.0)
+    for pid in _iter_supervisor_pids():
+        if pid not in seen_sup and _pid_alive(pid):
+            print(f"[STOP] Stopping extra supervisor (pid={pid})...")
+            _terminate_pid(pid, timeout_sec=5.0)
+    _remove_pid_file(SUPERVISOR_PID_PATH)
+
+    # 2. Stop node agent(s)
+    seen = set()
+    node_pid = _read_pid_file(NODE_PID_PATH)
+    if node_pid and _pid_alive(node_pid) and "hambak_android_node" in _pid_cmdline(node_pid):
+        seen.add(node_pid)
+        print(f"[STOP] Stopping node agent (pid={node_pid})...")
+        _terminate_pid(node_pid, timeout_sec=6.0)
+    for pid in _iter_agent_pids():
+        if pid not in seen and _pid_alive(pid):
+            print(f"[STOP] Stopping extra node agent (pid={pid})...")
+            _terminate_pid(pid, timeout_sec=5.0)
+    _remove_pid_file(NODE_PID_PATH)
+
+    # 3. Stop llama-server, clear notification & release wake-lock
+    cleanup_orphan_llama_server(cfg)
+    clear_foreground_notification()
+    release_wake_lock(force=True)
+    _record_lifecycle_event("user_stop")
+    print("[OK] Stopped HAMBAK Android supervisor, agent & llama-server cleanly.")
+
+
+def cmd_supervise(cfg: Dict[str, Any]) -> None:
+    """Single-instance background supervisor that keeps the agent alive independently of Termux UI."""
+    _install_safe_stdio()
+    STOP_EVENT.clear()
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = LOGS_DIR / "node.log"
+
+    lock_fd: Optional[Any] = None
+    if fcntl is not None:
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{status_port}/api/local/status", timeout=3) as resp:
-                st = json.loads(resp.read().decode("utf-8"))
-                print(f"connected    : {st.get('connected')}")
-                print(f"phase        : {st.get('runtime_phase')}")
-                print(f"active_model : {st.get('active_model') or 'none'}")
-                if st.get("last_error"):
-                    print(f"last_error   : {_redact_secrets(str(st.get('last_error')))}")
+            lock_fd = open(SUPERVISOR_LOCK_PATH, "a+", encoding="utf-8")
+            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_fd.seek(0)
+            lock_fd.truncate()
+            lock_fd.write(f"{os.getpid()}\n")
+            lock_fd.flush()
+        except OSError:
+            print("[ERROR] Another HAMBAK supervisor already holds supervisor.lock.")
+            sys.exit(1)
+
+    sup_pid = os.getpid()
+    _write_pid_file(SUPERVISOR_PID_PATH, sup_pid)
+    _clear_stop_flag()
+    _record_lifecycle_event("supervisor_start", {"supervisor_pid": sup_pid})
+
+    sup_stop = threading.Event()
+    active_child: Dict[str, Optional[subprocess.Popen]] = {"proc": None}
+
+    def _on_sup_signal(signum: int, _frame: Any) -> None:
+        if not sup_stop.is_set():
+            print(f"[SUPERVISOR] Signal {signum} received — stopping cleanly...")
+            _record_lifecycle_event("supervisor_signal", {"signal": signum})
+            _mark_stop_flag(f"signal_{signum}")
+            sup_stop.set()
+
+    signal.signal(signal.SIGINT, _on_sup_signal)
+    signal.signal(signal.SIGTERM, _on_sup_signal)
+    if hasattr(signal, "SIGHUP"):
+        try:
+            signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        except Exception:
+            pass
+
+    if cfg.get("wake_lock", True):
+        acquire_wake_lock(True)
+    update_foreground_notification(cfg, "HAMBAK AI Node v1.2.2", "Starting background service…", force=True)
+
+    script_path = str(BASE_DIR / "hambak_android_node.py")
+    max_backoff = max(10, min(180, int(cfg.get("max_supervisor_backoff_sec", 60))))
+    crash_streak = 0
+    env = _build_detached_env()
+
+    try:
+        while not sup_stop.is_set() and not _stop_flag_present():
+            _rotate_node_log_if_large(log_path)
+            if cfg.get("wake_lock", True):
+                acquire_wake_lock(True, quiet=True)
+            started_ts = time.time()
+            # Ensure no duplicate lingering agent before spawning
+            existing_agents = _iter_agent_pids()
+            if existing_agents:
+                for ep in existing_agents:
+                    _terminate_pid(ep, timeout_sec=3.0)
+            with open(log_path, "ab", buffering=0) as log_fh:
+                log_fh.write(f"\n[{_utc_iso()}] [SUPERVISOR] Launching supervised agent (attempt streak={crash_streak})\n".encode("utf-8"))
+                proc = subprocess.Popen(
+                    [sys.executable, "-u", script_path, "run", "--supervised"],
+                    cwd=str(BASE_DIR),
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_fh,
+                    stderr=log_fh,
+                    start_new_session=True,
+                    close_fds=True,
+                )
+            active_child["proc"] = proc
+            _record_lifecycle_event("agent_start", {"agent_pid": proc.pid, "crash_streak": crash_streak})
+
+            while not sup_stop.is_set() and not _stop_flag_present():
+                rc = proc.poll()
+                if rc is not None:
+                    active_child["proc"] = None
+                    uptime = round(time.time() - started_ts, 1)
+                    if uptime >= 60.0:
+                        crash_streak = 0
+                    else:
+                        crash_streak = min(8, crash_streak + 1)
+                    _record_lifecycle_event("agent_exit", {"agent_pid": proc.pid, "exit_code": rc, "uptime_sec": uptime})
+                    print(f"[SUPERVISOR] Agent pid={proc.pid} exited (code={rc}, uptime={uptime}s).")
+                    break
+                refresh_wake_lock_if_due(cfg)
+                sup_stop.wait(2.0)
+
+            if sup_stop.is_set() or _stop_flag_present():
+                break
+
+            # Reload config before restart in case user adjusted wake_lock/notification/token settings
+            cfg = load_config()
+            delay = min(float(max_backoff), 2.0 * (1.8 ** max(0, crash_streak - 1))) + random.uniform(0.1, 0.8)
+            print(f"[SUPERVISOR] Restarting agent in {delay:.1f}s (healthy llama-server stays warm if running)...")
+            _record_lifecycle_event("agent_restart_scheduled", {"delay_sec": round(delay, 1), "crash_streak": crash_streak})
+            sup_stop.wait(delay)
+    finally:
+        proc = active_child.get("proc")
+        if proc is not None and proc.poll() is None:
+            _terminate_pid(proc.pid, timeout_sec=6.0)
+        if _stop_flag_present():
+            cleanup_orphan_llama_server(cfg)
+            clear_foreground_notification()
+            release_wake_lock(force=True)
+        _remove_pid_file(SUPERVISOR_PID_PATH, sup_pid)
+        if lock_fd is not None:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
+                lock_fd.close()
+            except Exception:
+                pass
+        _record_lifecycle_event("supervisor_exit", {"stop_flag": _stop_flag_present()})
+        print("[SUPERVISOR] Exited.")
+
+
+def cmd_daemon(cfg: Dict[str, Any], restart: bool = False) -> None:
+    """Launch the persistent supervised background service (immune to Termux minimize/SIGHUP)."""
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = LOGS_DIR / "node.log"
+    if restart:
+        cmd_stop(cfg)
+        time.sleep(0.5)
+    else:
+        existing_sup = _read_pid_file(SUPERVISOR_PID_PATH)
+        if existing_sup and _pid_alive(existing_sup) and "hambak_android_node" in _pid_cmdline(existing_sup):
+            print(f"[OK] Supervisor already running (pid={existing_sup}). Use 'restart' to restart cleanly.")
+            cmd_status(cfg)
+            return
+        existing_pid = _read_pid_file(NODE_PID_PATH)
+        if existing_pid and _pid_alive(existing_pid) and "hambak_android_node" in _pid_cmdline(existing_pid):
+            print(f"[OK] Agent already running (pid={existing_pid}). Use 'restart' to upgrade to supervised mode.")
+            cmd_status(cfg)
+            return
+
+    _clear_stop_flag()
+    _rotate_node_log_if_large(log_path)
+    env = _build_detached_env()
+    if cfg.get("wake_lock", True):
+        acquire_wake_lock(True)
+
+    script_path = str(BASE_DIR / "hambak_android_node.py")
+    use_supervisor = bool(cfg.get("supervisor_enabled", True))
+    launch_mode = "supervise" if use_supervisor else "run"
+    start_offset = log_path.stat().st_size if log_path.exists() else 0
+    with open(log_path, "ab", buffering=0) as log_fh:
+        log_fh.write(f"\n[{_utc_iso()}] === Starting {VERSION} ({launch_mode}) ===\n".encode("utf-8"))
+        proc = subprocess.Popen(
+            [sys.executable, "-u", script_path, launch_mode],
+            cwd=str(BASE_DIR),
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log_fh,
+            stderr=log_fh,
+            start_new_session=True,
+            close_fds=True,
+        )
+
+    # Do NOT overwrite node.pid before the agent actually acquires node.lock.
+    deadline = time.time() + 26.0
+    last_st: Optional[Dict[str, Any]] = None
+    while time.time() < deadline:
+        rc = proc.poll()
+        if rc is not None:
+            print(f"[ERROR] {launch_mode} exited prematurely (code={rc}). Recent log:")
+            print(_redact_secrets(_read_log_tail(log_path, 2000)))
+            sys.exit(1)
+        st = _fetch_local_status(cfg, timeout=1.5)
+        if isinstance(st, dict):
+            last_st = st
+            if st.get("job_claim_auth_ok") is False or st.get("credential_auth_ok") is False:
+                print(
+                    f"[AUTH] Service running persistently ({launch_mode} pid={proc.pid}, "
+                    f"local_ready={st.get('local_inference_ready')}) — waiting for valid Studio API key."
+                )
+                print(f"       Last auth message: {_redact_secrets(str(st.get('last_auth_error') or st.get('last_error') or 'HTTP 401'))}")
+                print("       Run 'python3 ~/hambak-ai/hambak_android_node.py set-token' to hot-reload immediately (no restart needed).")
+                return
+            if st.get("connected") is True and st.get("job_claim_auth_ok") is True:
+                print(
+                    f"[OK] Persistent HAMBAK Android node ONLINE ({launch_mode} pid={proc.pid}, "
+                    f"supervised={use_supervisor}, wake_lock={st.get('wake_lock_active')}, "
+                    f"heartbeat=OK, job_claim=OK, runtime={'running' if st.get('llama_running') else 'starting'}, "
+                    f"model={st.get('active_model') or 'none'}, log={log_path})."
+                )
+                return
+        time.sleep(1.0)
+
+    if proc.poll() is not None:
+        print(f"[ERROR] {launch_mode} exited during startup (code={proc.returncode}). Recent log:")
+        print(_redact_secrets(_read_log_tail(log_path, 2000)))
+        sys.exit(1)
+
+    if isinstance(last_st, dict):
+        print(
+            f"[OK] Service running persistently ({launch_mode} pid={proc.pid}, connected={last_st.get('connected')}, "
+            f"local_ready={last_st.get('local_inference_ready')}, auth_ok={last_st.get('credential_auth_ok')}, "
+            f"job_claim_ok={last_st.get('job_claim_auth_ok')}, phase={last_st.get('runtime_phase')}, log={log_path})."
+        )
+    else:
+        print(f"[OK] Service running persistently ({launch_mode} pid={proc.pid}, still initializing, log={log_path}).")
+        try:
+            with open(log_path, "rb") as fh:
+                fh.seek(start_offset)
+                snippet = fh.read(1500).decode("utf-8", errors="ignore").strip()
+                if snippet:
+                    print(_redact_secrets(snippet))
         except Exception:
             pass
 
 
-def cmd_stop(cfg: Dict[str, Any]) -> None:
-    node_pid = _read_pid_file(NODE_PID_PATH)
-    if node_pid and _pid_alive(node_pid) and "hambak_android_node" in _pid_cmdline(node_pid):
-        print(f"[STOP] Stopping node agent (pid={node_pid})...")
-        _terminate_pid(node_pid, timeout_sec=6.0)
-    _remove_pid_file(NODE_PID_PATH)
-    cleanup_orphan_llama_server(cfg)
-    release_wake_lock()
-    print("[OK] Stopped HAMBAK Android node cleanly.")
+class _ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
 
 
-def cmd_run(cfg: Dict[str, Any]) -> None:
+def cmd_run(cfg: Dict[str, Any], supervised: bool = False) -> None:
     _install_safe_stdio()
     STOP_EVENT.clear()
+    HB_WAKE_EVENT.clear()
+    WORKER_WAKE_EVENT.clear()
+    STATE.supervised = supervised
+    STATE.supervisor_active = supervised
+    STATE.agent_started_ts = time.time()
     STATE.verified_models = load_verified_models()
     try:
         if CONFIG_PATH.exists():
-            STATE.config_mtime = CONFIG_PATH.stat().st_mtime
+            STATE.config_sig = _config_file_sig(CONFIG_PATH)
+            STATE.config_mtime = float(CONFIG_PATH.stat().st_mtime)
     except Exception:
         pass
     models_dir = Path(cfg["models_dir"])
     STATE.hardware = probe_hardware(models_dir, cfg)
-    STATE.models_found = scan_models(models_dir, hw=STATE.hardware)
+    STATE.models_found = _scan_models_cached(models_dir, STATE.hardware, force=True)
     compat = STATE.hardware.get("compatibility") or {}
     if not compat.get("can_install", True):
         print("[UNSUPPORTED] Device does not meet minimum requirements:")
@@ -3301,28 +5033,63 @@ def cmd_run(cfg: Dict[str, Any]) -> None:
             print(f"  - {blk}")
         sys.exit(2)
 
+    if fcntl is not None:
+        try:
+            LOGS_DIR.mkdir(parents=True, exist_ok=True)
+            lock_fd = open(NODE_LOCK_PATH, "a+", encoding="utf-8")
+            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            lock_fd.seek(0)
+            lock_fd.truncate()
+            lock_fd.write(f"{os.getpid()}\n")
+            lock_fd.flush()
+            STATE.instance_lock_fd = lock_fd
+        except OSError:
+            print(
+                "[ERROR] Another HAMBAK Android agent instance holds node.lock. "
+                "Stop the existing instance first: python3 ~/hambak-ai/hambak_android_node.py stop"
+            )
+            sys.exit(1)
+
     chosen = select_startup_model(cfg, models_dir, STATE.hardware)
     if not chosen and any(m.get("standalone_llm") for m in STATE.models_found):
         print("[WARN] Local .gguf model(s) exist, but exceed safe free physical RAM. Starting in standby — close apps or load a smaller model from Studio.")
 
     status_port = int(cfg.get("status_port", 8090))
-    try:
-        httpd = ThreadingHTTPServer(("127.0.0.1", status_port), make_handler(cfg))
-    except OSError as exc:
+    httpd = None
+    last_bind_exc: Optional[Exception] = None
+    for attempt in range(5):
+        try:
+            httpd = _ReusableThreadingHTTPServer(("127.0.0.1", status_port), make_handler(cfg))
+            break
+        except OSError as exc:
+            last_bind_exc = exc
+            time.sleep(0.5)
+    if httpd is None:
         print(
-            f"[ERROR] Cannot bind local status port 127.0.0.1:{status_port} ({exc}). "
+            f"[ERROR] Cannot bind local status port 127.0.0.1:{status_port} ({last_bind_exc}). "
             "Another HAMBAK Android agent instance may already be running — stop it before restarting."
         )
         sys.exit(1)
 
     my_pid = os.getpid()
     _write_pid_file(NODE_PID_PATH, my_pid)
-    atexit.register(stop_llama_server)
+    if not supervised:
+        _clear_stop_flag()
+
+    def _atexit_cleanup() -> None:
+        # Under supervisor, keep a healthy llama-server alive on unexpected exit so restart re-adopts it!
+        if not STATE.supervised or _stop_flag_present() or STATE.user_stopped:
+            stop_llama_server()
+
+    atexit.register(_atexit_cleanup)
 
     def _request_stop(signum: int, _frame: Any) -> None:
         if not STOP_EVENT.is_set():
+            STATE.last_signal_received = signum
+            _record_lifecycle_event("agent_signal", {"signal": signum, "stop_flag": _stop_flag_present()})
             print(f"\n[ANDROID] Signal {signum} received — shutting down cleanly...")
             STOP_EVENT.set()
+            _wake_all_loops()
 
     signal.signal(signal.SIGINT, _request_stop)
     signal.signal(signal.SIGTERM, _request_stop)
@@ -3335,12 +5102,17 @@ def cmd_run(cfg: Dict[str, Any]) -> None:
 
     if cfg.get("wake_lock", True):
         acquire_wake_lock(True)
+    if not shutil.which("termux-notification") and (Path("/system/build.prop").exists() or os.environ.get("TERMUX_VERSION")):
+        print("[WARN] Termux:API ('termux-notification') not found — install Termux:API for an ongoing foreground notification on Android 12+.")
 
+    STATE.pending_completions_count = len(_load_pending_completions())
     print(
-        f"[ANDROID] Starting {VERSION} (pid={my_pid}, status_port={status_port}, "
-        f"token_configured={'yes' if str(cfg.get('node_token') or '').strip() else 'no'})"
+        f"[ANDROID] Starting {VERSION} (pid={my_pid}, supervised={supervised}, status_port={status_port}, "
+        f"token_configured={'yes' if str(cfg.get('node_token') or '').strip() else 'no'}, "
+        f"pending_completions={STATE.pending_completions_count})"
     )
-    # Start heartbeat thread BEFORE model load so Studio sees this device come online right away.
+    # Start network-independent keepalive & heartbeat threads BEFORE model load.
+    threading.Thread(target=keepalive_loop, args=(cfg,), daemon=True).start()
     threading.Thread(target=heartbeat_loop, args=(cfg,), daemon=True).start()
 
     exe = find_llama_server(cfg)
@@ -3349,10 +5121,20 @@ def cmd_run(cfg: Dict[str, Any]) -> None:
         STATE.llama_version = ver.get("version_output")
         STATE.backend_diag_cache = ver
         STATE.backend_diag_ts = time.time()
-    if chosen and cfg.get("auto_start_llama", True):
-        cleanup_orphan_llama_server(cfg)
-        ok = start_llama_server(cfg, chosen)
-        if ok:
+
+    # Try adopting a healthy already-running llama-server before restarting/reloading the GGUF.
+    adopted = False
+    if cfg.get("auto_start_llama", True):
+        adopted = adopt_existing_llama_server(cfg)
+        if not adopted and chosen:
+            cleanup_orphan_llama_server(cfg)
+            ok = start_llama_server(cfg, chosen)
+            if ok:
+                try:
+                    send_heartbeat_now(cfg)
+                except Exception:
+                    pass
+        elif adopted:
             try:
                 send_heartbeat_now(cfg)
             except Exception:
@@ -3365,14 +5147,25 @@ def cmd_run(cfg: Dict[str, Any]) -> None:
         worker_loop(cfg)
     finally:
         STOP_EVENT.set()
+        _wake_all_loops()
         try:
             httpd.shutdown()
             httpd.server_close()
         except Exception:
             pass
-        stop_llama_server()
+        if not STATE.supervised or _stop_flag_present() or STATE.user_stopped:
+            stop_llama_server()
+            clear_foreground_notification()
+            release_wake_lock()
         _remove_pid_file(NODE_PID_PATH, my_pid)
-        release_wake_lock()
+        if STATE.instance_lock_fd is not None:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(STATE.instance_lock_fd.fileno(), fcntl.LOCK_UN)
+                STATE.instance_lock_fd.close()
+            except Exception:
+                pass
+            STATE.instance_lock_fd = None
         print("[ANDROID] Exited cleanly.")
 
 
@@ -3382,11 +5175,53 @@ def cmd_set_token(cfg: Dict[str, Any]) -> None:
     if not ok:
         print(f"[ERROR] Token rejected: {reason}. Copy the full key shown after clicking 'New Key' (never the shortened prefix).")
         sys.exit(1)
-    merged = dict(cfg)
+    merged: Dict[str, Any] = {}
+    if CONFIG_PATH.exists():
+        try:
+            existing = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            if isinstance(existing, dict):
+                merged.update(existing)
+        except Exception:
+            merged.update(cfg)
+    else:
+        merged.update(cfg)
     merged["node_token"] = token
-    CONFIG_PATH.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".config.", suffix=".tmp", dir=str(CONFIG_PATH.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        try:
+            os.chmod(tmp_path, 0o600)
+        except Exception:
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(merged, indent=2) + "\n")
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except Exception:
+                pass
+        os.replace(tmp_path, CONFIG_PATH)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
     enforce_private_file_mode(CONFIG_PATH)
-    print(f"[OK] Saved rotated token ({token[:12]}…) to {CONFIG_PATH} (chmod 600).")
+    _record_lifecycle_event("auth_token_saved")
+    print(f"[OK] Saved rotated token ({token[:12]}…) atomically to {CONFIG_PATH} (chmod 600).")
+    # Trigger immediate hot-reload on any running agent without restarting llama-server
+    status_port = int(cfg.get("status_port", 8090))
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{status_port}/api/local/auth/reload",
+            data=b"{}",
+            method="POST",
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=2.0) as resp:
+            if resp.status == 200:
+                print("[OK] Triggered immediate token hot-reload on running agent (local model untouched).")
+    except Exception:
+        pass
 
 
 def main() -> None:
@@ -3436,8 +5271,22 @@ def main() -> None:
         cmd_status(cfg)
     elif cmd == "stop":
         cmd_stop(cfg)
+    elif cmd in ("daemon", "start-bg", "bg"):
+        cmd_daemon(cfg, restart=False)
+    elif cmd == "restart":
+        cmd_daemon(cfg, restart=True)
+    elif cmd == "supervise":
+        cmd_supervise(cfg)
+    elif cmd == "battery-guide":
+        cmd_battery_guide()
+    elif cmd in ("enable-boot", "enable_boot", "--enable-boot"):
+        cmd_enable_boot(as_json=as_json)
+    elif cmd in ("disable-boot", "disable_boot", "--disable-boot"):
+        cmd_disable_boot(as_json=as_json)
+    elif cmd in ("boot-status", "boot_status", "--boot-status"):
+        cmd_boot_status(as_json=as_json)
     elif cmd in ("run", "start"):
-        cmd_run(cfg)
+        cmd_run(cfg, supervised="--supervised" in args)
     else:
         print(__doc__)
         sys.exit(1)

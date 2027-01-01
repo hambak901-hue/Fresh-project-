@@ -1132,7 +1132,11 @@ const DeviceCardRow: React.FC<{
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
         <span
           className={
-            device.accepts_tasks ? 'text-emerald-300' : 'text-[#9AA0A6]'
+            device.auth_failure_active || device.job_claim_authenticated === false
+              ? 'text-red-300 font-medium'
+              : device.accepts_tasks
+              ? 'text-emerald-300'
+              : 'text-[#9AA0A6]'
           }
         >
           {device.accepts_tasks ? 'Accepting tasks: ' : 'Not accepting tasks: '}
@@ -1144,6 +1148,71 @@ const DeviceCardRow: React.FC<{
           </span>
         )}
       </div>
+
+      {device.device_class !== 'browser_local' && device.device_class !== 'mock_test' && (
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 text-[10.5px]">
+          {[
+            {
+              label: 'Heartbeat',
+              text: (device.heartbeat_online ?? online) ? 'Online' : 'Offline',
+              tone: (device.heartbeat_online ?? online) ? 'text-emerald-300' : 'text-[#8E918F]',
+            },
+            {
+              label: 'Auth',
+              text:
+                device.credential_authenticated === false
+                  ? 'Failed (401)'
+                  : (device.heartbeat_online ?? online) && device.credential_authenticated === true
+                  ? 'Verified'
+                  : 'Pending',
+              tone:
+                device.credential_authenticated === false
+                  ? 'text-red-300'
+                  : (device.heartbeat_online ?? online) && device.credential_authenticated === true
+                  ? 'text-emerald-300'
+                  : 'text-amber-300',
+            },
+            {
+              label: 'Job Claim',
+              text:
+                device.job_claim_authenticated === false || device.auth_failure_active
+                  ? 'Blocked (401)'
+                  : (device.heartbeat_online ?? online) && device.job_claim_authenticated === true
+                  ? 'OK'
+                  : 'Unverified',
+              tone:
+                device.job_claim_authenticated === false || device.auth_failure_active
+                  ? 'text-red-300'
+                  : (device.heartbeat_online ?? online) && device.job_claim_authenticated === true
+                  ? 'text-emerald-300'
+                  : 'text-amber-300',
+            },
+            {
+              label: 'Runtime',
+              text: (device.heartbeat_online ?? online) && (device.runtime_ready ?? Boolean(device.llama_running)) ? 'Running' : 'Stopped',
+              tone: (device.heartbeat_online ?? online) && (device.runtime_ready ?? Boolean(device.llama_running)) ? 'text-emerald-300' : 'text-[#8E918F]',
+            },
+            {
+              label: 'Model',
+              text: (device.heartbeat_online ?? online) && (device.model_loaded ?? false)
+                ? 'Loaded'
+                : !(device.heartbeat_online ?? online) && device.loaded_models.length > 0
+                ? 'Stale'
+                : 'None',
+              tone: (device.heartbeat_online ?? online) && (device.model_loaded ?? false)
+                ? 'text-emerald-300'
+                : !(device.heartbeat_online ?? online) && device.loaded_models.length > 0
+                ? 'text-amber-300'
+                : 'text-[#8E918F]',
+            },
+          ].map((s) => (
+            <div key={s.label} className="rounded-md bg-[#1A1B1D] border border-white/[0.05] px-2 py-1">
+              <p className="text-[#7D8287] text-[9.5px] uppercase tracking-wide">{s.label}</p>
+              <p className={`font-mono truncate ${s.tone}`}>{s.text}</p>
+            </div>
+          ))}
+        </div>
+      )}
 
       {(device.device_class === 'android_local' || device.device_class === 'ios_local') && (
         <div className="rounded-lg bg-[#1A1B1D] px-2.5 py-2 text-[11px] text-[#C4C7C5] space-y-1">
@@ -1157,7 +1226,13 @@ const DeviceCardRow: React.FC<{
           <p className="truncate">
             <span className="text-[#7D8287]">Engine / Profile:</span>{' '}
             {device.inference_engine || (device.device_class === 'ios_local' ? 'Metal / CoreML / WebLLM' : 'llama.cpp ARM64')}
-            {device.build_profile ? ` · ${device.build_profile}` : ''}
+            {device.build_profile
+              ? ` · ${
+                  typeof device.build_profile === 'string'
+                    ? device.build_profile
+                    : device.build_profile.label || device.build_profile.profile_id || device.build_profile.march_flag || 'custom'
+                }`
+              : ''}
             {device.cpu_features?.length ? ` · ${device.cpu_features.join(', ')}` : ''}
             {device.last_tok_per_sec ? ` · ${device.last_tok_per_sec} tok/s` : ''}
           </p>
@@ -1302,6 +1377,8 @@ const DeviceCardRow: React.FC<{
                         className={`font-mono text-[10px] ${
                           stateLabel === 'loaded' || stateLabel === 'generating'
                             ? 'text-emerald-300'
+                            : stateLabel === 'insufficient_memory'
+                            ? 'text-amber-300'
                             : stateLabel === 'failed' || stateLabel === 'unsupported'
                             ? 'text-red-300'
                             : 'text-[#8AB4F8]'
@@ -1316,6 +1393,9 @@ const DeviceCardRow: React.FC<{
                       {m.size_mb ? `${m.size_mb} MB` : 'Size n/a'}
                       {m.architecture ? ` · ${m.architecture}` : ''}
                       {m.quantization ? ` · ${m.quantization}` : ''}
+                      {typeof m.fit?.compatibility_reason === 'string' && stateLabel !== 'loaded' && stateLabel !== 'generating'
+                        ? ` · ${m.fit.compatibility_reason}`
+                        : ''}
                       {m.error_message ? ` · ${m.error_message}` : ''}
                     </p>
                     {!m.is_mmproj && (

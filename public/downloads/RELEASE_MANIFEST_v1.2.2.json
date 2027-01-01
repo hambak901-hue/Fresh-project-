@@ -1,13 +1,13 @@
 {
   "release_version": "1.2.2",
   "supersedes": "1.2.1",
-  "generated_at_utc": "2027-01-01T14:54:52Z",
+  "generated_at_utc": "2027-01-01T20:00:46Z",
   "archive": {
     "filename": "hambak-android-ai-node-v1.2.2.zip",
     "path": "/downloads/hambak-android-ai-node-v1.2.2.zip",
     "api_download_endpoint": "/api/admin/ai/android-kit/download",
-    "size_bytes": 56591,
-    "sha256": "da9e921301e481f8b635a21a7788f79322832d6054d3f20c23df2f8cb7884d00"
+    "size_bytes": 77909,
+    "sha256": "d96b1a24092981d4e0b415717d13f0a036e7197f925128d7dc702a6728d18afe"
   },
   "complete_bundle": {
     "filename": "hambak-android-ai-runtime-complete-v1.2.2-arm64.tar.gz",
@@ -32,19 +32,20 @@
   "version_verified_on_physical_android": true,
   "physical_version_output": "1.3.0-dev (build 13870) on TECNO KM6 Android 15 ARM64",
   "gguf_inference_physically_verified": false,
+  "background_service_physically_verified": false,
   "files": [
     {
       "name": "README_ANDROID_TERMUX.md",
       "arcname": "hambak-android-ai-node/README_ANDROID_TERMUX.md",
-      "size_bytes": 3357,
-      "sha256": "c027bcdf8973e827fdc0495f545818259ae871beba7855fb67b1332cd63cec01",
+      "size_bytes": 4797,
+      "sha256": "6de9f1a6b40173cfaac16b7f66afd14e8dc2dd0974259dc24e1a23733871b0bb",
       "mode": "0o644"
     },
     {
       "name": "TROUBLESHOOTING.md",
       "arcname": "hambak-android-ai-node/TROUBLESHOOTING.md",
-      "size_bytes": 2664,
-      "sha256": "15a219ba506d06cbc2345367c76fa27338efdf8d17c183384d872301a9f651c3",
+      "size_bytes": 4150,
+      "sha256": "e0ca23c327ba387efa4b2e64c0a24ac4b0b52e7c4eeeb71e345f8092a9f489bb",
       "mode": "0o644"
     },
     {
@@ -57,29 +58,29 @@
     {
       "name": "config.android.example.json",
       "arcname": "hambak-android-ai-node/config.android.example.json",
-      "size_bytes": 794,
-      "sha256": "f72aa64296532edc051d6bc70330320e5a9bfe7727483cdb83ffc58f2df05f81",
+      "size_bytes": 957,
+      "sha256": "5ea7da4884f2d20696d9aa5a4e616d9eeb4221372a7cc65a99983ebd6af6bed0",
       "mode": "0o644"
     },
     {
       "name": "diagnostics_android.sh",
       "arcname": "hambak-android-ai-node/diagnostics_android.sh",
-      "size_bytes": 1397,
-      "sha256": "5e1cd7216b471d667d7d61a253b975babcd815e9aca01044d844dd428226d461",
+      "size_bytes": 1760,
+      "sha256": "310a97bee8ae2d02189ff3ebc615b40831ebea4e2256b61ea23cd2ce31cce617",
       "mode": "0o755"
     },
     {
       "name": "hambak_android_node.py",
       "arcname": "hambak-android-ai-node/hambak_android_node.py",
-      "size_bytes": 155454,
-      "sha256": "cb31025ffa39025ae49f8e0aaafb38bf30ed8b9aad737dd16d1aea4f166102bb",
+      "size_bytes": 238563,
+      "sha256": "984cf9dc76a86efbd805af05b1cfa200ba6b3fc57038f75e017731a3f15e2f76",
       "mode": "0o755"
     },
     {
       "name": "install_android_termux.sh",
       "arcname": "hambak-android-ai-node/install_android_termux.sh",
-      "size_bytes": 11220,
-      "sha256": "2ee0f7d2472c442ac68f1727c61f283d90b2bae6058a9da4025b23ce4c1357f0",
+      "size_bytes": 10933,
+      "sha256": "eb5a204543f42bb083d4d716c02101012c1eefc85e0fb82555ff54386c0fe9ba",
       "mode": "0o755"
     },
     {
@@ -106,8 +107,8 @@
     {
       "name": "start_hambak_android.sh",
       "arcname": "hambak-android-ai-node/start_hambak_android.sh",
-      "size_bytes": 4456,
-      "sha256": "6c886f2cfa68aba5db4162baf8ce326ff83b4eb58e16be22cf587dde28980159",
+      "size_bytes": 3046,
+      "sha256": "6bad58c2e443b467b22fb4dab67631d614a65cdc625954c0e5b564d9dd1d7799",
       "mode": "0o755"
     },
     {
@@ -117,5 +118,6 @@
       "sha256": "97fdb2f1c5986e98e7ee9be427e34120868beaa25448781bba645580a956cafb",
       "mode": "0o755"
     }
-  ]
+  ],
+  "boot_recovery_physically_verified": false
 }

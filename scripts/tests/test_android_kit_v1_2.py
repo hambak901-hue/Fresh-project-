@@ -871,7 +871,304 @@ class TestAndroidKitV12(unittest.TestCase):
                 srv.server_close()
 
 
+    def test_packaged_zip_boot_cli_and_deploy_targets(self):
+        import subprocess
+        import zipfile
+
+        repo_root = Path(__file__).resolve().parents[2]
+        zip_path = repo_root / "public" / "downloads" / "hambak-android-ai-node-v1.2.2.zip"
+        deploy_script = (repo_root / "scripts" / "deploy_to_cpanel.mjs").read_text(encoding="utf-8")
+
+        # Regression guard: PrivateAiStudioController::downloadAndroidKit() checks
+        # ${remoteRoot}/tools/hambak-android-ai-node FIRST; deploy_to_cpanel.mjs must sync it.
+        self.assertIn("${remoteRoot}/tools/hambak-android-ai-node", deploy_script)
+        self.assertIn("${remoteRoot}/api/tools/hambak-android-ai-node", deploy_script)
+        self.assertIn("${remoteRoot}/backend/tools/hambak-android-ai-node", deploy_script)
+
+        # Regression guard: extracting exact Termux update files from the packaged v1.2.2 ZIP
+        # must execute boot-status, enable-boot, and disable-boot without printing help menu.
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp) / "home"
+            app_dir = fake_home / "hambak-ai"
+            app_dir.mkdir(parents=True)
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                for arc in (
+                    "hambak-android-ai-node/hambak_android_node.py",
+                    "hambak-android-ai-node/start_hambak_android.sh",
+                ):
+                    with zf.open(arc) as src, open(app_dir / Path(arc).name, "wb") as dst:
+                        dst.write(src.read())
+            (app_dir / "hambak_android_node.py").chmod(0o755)
+            (app_dir / "start_hambak_android.sh").chmod(0o755)
+
+            env = dict(os.environ)
+            env["HOME"] = str(fake_home)
+            script = str(app_dir / "hambak_android_node.py")
+
+            for subcmd in ("boot-status", "enable-boot", "disable-boot"):
+                proc = subprocess.run(
+                    [sys.executable, script, subcmd],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertEqual(proc.returncode, 0, f"{subcmd} failed: {proc.stdout}\n{proc.stderr}")
+                self.assertNotIn("Modes:", proc.stdout, f"{subcmd} fell through to help menu")
+
+            # Verify enable-boot leaves an executable 0700 script referencing $HOME/hambak-ai
+            subprocess.run([sys.executable, script, "enable-boot"], env=env, check=True, capture_output=True, timeout=15)
+            boot_sh = fake_home / ".termux" / "boot" / "hambak-ai-node.sh"
+            self.assertTrue(boot_sh.is_file())
+            self.assertEqual(stat.S_IMODE(boot_sh.stat().st_mode), 0o700)
+            body = boot_sh.read_text(encoding="utf-8")
+            self.assertIn('APP_DIR="$HOME/hambak-ai"', body)
+            self.assertIn("boot.lock", body)
+            self.assertIn("supervisor.pid", body)
+
+
+    def test_is_transient_socket_error_detection(self):
+        import errno
+        import ssl
+        import urllib.error
+
+        self.assertTrue(
+            self.mod._is_transient_socket_error(
+                urllib.error.URLError(OSError(errno.ECONNABORTED, "Software caused connection abort"))
+            )
+        )
+        self.assertTrue(self.mod._is_transient_socket_error(ConnectionResetError(errno.ECONNRESET, "reset")))
+        self.assertTrue(self.mod._is_transient_socket_error(BrokenPipeError(errno.EPIPE, "broken pipe")))
+        self.assertTrue(self.mod._is_transient_socket_error(TimeoutError("timed out")))
+        self.assertTrue(self.mod._is_transient_socket_error(ssl.SSLEOFError("EOF occurred in violation of protocol")))
+        self.assertFalse(self.mod._is_transient_socket_error(ValueError("bad JSON payload")))
+        self.assertFalse(self.mod._is_transient_socket_error(RuntimeError("HTTP 401 Unauthorized")))
+
+    def test_api_request_retries_once_on_errno_103_with_connection_close(self):
+        import errno
+        import io
+        import urllib.error
+
+        seen_headers: list[dict] = []
+        calls = {"n": 0}
+
+        class FakeResp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(req, timeout=20):
+            calls["n"] += 1
+            seen_headers.append({k.lower(): v for k, v in req.header_items()})
+            if calls["n"] == 1:
+                raise urllib.error.URLError(OSError(errno.ECONNABORTED, "Software caused connection abort"))
+            return FakeResp(json.dumps({"success": True, "job": None}).encode("utf-8"))
+
+        old_err = self.mod.STATE.last_error
+        old_cnt = self.mod.STATE.consecutive_net_errors
+        old_stop = self.mod.STOP_EVENT.is_set()
+        try:
+            self.mod.STOP_EVENT.clear()
+            self.mod.STATE.last_error = None
+            self.mod.STATE.consecutive_net_errors = 0
+            cfg = {"server_url": "https://example.invalid", "node_token": "hbk_node_test_ascii_token_1234567890"}
+            with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=fake_urlopen), mock.patch.object(
+                self.mod.time, "sleep"
+            ):
+                res = self.mod.api_request(cfg, "POST", "/api/node/v1/jobs/claim", {"max_jobs": 1}, timeout=5)
+            self.assertEqual(res, {"success": True, "job": None})
+            self.assertEqual(calls["n"], 2)
+            self.assertEqual(seen_headers[0].get("connection"), "close")
+            self.assertEqual(seen_headers[1].get("connection"), "close")
+            self.assertEqual(self.mod.STATE.consecutive_net_errors, 0)
+            self.assertIsNone(self.mod.STATE.last_error)
+        finally:
+            self.mod.STATE.last_error = old_err
+            self.mod.STATE.consecutive_net_errors = old_cnt
+            if old_stop:
+                self.mod.STOP_EVENT.set()
+
+    def test_transient_net_errors_suppressed_until_three_and_401_never_suppressed(self):
+        import errno
+        import io
+        import urllib.error
+
+        cfg = {"server_url": "https://example.invalid", "node_token": "hbk_node_test_ascii_token_1234567890", "models_dir": "/tmp"}
+        captured_hb: list[dict] = []
+
+        def fake_hb_post(_cfg, _path, payload, timeout=15):
+            captured_hb.append(payload)
+            return {"success": True}
+
+        def abort_urlopen(_req, timeout=20):
+            raise urllib.error.URLError(OSError(errno.ECONNABORTED, "Software caused connection abort"))
+
+        old_err = self.mod.STATE.last_error
+        old_cnt = self.mod.STATE.consecutive_net_errors
+        old_auth = self.mod.STATE.job_claim_auth_ok
+        old_logged = self.mod.STATE.auth_error_logged
+        try:
+            self.mod.STOP_EVENT.clear()
+            self.mod.STATE.last_error = None
+            self.mod.STATE.consecutive_net_errors = 0
+            self.mod.STATE.auth_error_logged = False
+            with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=abort_urlopen), mock.patch.object(
+                self.mod.time, "sleep"
+            ), mock.patch.object(self.mod, "_record_lifecycle_event"):
+                # Failure 1 & 2: suppressed
+                self.assertIsNone(self.mod.api_request(cfg, "POST", "/api/node/v1/jobs/claim", {}))
+                self.assertEqual(self.mod.STATE.consecutive_net_errors, 1)
+                self.assertIsNone(self.mod.STATE.last_error)
+
+                self.assertIsNone(self.mod.api_request(cfg, "POST", "/api/node/v1/jobs/claim", {}))
+                self.assertEqual(self.mod.STATE.consecutive_net_errors, 2)
+                self.assertIsNone(self.mod.STATE.last_error)
+
+                # Verify heartbeat suppresses transient connection error below threshold
+                self.mod.STATE.last_error = "Connection error on /api/node/v1/jobs/claim: <urlopen error [Errno 103] Software caused connection abort>"
+                with mock.patch.object(self.mod, "probe_hardware", return_value={}), mock.patch.object(
+                    self.mod, "scan_models", return_value=[]
+                ), mock.patch.object(self.mod, "find_llama_server", return_value=None), mock.patch.object(
+                    self.mod, "api_post", side_effect=fake_hb_post
+                ):
+                    self.mod.send_heartbeat_now(cfg)
+                self.assertIsNone(captured_hb[-1]["hardware"]["last_error"])
+
+                # Failure 3: escalated and surfaced in heartbeat
+                self.mod.STATE.last_error = None
+                self.assertIsNone(self.mod.api_request(cfg, "POST", "/api/node/v1/jobs/claim", {}))
+                self.assertEqual(self.mod.STATE.consecutive_net_errors, 3)
+                self.assertIn("103", self.mod.STATE.last_error or "")
+                with mock.patch.object(self.mod, "probe_hardware", return_value={}), mock.patch.object(
+                    self.mod, "scan_models", return_value=[]
+                ), mock.patch.object(self.mod, "find_llama_server", return_value=None), mock.patch.object(
+                    self.mod, "api_post", side_effect=fake_hb_post
+                ):
+                    self.mod.send_heartbeat_now(cfg)
+                self.assertIn("103", captured_hb[-1]["hardware"]["last_error"] or "")
+
+            # Recovery clears counter and last_error
+            class OkResp(io.BytesIO):
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+            with mock.patch.object(
+                self.mod.urllib.request,
+                "urlopen",
+                return_value=OkResp(json.dumps({"success": True, "job": None}).encode("utf-8")),
+            ):
+                self.mod.api_request(cfg, "POST", "/api/node/v1/jobs/claim", {})
+            self.assertEqual(self.mod.STATE.consecutive_net_errors, 0)
+            self.assertIsNone(self.mod.STATE.last_error)
+
+            # Real HTTP 401 is NEVER suppressed
+            def unauth_urlopen(_req, timeout=20):
+                raise urllib.error.HTTPError(
+                    url="https://example.invalid/api/node/v1/jobs/claim",
+                    code=401,
+                    msg="Unauthorized",
+                    hdrs=None,  # type: ignore[arg-type]
+                    fp=io.BytesIO(b'{"error":"NODE_AUTH_FAILED"}'),
+                )
+
+            with mock.patch.object(self.mod.urllib.request, "urlopen", side_effect=unauth_urlopen), mock.patch.object(
+                self.mod, "reload_node_token_if_changed", return_value=False
+            ), mock.patch.object(self.mod, "_record_lifecycle_event"):
+                self.assertIsNone(self.mod.api_request(cfg, "POST", "/api/node/v1/jobs/claim", {}))
+            self.assertIn("HTTP 401", self.mod.STATE.last_error or "")
+            self.assertIs(self.mod.STATE.job_claim_auth_ok, False)
+        finally:
+            self.mod.STATE.last_error = old_err
+            self.mod.STATE.consecutive_net_errors = old_cnt
+            self.mod.STATE.job_claim_auth_ok = old_auth
+            self.mod.STATE.auth_error_logged = old_logged
+
+    def test_update_foreground_notification_backoff_and_recovery(self):
+        old_active = self.mod.STATE.notification_active
+        old_fails = self.mod.STATE.notif_fail_count
+        old_retry = self.mod.STATE.notif_next_retry_ts
+        old_text = self.mod.STATE.last_notification_text
+        old_ts = self.mod.STATE.last_notification_ts
+        try:
+            self.mod.STATE.notification_active = True
+            self.mod.STATE.notif_fail_count = 0
+            self.mod.STATE.notif_next_retry_ts = 0.0
+            self.mod.STATE.last_notification_text = ""
+            self.mod.STATE.last_notification_ts = 0.0
+
+            # CLI missing -> notification_active becomes False immediately
+            with mock.patch.object(self.mod.shutil, "which", return_value=None):
+                self.assertFalse(self.mod.update_foreground_notification({}, "t", "c", force=True))
+                self.assertFalse(self.mod.STATE.notification_active)
+
+            # CLI present, companion app failing -> backs off 300s after 2 consecutive failures
+            fake_fail = mock.Mock(returncode=1)
+            fake_ok = mock.Mock(returncode=0)
+            with mock.patch.object(self.mod.shutil, "which", return_value="/bin/termux-notification"), mock.patch.object(
+                self.mod.subprocess, "run", return_value=fake_fail
+            ) as run_mock, mock.patch.object(self.mod.time, "time", return_value=1000.0):
+                self.assertFalse(self.mod.update_foreground_notification({}, "t", "c", force=True))
+                self.assertEqual(self.mod.STATE.notif_fail_count, 1)
+                self.assertEqual(self.mod.STATE.notif_next_retry_ts, 0.0)
+                self.assertFalse(self.mod.update_foreground_notification({}, "t", "c", force=True))
+                self.assertEqual(self.mod.STATE.notif_fail_count, 2)
+                self.assertEqual(self.mod.STATE.notif_next_retry_ts, 1300.0)
+                # Within backoff window -> subprocess.run must NOT be called again
+                self.assertFalse(self.mod.update_foreground_notification({}, "t", "c", force=True))
+                self.assertEqual(run_mock.call_count, 2)
+
+            # After backoff expires and succeeds -> resets counters and marks active
+            with mock.patch.object(self.mod.shutil, "which", return_value="/bin/termux-notification"), mock.patch.object(
+                self.mod.subprocess, "run", return_value=fake_ok
+            ), mock.patch.object(self.mod.time, "time", return_value=1301.0):
+                self.assertTrue(self.mod.update_foreground_notification({}, "t", "c", force=True))
+                self.assertTrue(self.mod.STATE.notification_active)
+                self.assertEqual(self.mod.STATE.notif_fail_count, 0)
+                self.assertEqual(self.mod.STATE.notif_next_retry_ts, 0.0)
+        finally:
+            self.mod.STATE.notification_active = old_active
+            self.mod.STATE.notif_fail_count = old_fails
+            self.mod.STATE.notif_next_retry_ts = old_retry
+            self.mod.STATE.last_notification_text = old_text
+            self.mod.STATE.last_notification_ts = old_ts
+
+    def test_detect_termux_api_status_modes(self):
+        # 1. Missing CLI on non-Android
+        with mock.patch.object(self.mod.shutil, "which", return_value=None), mock.patch.dict(
+            os.environ, {"TERMUX_VERSION": "", "PREFIX": "/usr"}, clear=False
+        ):
+            st = self.mod._detect_termux_api_status()
+            self.assertFalse(st["cli_installed"])
+
+        # 2. CLI installed on Android, companion APK missing
+        def which_only_notif(name):
+            return "/data/data/com.termux/files/usr/bin/termux-notification" if name == "termux-notification" else "/bin/pm"
+
+        with mock.patch.object(self.mod.shutil, "which", side_effect=which_only_notif), mock.patch.dict(
+            os.environ, {"TERMUX_VERSION": "0.118.1"}, clear=False
+        ), mock.patch.object(Path, "exists", return_value=False), mock.patch.object(
+            self.mod.subprocess, "run", return_value=mock.Mock(stdout="", stderr="")
+        ):
+            st_missing = self.mod._detect_termux_api_status()
+            self.assertTrue(st_missing["cli_installed"])
+            self.assertEqual(st_missing["app_status"], "missing_or_unverified")
+
+        # 3. CLI installed on Android, companion APK detected
+        with mock.patch.object(self.mod.shutil, "which", side_effect=which_only_notif), mock.patch.dict(
+            os.environ, {"TERMUX_VERSION": "0.118.1"}, clear=False
+        ), mock.patch.object(Path, "exists", return_value=False), mock.patch.object(
+            self.mod.subprocess, "run", return_value=mock.Mock(stdout="package:/data/app/com.termux.api/base.apk\n", stderr="")
+        ):
+            st_ok = self.mod._detect_termux_api_status()
+            self.assertTrue(st_ok["cli_installed"])
+            self.assertEqual(st_ok["app_status"], "installed")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
-
 

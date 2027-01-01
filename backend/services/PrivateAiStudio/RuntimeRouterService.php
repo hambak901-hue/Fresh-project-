@@ -174,6 +174,36 @@ final class RuntimeRouterService
             }
         }
 
+        $lastErrStr = isset($hw['last_error']) && is_string($hw['last_error']) ? NodePullQueueService::redactSecrets($hw['last_error']) : '';
+        $lastAuthErrStr = isset($hw['last_auth_error']) && is_string($hw['last_auth_error']) ? NodePullQueueService::redactSecrets($hw['last_auth_error']) : '';
+        $lastClaimOkAt = isset($hw['last_claim_ok_at']) && is_string($hw['last_claim_ok_at']) && $hw['last_claim_ok_at'] !== '' ? $hw['last_claim_ok_at'] : null;
+        $lastAuthFailAt = isset($hw['last_auth_failure_at']) && is_string($hw['last_auth_failure_at']) && $hw['last_auth_failure_at'] !== '' ? $hw['last_auth_failure_at'] : null;
+        $claimOkTs = $lastClaimOkAt ? strtotime($lastClaimOkAt) : false;
+        $authFailTs = $lastAuthFailAt ? strtotime($lastAuthFailAt) : false;
+        $claimErrActive = (array_key_exists('job_claim_auth_ok', $hw) && $hw['job_claim_auth_ok'] === false)
+            || ($lastAuthErrStr !== '' && ($claimOkTs === false || ($authFailTs !== false && $authFailTs >= $claimOkTs)))
+            || (self::isAuthFailureMessage($lastErrStr) && ($claimOkTs === false || ($authFailTs !== false && $authFailTs >= $claimOkTs)));
+        // Never treat a stored credential_hint alone as proof of live authentication; require a fresh heartbeat.
+        $credentialAuthenticated = $status === 'revoked'
+            ? false
+            : ($claimErrActive
+                ? false
+                : ($freshlyOnline
+                    ? (array_key_exists('credential_auth_ok', $hw) && $hw['credential_auth_ok'] === false ? false : true)
+                    : null));
+        $jobClaimAuthenticated = $status === 'revoked'
+            ? false
+            : ($claimErrActive
+                ? false
+                : (!$freshlyOnline
+                    ? null
+                    : (array_key_exists('job_claim_auth_ok', $hw) && $hw['job_claim_auth_ok'] !== null
+                        ? (bool)$hw['job_claim_auth_ok']
+                        : ($lastClaimOkAt !== null ? true : null))));
+        $runtimeRunning = $freshlyOnline && ($rt !== 'llama_cpp_pull' || !empty($hw['llama_running']));
+        $runtimeReady = $runtimeRunning && empty($hw['paused_reason']) && !$claimErrActive;
+        $modelLoaded = $runtimeRunning && !empty($loadedModels);
+
         $queueDepth = max(0, (int)($node['queue_depth'] ?? 0));
         $maxConcurrent = max(1, (int)($hw['max_concurrent'] ?? ($cls['is_always_on'] ? 2 : 1)));
         $explicitAccept = array_key_exists('accepts_tasks', $hw) ? (bool)$hw['accepts_tasks'] : true;
@@ -183,6 +213,8 @@ final class RuntimeRouterService
 
         if ($status === 'revoked') {
             $acceptsReason = 'Node credential has been revoked.';
+        } elseif ($claimErrActive) {
+            $acceptsReason = 'Authentication failed on /api/node/v1/jobs/claim (HTTP 401 NODE_AUTH_FAILED) — rotate/save the full API key with set-token and reconnect.';
         } elseif (!$freshlyOnline) {
             $acceptsReason = $hbAge !== null
                 ? "Offline — last heartbeat {$hbAge}s ago (limit " . NodePullQueueService::HEARTBEAT_TIMEOUT_SEC . 's).'
@@ -190,6 +222,12 @@ final class RuntimeRouterService
         } elseif ($rt === 'mock_test') {
             $acceptsTasks = true;
             $acceptsReason = 'Mock test adapter only (does not run real AI).';
+        } elseif ($rt === 'llama_cpp_pull' && $jobClaimAuthenticated !== true) {
+            $acceptsReason = 'Heartbeat online, waiting for verified /api/node/v1/jobs/claim check.';
+        } elseif ($rt === 'llama_cpp_pull' && !$runtimeReady) {
+            $acceptsReason = !empty($hw['paused_reason'])
+                ? 'Runtime paused: ' . NodePullQueueService::redactSecrets((string)$hw['paused_reason'])
+                : 'Heartbeat and auth online, but local inference runtime is stopped.';
         } elseif (!$explicitAccept) {
             $acceptsReason = 'Node paused or no runnable LLM loaded locally.';
         } elseif ($rt === 'llama_cpp_pull' && !$hasStandaloneModel) {
@@ -203,9 +241,15 @@ final class RuntimeRouterService
                 : 'Ready — idle and accepting new tasks.';
         }
 
-        $workloadLabel = !$freshlyOnline
-            ? 'Offline'
-            : ($queueDepth === 0 ? 'Idle (0 active)' : "{$queueDepth} active / queued");
+        $workloadLabel = $claimErrActive
+            ? 'Auth error'
+            : (!$freshlyOnline
+                ? 'Offline'
+                : ($rt === 'llama_cpp_pull' && $jobClaimAuthenticated !== true
+                    ? 'Claim pending'
+                    : ($rt === 'llama_cpp_pull' && !$runtimeReady
+                        ? 'Standby'
+                        : ($queueDepth === 0 ? 'Idle (0 active)' : "{$queueDepth} active / queued"))));
 
         return [
             'id' => (string)($node['id'] ?? ''),
@@ -280,10 +324,29 @@ final class RuntimeRouterService
             'workload_label' => $workloadLabel,
             'loaded_models' => $loadedModels,
             'available_models' => $localModels,
+            'heartbeat_online' => $freshlyOnline,
+            'credential_authenticated' => $credentialAuthenticated,
+            'job_claim_authenticated' => $jobClaimAuthenticated,
+            'auth_failure_active' => $claimErrActive,
+            'last_claim_ok_at' => $lastClaimOkAt,
+            'last_auth_error' => $lastAuthErrStr !== '' ? $lastAuthErrStr : ($claimErrActive ? $lastErrStr : null),
+            'last_auth_failure_at' => $lastAuthFailAt,
+            'runtime_ready' => $runtimeReady,
+            'model_loaded' => $modelLoaded,
             'accepts_tasks' => $acceptsTasks,
             'accepts_tasks_reason' => $acceptsReason,
             'created_at' => $node['created_at'] ?? null,
         ];
+    }
+
+    public static function isAuthFailureMessage(?string $msg): bool
+    {
+        if ($msg === null || $msg === '') {
+            return false;
+        }
+        return str_contains($msg, 'NODE_AUTH_FAILED')
+            || preg_match('/\bHTTP\s*401\b/i', $msg) === 1
+            || stripos($msg, 'Invalid, missing, or revoked runtime node credential') !== false;
     }
 
     /**

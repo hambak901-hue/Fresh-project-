@@ -156,19 +156,28 @@ final class NodePullQueueService
                     ['id' => trim($preferredNodeId)]
                 );
                 if ($row) {
-                    return $row;
+                    $enriched = RuntimeRouterService::enrichNode($row);
+                    if (!empty($enriched['accepts_tasks'])) {
+                        return $row;
+                    }
                 }
             }
-            $row = $db->fetchOne(
+            $rows = $db->fetchAll(
                 "SELECT * FROM ai_runtime_nodes
                  WHERE runtime_type = 'llama_cpp_pull'
                    AND status = 'online'
                    AND COALESCE(is_external_api, 0) = 0
                    AND last_heartbeat_at >= DATE_SUB(NOW(), INTERVAL " . self::HEARTBEAT_TIMEOUT_SEC . " SECOND)
                  ORDER BY last_heartbeat_at DESC
-                 LIMIT 1"
+                 LIMIT 10"
             );
-            return $row ?: null;
+            foreach ($rows as $row) {
+                $enriched = RuntimeRouterService::enrichNode($row);
+                if (!empty($enriched['accepts_tasks'])) {
+                    return $row;
+                }
+            }
+            return null;
         } catch (Throwable) {
             return null;
         }
@@ -182,7 +191,14 @@ final class NodePullQueueService
     {
         self::ensureSchema($db);
         $token = trim($rawToken);
-        if ($token === '' || !str_starts_with($token, 'hbk_node_')) {
+        if (
+            $token === ''
+            || strlen($token) < 20
+            || !str_starts_with($token, 'hbk_node_')
+            || str_contains($token, "\u{2026}")
+            || str_contains($token, '...')
+            || preg_match('/^[\x21-\x7E]+$/', $token) !== 1
+        ) {
             return null;
         }
         $hash = hash('sha256', $token);
@@ -195,7 +211,14 @@ final class NodePullQueueService
                  LIMIT 1",
                 ['ch' => $hash]
             );
-            return $node ?: null;
+            if (!$node) {
+                return null;
+            }
+            $storedHash = strtolower(trim((string)($node['credential_hash'] ?? '')));
+            if ($storedHash === '' || !hash_equals($storedHash, $hash)) {
+                return null;
+            }
+            return $node;
         } catch (Throwable) {
             return null;
         }
@@ -354,7 +377,8 @@ final class NodePullQueueService
         string $jobId,
         string $delta,
         ?float $tokensPerSec = null,
-        ?int $completionTokens = null
+        ?int $completionTokens = null,
+        ?string $fullContent = null
     ): array {
         $job = $db->fetchOne(
             'SELECT id, node_id, status, cancel_requested, assistant_message_id, streamed_content FROM ai_inference_jobs WHERE id = :id LIMIT 1',
@@ -366,8 +390,17 @@ final class NodePullQueueService
         if (!empty($job['cancel_requested']) || in_array((string)$job['status'], ['cancelled', 'expired', 'failed'], true)) {
             return ['ok' => true, 'cancel_requested' => true, 'status' => (string)$job['status']];
         }
+        if ((string)$job['status'] === 'completed') {
+            return ['ok' => true, 'cancel_requested' => false, 'status' => 'completed'];
+        }
 
-        $nextText = ((string)($job['streamed_content'] ?? '')) . $delta;
+        $existingText = (string)($job['streamed_content'] ?? '');
+        if ($fullContent !== null && $fullContent !== '') {
+            // Idempotent snapshot mode: never duplicate or drop text on background retry/reconnect.
+            $nextText = strlen($fullContent) >= strlen($existingText) ? $fullContent : $existingText;
+        } else {
+            $nextText = $existingText . $delta;
+        }
         // Safety cap: max 512 KB per streamed answer
         if (strlen($nextText) > 524288) {
             $nextText = substr($nextText, 0, 524288);
@@ -399,7 +432,7 @@ final class NodePullQueueService
     }
 
     /**
-     * Mark job completed and synchronize the assistant message row.
+     * Mark job completed and synchronize the assistant message row (idempotent on retries).
      * @param array<string, mixed> $payload
      * @return array<string, mixed>
      */
@@ -408,6 +441,17 @@ final class NodePullQueueService
         $job = $db->fetchOne('SELECT * FROM ai_inference_jobs WHERE id = :id LIMIT 1', ['id' => $jobId]);
         if (!$job || (string)($job['node_id'] ?? '') !== $nodeId) {
             return ['ok' => false, 'error' => 'Job not assigned to this node.'];
+        }
+
+        // Strict idempotency: if a retry arrives after the first /complete already committed, return success without mutating.
+        if (in_array((string)($job['status'] ?? ''), ['completed', 'cancelled'], true)) {
+            return [
+                'ok' => true,
+                'job_id' => $jobId,
+                'status' => (string)$job['status'],
+                'tokens_per_sec' => isset($job['tokens_per_sec']) && is_numeric($job['tokens_per_sec']) ? (float)$job['tokens_per_sec'] : null,
+                'duplicate' => true,
+            ];
         }
 
         $wasCancelled = !empty($job['cancel_requested']) || !empty($payload['cancelled']);
