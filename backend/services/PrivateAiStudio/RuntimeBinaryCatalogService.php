@@ -57,7 +57,7 @@ final class RuntimeBinaryCatalogService
         if ($manifest === null) {
             return [
                 'schema_version' => 2,
-                'kit_version' => '1.2.0',
+                'kit_version' => '1.2.2',
                 'artifacts' => [],
                 'error' => 'Runtime manifest not yet deployed.',
             ];

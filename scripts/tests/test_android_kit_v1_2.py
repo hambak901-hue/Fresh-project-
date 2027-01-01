@@ -17,6 +17,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.request
 from pathlib import Path
@@ -361,6 +362,516 @@ class TestAndroidKitV12(unittest.TestCase):
                 self.assertIn("sample.gguf", saved)
                 self.assertEqual(saved["sample.gguf"]["sha256"], hashlib.sha256(m.read_bytes()).hexdigest())
 
+    def test_build_llama_env_strips_dir_ggml_backend_path_and_keeps_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            exe = base / "bin" / "llama-server"
+            lib_dir = base / "lib"
+            exe.parent.mkdir(parents=True)
+            lib_dir.mkdir(parents=True)
+            exe.write_bytes(b"bin")
+            plugin = exe.parent / "libggml-cpu-android_armv8.2_2.so"
+            plugin.write_bytes(b"so")
+
+            # Directory GGML_BACKEND_PATH must be removed so ggml_backend_load() never receives a directory
+            with mock.patch.dict(os.environ, {"GGML_BACKEND_PATH": str(lib_dir)}, clear=False):
+                env = self.mod.build_llama_env(exe, {})
+                self.assertNotIn("GGML_BACKEND_PATH", env)
+                ld_parts = env.get("LD_LIBRARY_PATH", "").split(":")
+                self.assertEqual(ld_parts[0], str(exe.parent), "bin/ must precede lib/ in LD_LIBRARY_PATH")
+                self.assertIn(str(lib_dir), ld_parts)
+
+            # Valid single .so file path must be preserved
+            with mock.patch.dict(os.environ, {"GGML_BACKEND_PATH": str(plugin)}, clear=False):
+                env_file = self.mod.build_llama_env(exe, {})
+                self.assertEqual(env_file.get("GGML_BACKEND_PATH"), str(plugin))
+
+    def test_classify_llama_failure_no_backends_not_corrupt_gguf(self):
+        sample_log = (
+            "llama_model_load_from_file_impl: no backends are loaded. "
+            "hint: use ggml_backend_load() or ggml_backend_load_all() to load a backend before calling this function\n"
+            "common_fit_params: encountered an error while trying to fit params to free device memory: failed to load model"
+        )
+        reason, recoverable = self.mod.classify_llama_failure(1, sample_log)
+        self.assertFalse(recoverable)
+        self.assertIn("backend", reason.lower())
+        self.assertNotIn("corrupt", reason.lower())
+
+        reason2, rec2 = self.mod.classify_llama_failure(1, "no CPU backend found")
+        self.assertFalse(rec2)
+        self.assertIn("backend", reason2.lower())
+
+        reason3, rec3 = self.mod.classify_llama_failure(1, "failed to find ggml_backend_init in foo.so")
+        self.assertFalse(rec3)
+        self.assertIn("backend", reason3.lower())
+
+    def test_verify_llama_binary_rejects_split_lib_only_backends(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            bin_dir = base / "bin"
+            lib_dir = base / "lib"
+            bin_dir.mkdir(parents=True)
+            lib_dir.mkdir(parents=True)
+            exe = bin_dir / "llama-server"
+            # Minimal ELF64 AArch64 header (< 5 MB -> dynamic_launcher when core impl present)
+            hdr = bytearray(64)
+            hdr[0:4] = b"\x7fELF"
+            hdr[4] = 2
+            hdr[5] = 1
+            hdr[18:20] = (183).to_bytes(2, "little")
+            exe.write_bytes(bytes(hdr))
+            exe.chmod(0o755)
+            # Core impl + CPU backend placed in legacy lib/ only (not co-located in bin/)
+            (lib_dir / "libllama-server-impl.so").write_bytes(b"\x00" * (51 * 1024 * 1024))
+            (lib_dir / "libggml-cpu-android_armv8.0_1.so").write_bytes(b"\x00" * 1024)
+
+            with mock.patch.object(self.mod, "BASE_DIR", base), mock.patch.object(
+                self.mod, "load_runtime_checksums", return_value=None
+            ):
+                res_split = self.mod.verify_llama_binary(exe, {}, skip_exec=True)
+                self.assertFalse(res_split["overall_ok"])
+                self.assertEqual(len(res_split["cpu_backends_installed"]), 1)
+                self.assertEqual(res_split["cpu_backends_dir"], "lib")
+                self.assertFalse(res_split["backends_colocated_with_exe"])
+                self.assertIs(res_split["backend_load_ok"], False)
+
+                # Co-locate backend in bin/ -> layout passes (backend_load_ok stays None until exec probe runs)
+                (bin_dir / "libggml-cpu-android_armv8.0_1.so").write_bytes(b"\x00" * 1024)
+                res_ok = self.mod.verify_llama_binary(exe, {}, skip_exec=True)
+                self.assertTrue(res_ok["overall_ok"])
+                self.assertTrue(res_ok["backends_colocated_with_exe"])
+                self.assertEqual(res_ok["cpu_backends_dir"], "bin")
+                self.assertIsNone(res_ok["backend_load_ok"])
+
+    def test_cmd_run_exits_before_starting_llama_when_status_port_busy(self):
+        import socket as _sock
+        with tempfile.TemporaryDirectory() as tmp:
+            m = Path(tmp) / "tiny.gguf"
+            m.write_bytes(b"GGUF\x03\x00\x00\x00" + b"\x00" * 64)
+            blocker = _sock.socket(_sock.AF_INET, _sock.SOCK_STREAM)
+            blocker.bind(("127.0.0.1", 0))
+            blocker.listen(1)
+            busy_port = blocker.getsockname()[1]
+            try:
+                cfg = {
+                    "models_dir": tmp,
+                    "status_port": busy_port,
+                    "auto_start_llama": True,
+                    "wake_lock": False,
+                    "active_model_file": "tiny.gguf",
+                }
+                with mock.patch.object(
+                    self.mod, "probe_hardware", return_value={"compatibility": {"can_install": True}}
+                ), mock.patch.object(
+                    self.mod, "inspect_gguf", return_value={"is_mmproj": False}
+                ), mock.patch.object(
+                    self.mod, "start_llama_server"
+                ) as start_mock:
+                    with self.assertRaises(SystemExit) as ctx:
+                        self.mod.cmd_run(cfg)
+                    self.assertEqual(ctx.exception.code, 1)
+                    start_mock.assert_not_called()
+            finally:
+                blocker.close()
+
+    def test_evaluate_model_fit_enforces_free_ram_headroom(self):
+        # 1.95 GB Q4_K_M 3B model on 7.6 GB total / 2.78 GB free physical RAM must NOT be FIT (recommended)
+        fit_3b = self.mod.evaluate_model_fit(
+            size_bytes=int(1.95 * 1024**3),
+            ram_total_gb=7.6,
+            ram_free_gb=2.78,
+            ctx=2048,
+            is_mmproj=False,
+            quant="Q4_K_M",
+        )
+        self.assertNotIn("FIT", fit_3b["label"])
+        # 0.65 GB Q4_K_M ~1B model on 7.6 GB total / 2.78 GB free physical RAM IS FIT (recommended)
+        fit_1b = self.mod.evaluate_model_fit(
+            size_bytes=int(0.65 * 1024**3),
+            ram_total_gb=7.6,
+            ram_free_gb=2.78,
+            ctx=1024,
+            is_mmproj=False,
+            quant="Q4_K_M",
+        )
+        self.assertTrue(fit_1b["compatible"])
+        self.assertEqual(fit_1b["label"], "FIT (recommended)")
+        # 1.8 GB model on only 1.2 GB free physical RAM MUST be incompatible (low free RAM)
+        fit_oom = self.mod.evaluate_model_fit(
+            size_bytes=int(1.8 * 1024**3),
+            ram_total_gb=7.6,
+            ram_free_gb=1.2,
+            ctx=2048,
+            is_mmproj=False,
+            quant="Q4_K_M",
+        )
+        self.assertFalse(fit_oom["compatible"])
+        self.assertIn("low free ram", fit_oom["label"].lower())
+
+    def test_heartbeat_reports_sha256_and_backend_diagnostics(self):
+        captured: dict = {}
+        fake_sha = "a" * 64
+        fake_model = {
+            "filename": "tiny-1b-q4.gguf",
+            "size_mb": 650.0,
+            "architecture": "qwen2",
+            "quantization": "Q4_K_M",
+            "context_length": 2048,
+            "is_mmproj": False,
+            "standalone_llm": True,
+            "lifecycle_state": "ready_to_load",
+            "sha256_verified": True,
+            "sha256": fake_sha,
+            "inference_verified": False,
+            "error_message": None,
+            "fit": {"label": "FIT (recommended)", "compatible": True},
+        }
+        fake_bdiag = {
+            "cpu_backends_installed": ["libggml-cpu-android_armv8.0_1.so"],
+            "cpu_backends_dir": "bin",
+            "backends_colocated_with_exe": True,
+            "backend_load_ok": None,
+            "loaded_backend_name": None,
+            "backend_error": None,
+            "backend_warning": None,
+        }
+
+        def fake_post(_cfg, _path, payload, timeout=15):
+            captured["payload"] = payload
+            return {"success": True}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old_cache = self.mod.STATE.backend_diag_cache
+            old_ts = self.mod.STATE.backend_diag_ts
+            old_ver = dict(self.mod.STATE.verified_models)
+            try:
+                self.mod.STATE.backend_diag_cache = fake_bdiag
+                self.mod.STATE.backend_diag_ts = 9999999999.0
+                self.mod.STATE.verified_models = {}
+                with mock.patch.object(
+                    self.mod, "probe_hardware", return_value={"ram_total_gb": 7.6, "ram_free_gb": 2.8}
+                ), mock.patch.object(
+                    self.mod, "scan_models", return_value=[fake_model]
+                ), mock.patch.object(
+                    self.mod, "api_post", side_effect=fake_post
+                ):
+                    self.mod.send_heartbeat_now({"node_token": "hbk_node_test", "models_dir": tmp})
+            finally:
+                self.mod.STATE.backend_diag_cache = old_cache
+                self.mod.STATE.backend_diag_ts = old_ts
+                self.mod.STATE.verified_models = old_ver
+
+        p = captured["payload"]
+        self.assertEqual(p["local_models"][0]["sha256"], fake_sha)
+        self.assertEqual(p["cpu_backends_installed"], ["libggml-cpu-android_armv8.0_1.so"])
+        self.assertTrue(p["backends_colocated_with_exe"])
+        self.assertIs(p["gguf_inference_verified"], False)
+
+    def test_heartbeat_populates_backend_diag_when_cache_empty(self):
+        captured: dict = {}
+        fake_exe = Path("/tmp/fake-llama-server")
+        fake_bdiag = {
+            "cpu_backends_installed": ["libggml-cpu-android_armv8.0_1.so", "libggml-cpu-android_armv8.2_1.so"],
+            "cpu_backends_dir": "bin",
+            "backends_colocated_with_exe": True,
+            "backend_load_ok": None,
+            "loaded_backend_name": None,
+            "backend_error": None,
+            "backend_warning": None,
+        }
+
+        def fake_post(_cfg, _path, payload, timeout=15):
+            captured["payload"] = payload
+            return {"success": True}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old_cache = self.mod.STATE.backend_diag_cache
+            old_ts = self.mod.STATE.backend_diag_ts
+            try:
+                self.mod.STATE.backend_diag_cache = None
+                self.mod.STATE.backend_diag_ts = 0.0
+                with mock.patch.object(
+                    self.mod, "find_llama_server", return_value=fake_exe
+                ), mock.patch.object(
+                    self.mod, "verify_llama_binary", return_value=fake_bdiag
+                ) as ver_mock, mock.patch.object(
+                    self.mod, "probe_hardware", return_value={"ram_total_gb": 7.6, "ram_free_gb": 2.8}
+                ), mock.patch.object(
+                    self.mod, "scan_models", return_value=[]
+                ), mock.patch.object(
+                    self.mod, "api_post", side_effect=fake_post
+                ):
+                    self.mod.send_heartbeat_now({"node_token": "hbk_node_test", "models_dir": tmp})
+                    ver_mock.assert_called_once_with(fake_exe, {"node_token": "hbk_node_test", "models_dir": tmp}, skip_exec=True)
+            finally:
+                self.mod.STATE.backend_diag_cache = old_cache
+                self.mod.STATE.backend_diag_ts = old_ts
+
+        self.assertEqual(len(captured["payload"]["cpu_backends_installed"]), 2)
+        self.assertTrue(captured["payload"]["backends_colocated_with_exe"])
+
+    def test_select_startup_model_prefers_verified_smollm_and_preserves_qwen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            qwen = Path(tmp) / "qwen2.5-3b-instruct-q4_k_m.gguf"
+            smol = Path(tmp) / "SmolLM2-135M-Instruct-Q2_K.gguf"
+            qwen.write_bytes(b"GGUF\x03\x00\x00\x00" + b"\x00" * 64)
+            smol.write_bytes(b"GGUF\x03\x00\x00\x00" + b"\x00" * 64)
+            old_models = self.mod.STATE.models_found
+            old_ver = self.mod.STATE.verified_models
+            try:
+                self.mod.STATE.models_found = [
+                    {
+                        "filename": qwen.name,
+                        "path": str(qwen),
+                        "size_bytes": 1_950_000_000,
+                        "standalone_llm": True,
+                        "fit": {"compatible": False, "label": "Too large for free RAM"},
+                    },
+                    {
+                        "filename": smol.name,
+                        "path": str(smol),
+                        "size_bytes": 88_200_000,
+                        "standalone_llm": True,
+                        "fit": {"compatible": True, "label": "FIT (recommended)"},
+                    },
+                ]
+                self.mod.STATE.verified_models = {smol.name: {"tok_per_sec": 38.26}}
+                cfg = {"active_model_file": qwen.name}
+                with mock.patch.object(
+                    self.mod,
+                    "inspect_gguf",
+                    return_value={"is_mmproj": False, "fit": {"compatible": False, "label": "Too large"}},
+                ):
+                    picked = self.mod.select_startup_model(cfg, Path(tmp), {})
+                self.assertEqual(picked, smol)
+                self.assertTrue(qwen.is_file(), "Qwen 3B model must be preserved on disk")
+                self.assertTrue(smol.is_file())
+            finally:
+                self.mod.STATE.models_found = old_models
+                self.mod.STATE.verified_models = old_ver
+
+    def test_heartbeat_loop_survives_transient_exception(self):
+        calls = {"n": 0}
+
+        def flaky_hb(_cfg):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("transient /proc read failure")
+            self.mod.STOP_EVENT.set()
+
+        self.mod.STOP_EVENT.clear()
+        with mock.patch.object(self.mod, "send_heartbeat_now", side_effect=flaky_hb), mock.patch.object(
+            self.mod.STOP_EVENT, "wait", return_value=False
+        ):
+            self.mod.heartbeat_loop({"heartbeat_interval_sec": 8})
+        self.assertEqual(calls["n"], 2)
+        self.mod.STOP_EVENT.clear()
+
+    def test_worker_loop_survives_transient_exception_and_stops_on_event(self):
+        calls = {"n": 0}
+
+        def flaky_post(_cfg, _path, _payload, timeout=15):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise RuntimeError("temporary network reset")
+            self.mod.STOP_EVENT.set()
+            return {"job": None}
+
+        self.mod.STOP_EVENT.clear()
+        with mock.patch.object(self.mod, "api_post", side_effect=flaky_post), mock.patch.object(
+            self.mod.STOP_EVENT, "wait", return_value=False
+        ):
+            self.mod.worker_loop({"node_token": "hbk_node_test_000000", "poll_interval_sec": 1.0})
+        self.assertEqual(calls["n"], 2)
+        self.mod.STOP_EVENT.clear()
+
+    def test_reload_node_token_if_changed_picks_up_rotated_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            cfg_path.write_text(json.dumps({"node_token": "hbk_node_rotated_1234567890"}), encoding="utf-8")
+            old_cfg_path = self.mod.CONFIG_PATH
+            old_mtime = self.mod.STATE.config_mtime
+            try:
+                self.mod.CONFIG_PATH = cfg_path
+                self.mod.STATE.config_mtime = 0.0
+                cfg = {"node_token": "hbk_node_old_0000000000"}
+                changed = self.mod.reload_node_token_if_changed(cfg)
+                self.assertTrue(changed)
+                self.assertEqual(cfg["node_token"], "hbk_node_rotated_1234567890")
+            finally:
+                self.mod.CONFIG_PATH = old_cfg_path
+                self.mod.STATE.config_mtime = old_mtime
+
+    def test_safe_stream_swallows_broken_pipe(self):
+        class BrokenStream:
+            def write(self, _data):
+                raise BrokenPipeError("closed terminal")
+            def flush(self):
+                raise OSError("EIO")
+            def isatty(self):
+                return False
+
+        wrapped = self.mod._SafeStream(BrokenStream())
+        self.assertEqual(wrapped.write("hello"), 5)
+        wrapped.flush()
+        self.assertFalse(wrapped.isatty())
+
+    def test_sanitize_header_value_strips_non_ascii_and_crlf(self):
+        cleaned = self.mod._sanitize_header_value("hambak-node\u20261.2.2\r\nX-Injected: bad")
+        self.assertNotIn("\u2026", cleaned)
+        self.assertNotIn("\r", cleaned)
+        self.assertNotIn("\n", cleaned)
+        cleaned.encode("ascii")  # must be strict ASCII
+
+    def test_api_request_rejects_masked_ellipsis_token_without_latin1_crash(self):
+        old_err = self.mod.STATE.last_error
+        old_logged = self.mod.STATE.auth_error_logged
+        try:
+            self.mod.STATE.auth_error_logged = False
+            cfg = {
+                "server_url": "http://127.0.0.1:9",
+                "node_token": "hbk_node_4e1\u2026",  # exact U+2026 masked hint pattern
+            }
+            res = self.mod.api_request(cfg, "POST", "/api/node/v1/heartbeat", {"last_error": "check\u2026"})
+            self.assertIsNone(res)
+            self.assertIn("Invalid node_token", self.mod.STATE.last_error or "")
+            self.assertIn("ellipsis", self.mod.STATE.last_error or "")
+            self.assertNotIn("hbk_node_4e1", self.mod.STATE.last_error or "")
+            self.assertFalse(self.mod.STATE.connected)
+        finally:
+            self.mod.STATE.last_error = old_err
+            self.mod.STATE.auth_error_logged = old_logged
+
+    def test_api_request_sends_utf8_json_body_with_ellipsis_and_ascii_headers(self):
+        received: dict = {}
+
+        class MockStudioHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):  # noqa: A002
+                return
+
+            def do_POST(self):  # noqa: N802
+                length = int(self.headers.get("Content-Length") or "0")
+                raw = self.rfile.read(length)
+                received["path"] = self.path
+                received["auth"] = self.headers.get("Authorization")
+                received["content_type"] = self.headers.get("Content-Type")
+                received["headers_ascii"] = all(
+                    all(ord(c) < 128 for c in f"{k}:{v}") for k, v in self.headers.items()
+                )
+                received["json"] = json.loads(raw.decode("utf-8"))
+                out = json.dumps({"success": True}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockStudioHandler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            cfg = {
+                "server_url": f"http://127.0.0.1:{port}",
+                "node_token": "hbk_node_valid_ascii_test_token_1234567890",
+            }
+            payload = {
+                "hardware": {
+                    "last_error": "Previous error\u2026 still retrying — ok ✓",
+                    "last_exit_reason": "Loading\u2026 complete",
+                }
+            }
+            res = self.mod.api_post(cfg, "/api/node/v1/heartbeat", payload, timeout=5)
+            self.assertEqual(res, {"success": True})
+            self.assertTrue(received["headers_ascii"])
+            self.assertIn("utf-8", (received["content_type"] or "").lower())
+            self.assertEqual(received["json"]["hardware"]["last_error"], payload["hardware"]["last_error"])
+            self.assertEqual(received["json"]["hardware"]["last_exit_reason"], payload["hardware"]["last_exit_reason"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_cmd_set_token_rejects_masked_ellipsis_hint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            original = json.dumps({"node_token": "hbk_node_existing_valid_token_9876543210"})
+            cfg_path.write_text(original, encoding="utf-8")
+            old_cfg_path = self.mod.CONFIG_PATH
+            try:
+                self.mod.CONFIG_PATH = cfg_path
+                with mock.patch.object(self.mod.getpass, "getpass", return_value="hbk_node_4e1\u2026"):
+                    with self.assertRaises(SystemExit) as ctx:
+                        self.mod.cmd_set_token({"node_token": "hbk_node_existing_valid_token_9876543210"})
+                    self.assertEqual(ctx.exception.code, 1)
+                self.assertEqual(cfg_path.read_text(encoding="utf-8"), original)
+            finally:
+                self.mod.CONFIG_PATH = old_cfg_path
+
+    def test_heartbeat_auth_and_reconnection_recovery(self):
+        state = {"hits": 0, "valid_token": "hbk_node_rotated_live_token_abcdef123456"}
+
+        class AuthStudioHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):  # noqa: A002
+                return
+
+            def do_POST(self):  # noqa: N802
+                state["hits"] += 1
+                length = int(self.headers.get("Content-Length") or "0")
+                _ = self.rfile.read(length)
+                auth = self.headers.get("Authorization") or ""
+                if auth != f"Bearer {state['valid_token']}":
+                    out = json.dumps({"success": False, "error": "NODE_AUTH_FAILED"}).encode("utf-8")
+                    self.send_response(401)
+                elif state["hits"] == 2:
+                    out = json.dumps({"success": False, "error": "transient"}).encode("utf-8")
+                    self.send_response(503)
+                else:
+                    out = json.dumps({"success": True}).encode("utf-8")
+                    self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), AuthStudioHandler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            old_cfg_path = self.mod.CONFIG_PATH
+            old_mtime = self.mod.STATE.config_mtime
+            old_auth_log = self.mod.STATE.auth_error_logged
+            try:
+                self.mod.CONFIG_PATH = cfg_path
+                self.mod.STATE.config_mtime = 0.0
+                self.mod.STATE.auth_error_logged = False
+                cfg_path.write_text(json.dumps({"node_token": "hbk_node_stale_old_token_000000000000"}), encoding="utf-8")
+                cfg = {"server_url": f"http://127.0.0.1:{port}", "node_token": "hbk_node_stale_old_token_000000000000", "models_dir": tmp}
+                with mock.patch.object(self.mod, "probe_hardware", return_value={"ram_total_gb": 7.5, "ram_free_gb": 2.7}), mock.patch.object(
+                    self.mod, "scan_models", return_value=[]
+                ), mock.patch.object(self.mod, "find_llama_server", return_value=None):
+                    # 1. Old token gets 401
+                    self.mod.send_heartbeat_now(cfg)
+                    self.assertFalse(self.mod.STATE.connected)
+                    # 2. Save rotated token to disk -> hot-reloads; transient 503 keeps retrying
+                    time.sleep(0.02)
+                    cfg_path.write_text(json.dumps({"node_token": state["valid_token"]}), encoding="utf-8")
+                    self.mod.reload_node_token_if_changed(cfg)
+                    self.mod.send_heartbeat_now(cfg)
+                    self.assertFalse(self.mod.STATE.connected)
+                    # 3. Server recovers -> heartbeat succeeds and node reports connected=True
+                    self.mod.send_heartbeat_now(cfg)
+                    self.assertTrue(self.mod.STATE.connected)
+            finally:
+                self.mod.CONFIG_PATH = old_cfg_path
+                self.mod.STATE.config_mtime = old_mtime
+                self.mod.STATE.auth_error_logged = old_auth_log
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+

@@ -236,7 +236,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
         <div className="p-3.5 border-t border-white/[0.08] bg-[#161719] shrink-0">
           <p className="text-[11px] font-medium text-[#E3E3E3] truncate">{runtimeLabel}</p>
           <p className="text-[11px] text-[#8E918F] mt-0.5 tabular-nums">
-            {onlineNodes > 0 ? `${onlineNodes} runtime node online` : '0 runtime nodes connected'} · Super Admin
+            {onlineNodes > 0 ? `${onlineNodes} runtime node${onlineNodes === 1 ? '' : 's'} online` : '0 runtime nodes connected'} · Super Admin
           </p>
         </div>
       </aside>

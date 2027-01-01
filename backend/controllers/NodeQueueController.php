@@ -90,7 +90,11 @@ class NodeQueueController
             || array_key_exists('restart_count', $body)
             || array_key_exists('auto_restart_allowed', $body)
             || array_key_exists('user_stopped', $body)
-            || array_key_exists('standby_ready', $body);
+            || array_key_exists('standby_ready', $body)
+            || array_key_exists('backend_load_ok', $body)
+            || array_key_exists('backends_colocated_with_exe', $body)
+            || array_key_exists('cpu_backends_installed', $body)
+            || array_key_exists('gguf_inference_verified', $body);
         if ($hasDeviceMeta || $localModelsRaw !== null) {
             if ($hardware === null) {
                 $existingHw = json_decode((string)($node['hardware_json'] ?? '{}'), true);
@@ -158,6 +162,46 @@ class NodeQueueController
             }
             if (array_key_exists('last_stderr_tail', $body)) {
                 $hardware['last_stderr_tail'] = $body['last_stderr_tail'] !== null ? mb_substr(NodePullQueueService::redactSecrets(trim((string)$body['last_stderr_tail'])), 0, 2000) : null;
+            }
+            // Optional v1.2.2 Android backend verification telemetry (strictly sanitized)
+            if (isset($body['cpu_backends_installed']) && is_array($body['cpu_backends_installed'])) {
+                $backends = [];
+                foreach (array_slice($body['cpu_backends_installed'], 0, 20) as $bn) {
+                    $bs = basename(str_replace('\\', '/', trim((string)$bn)));
+                    if ($bs !== '' && preg_match('/^[A-Za-z0-9._-]+\.so(\.[0-9]+)*$/i', $bs)) {
+                        $backends[] = mb_substr($bs, 0, 120);
+                    }
+                }
+                $hardware['cpu_backends_installed'] = $backends;
+            }
+            if (array_key_exists('cpu_backends_dir', $body)) {
+                $hardware['cpu_backends_dir'] = $body['cpu_backends_dir'] !== null
+                    ? mb_substr(basename(str_replace('\\', '/', trim((string)$body['cpu_backends_dir']))), 0, 48)
+                    : null;
+            }
+            if (array_key_exists('backends_colocated_with_exe', $body)) {
+                $hardware['backends_colocated_with_exe'] = $body['backends_colocated_with_exe'] === null ? null : (bool)$body['backends_colocated_with_exe'];
+            }
+            if (array_key_exists('backend_load_ok', $body)) {
+                $hardware['backend_load_ok'] = $body['backend_load_ok'] === null ? null : (bool)$body['backend_load_ok'];
+            }
+            if (array_key_exists('loaded_backend_name', $body)) {
+                $hardware['loaded_backend_name'] = $body['loaded_backend_name'] !== null
+                    ? mb_substr(NodePullQueueService::redactSecrets(trim((string)$body['loaded_backend_name'])), 0, 80)
+                    : null;
+            }
+            if (array_key_exists('backend_error', $body)) {
+                $hardware['backend_error'] = $body['backend_error'] !== null
+                    ? mb_substr(NodePullQueueService::redactSecrets(trim((string)$body['backend_error'])), 0, 400)
+                    : null;
+            }
+            if (array_key_exists('backend_warning', $body)) {
+                $hardware['backend_warning'] = $body['backend_warning'] !== null
+                    ? mb_substr(NodePullQueueService::redactSecrets(trim((string)$body['backend_warning'])), 0, 400)
+                    : null;
+            }
+            if (array_key_exists('gguf_inference_verified', $body)) {
+                $hardware['gguf_inference_verified'] = !empty($body['gguf_inference_verified']);
             }
         }
         if ($localModelsRaw !== null) {

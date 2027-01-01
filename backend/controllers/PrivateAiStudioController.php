@@ -79,7 +79,12 @@ class PrivateAiStudioController
             'settings' => $settings,
             'models_count' => count($models),
             'nodes_count' => count($nodes),
-            'online_nodes' => count(array_filter($nodes, static fn(array $n): bool => ($n['status'] ?? '') === 'online')),
+            'online_nodes' => count(array_filter(
+                $nodes,
+                static fn(array $n): bool => ($n['runtime_type'] ?? '') === 'llama_cpp_pull'
+                    ? NodePullQueueService::isNodeFreshlyOnline($n)
+                    : ($n['status'] ?? '') === 'online'
+            )),
             'pending_tool_approvals' => $pendingToolApprovals,
             'models' => $models,
             'nodes' => $nodes,
@@ -312,9 +317,9 @@ class PrivateAiStudioController
                 'android_kit_version' => '1.2.2',
                 'android_kit_endpoint' => '/api/admin/ai/android-kit/download',
                 'runtime_binaries_endpoint' => '/api/admin/ai/runtime/binaries',
-                'recommended_mobile_mode' => 'Dedicated HAMBAK Android Runtime v1.2.2 (Termux + standalone ARM64 llama.cpp, bin/ + lib/ layout) controlled directly inside Private AI Studio, or Always-On HAMBAK Server when available.',
+                'recommended_mobile_mode' => 'Dedicated HAMBAK Android Runtime v1.2.2 (Termux + standalone ARM64 llama.cpp, canonical flat bin/ layout) controlled directly inside Private AI Studio, or Always-On HAMBAK Server when available.',
                 'optional_local_options' => [
-                    'HAMBAK Android Runtime Complete Bundle v1.2.2 (76.2 MB): bin/llama-server (7,192 B ELF64 ARM64 launcher) + lib/ (6 core .so libs & 7 ARM64 CPU backends = 292.63 MB) + remote Studio model Load/Unload/Download/Verify/Delete, crash diagnostics without restart loops, secret redaction, and 127.0.0.1:8090 local diagnostics/offline mode.',
+                    'HAMBAK Android Runtime Complete Bundle v1.2.2 (76.2 MB): canonical flat bin/ layout — bin/llama-server (7,192 B ELF64 ARM64 launcher) co-located with 6 core .so libs & 7 ARM64 CPU backends (292.63 MB uncompressed) + remote Studio model Load/Unload/Download/Verify/Delete, crash diagnostics without restart loops, secret redaction, and 127.0.0.1:8090 local diagnostics/offline mode.',
                     'Native Kotlin + CMake + llama.cpp JNI project (android-ai-runtime/) is currently a scaffold only — requires Android Studio / JDK 17 / NDK r26+ for APK compilation.',
                     'Browser WebLLM (WebGPU) on compatible Chrome devices only (runs pre-converted MLC models, not raw .gguf).',
                 ],
@@ -478,7 +483,11 @@ class PrivateAiStudioController
         $rawToken = 'hbk_node_' . bin2hex(random_bytes(18));
         $hint = substr($rawToken, 0, 12) . '…';
         $this->db->execute(
-            'UPDATE ai_runtime_nodes SET credential_hash = :ch, credential_hint = :hint WHERE id = :id',
+            'UPDATE ai_runtime_nodes
+             SET credential_hash = :ch,
+                 credential_hint = :hint,
+                 status = IF(runtime_type = "llama_cpp_pull", "offline", status)
+             WHERE id = :id',
             ['ch' => hash('sha256', $rawToken), 'hint' => $hint, 'id' => $id]
         );
         PrivateAiStudioService::audit(
@@ -525,14 +534,37 @@ class PrivateAiStudioController
         $modelId = isset($body['model_id']) ? trim((string)$body['model_id']) : '';
         $confirm = !empty($body['confirm']);
 
-        if (in_array($command, ['load_model', 'verify_model', 'delete_model'], true) && $filename === '') {
-            Response::error("Command '{$command}' requires a valid model filename.", 422);
+        if (in_array($command, ['load_model', 'verify_model', 'delete_model'], true)) {
+            if ($filename === '' || !preg_match('/^[A-Za-z0-9._-]+\.gguf$/i', $filename)) {
+                Response::error("Command '{$command}' requires a valid .gguf model filename.", 422, null, 'INVALID_FILENAME');
+            }
         }
         if ($command === 'delete_model' && !$confirm) {
             Response::error('delete_model requires explicit confirm=true.', 422, null, 'CONFIRM_REQUIRED');
         }
-        if ($command === 'download_model' && $modelId === '') {
-            Response::error('download_model requires a HAMBAK Library model_id.', 422);
+        $targetModelLabel = null;
+        if ($command === 'download_model') {
+            if ($modelId === '') {
+                Response::error('download_model requires a HAMBAK Library model_id.', 422);
+            }
+            $mRow = $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => $modelId]);
+            if (!$mRow) {
+                Response::notFound('Requested HAMBAK Library model was not found.');
+            }
+            $enriched = PrivateAiStudioService::enrichModelRow($this->db, $mRow);
+            if (strtolower((string)($enriched['format'] ?? '')) !== 'gguf') {
+                Response::error('Only GGUF models can be downloaded to remote llama.cpp devices.', 422, null, 'UNSUPPORTED_FORMAT');
+            }
+            if (isset($enriched['is_standalone_llm']) && $enriched['is_standalone_llm'] === false) {
+                Response::error('Vision projectors (mmproj) or config files cannot be queued as standalone device LLMs.', 422, null, 'NOT_STANDALONE_LLM');
+            }
+            if (empty($enriched['download_ready'])) {
+                Response::error('Requested model file is not completely stored on the HAMBAK server yet.', 422, null, 'MODEL_NOT_DOWNLOAD_READY');
+            }
+            $targetModelLabel = (string)($enriched['name'] ?? $enriched['original_filename'] ?? $modelId);
+            if ($filename === '' && !empty($enriched['original_filename'])) {
+                $filename = basename(str_replace('\\', '/', (string)$enriched['original_filename']));
+            }
         }
 
         $args = [];
@@ -560,11 +592,13 @@ class PrivateAiStudioController
             ['command' => $command, 'job_id' => $job['id'] ?? null, 'filename' => $filename ?: null, 'model_id' => $modelId ?: null],
             $request
         );
+        $subject = $targetModelLabel ?: ($filename ?: null);
+        $msgSuffix = $subject ? " ({$subject})" : '';
         Response::success(
-            ['job' => $job, 'command' => $command, 'node_id' => $id],
+            ['job' => $job, 'command' => $command, 'node_id' => $id, 'filename' => $filename ?: null, 'model_name' => $targetModelLabel],
             NodePullQueueService::isNodeFreshlyOnline($existing)
-                ? "Command '{$command}' queued for device '{$existing['name']}'."
-                : "Command '{$command}' queued — device is currently offline and will pick it up when reconnected."
+                ? "Command '{$command}'{$msgSuffix} queued for device '{$existing['name']}'."
+                : "Command '{$command}'{$msgSuffix} queued — device is currently offline and will pick it up when reconnected."
         );
     }
 
@@ -2437,6 +2471,154 @@ class PrivateAiStudioController
                 'range' => $rangeHeader,
             ], $request);
         }
+        self::streamModelFileResponse($this->db, $model);
+    }
+
+    /**
+     * Derive a domain-separated HMAC-SHA256 signing key for short-lived model download links.
+     * Fails closed if no server secret (ENCRYPTION_KEY / APP_KEY / JWT_SECRET) is configured.
+     */
+    private static function deriveDownloadSigningKey(): string
+    {
+        $secret = $_ENV['ENCRYPTION_KEY']
+            ?? $_ENV['APP_KEY']
+            ?? $_ENV['JWT_SECRET']
+            ?? getenv('ENCRYPTION_KEY')
+            ?? getenv('APP_KEY')
+            ?? getenv('JWT_SECRET');
+        if (!is_string($secret) || trim($secret) === '') {
+            Response::error('Server download signing secret is not configured.', 500, null, 'DOWNLOAD_SIGNING_UNCONFIGURED');
+        }
+        return hash_hkdf('sha256', trim($secret), 32, 'hambak-model-dl-v1');
+    }
+
+    /**
+     * Build the canonical signed payload for a short-lived model download URL.
+     */
+    private static function signDownloadToken(string $modelId, int $exp, string $uid, string $nonce): string
+    {
+        $payload = "v1|{$modelId}|{$exp}|{$uid}|{$nonce}";
+        return hash_hmac('sha256', $payload, self::deriveDownloadSigningKey());
+    }
+
+    /**
+     * POST /api/admin/ai/models/:id/download-link
+     * Issues a 15-minute HMAC-SHA256 signed direct HTTPS URL so mobile browsers,
+     * Android DownloadManager, Safari, and Termux can download natively without Bearer headers.
+     */
+    public function createModelDownloadLink(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $id = trim((string)($params['id'] ?? ''));
+        if ($id === '' || strlen($id) > 128) {
+            Response::error('Invalid model identifier.', 400, null, 'INVALID_MODEL_ID');
+        }
+        $model = $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$model) {
+            Response::notFound('Model not found.');
+        }
+        $resolved = self::resolveVerifiedModelPath($model);
+        if (empty($resolved['ok'])) {
+            Response::error((string)($resolved['error'] ?? 'Model file is missing on server disk.'), 404, null, 'MODEL_FILE_MISSING');
+        }
+        $fileSize = (int)$resolved['size_bytes'];
+        if ($fileSize <= 0) {
+            Response::error('Model file on server is empty (0 bytes).', 422, null, 'MODEL_FILE_EMPTY');
+        }
+        $fileRow = null;
+        try {
+            $fileRow = $this->db->fetchOne('SELECT * FROM ai_model_files WHERE model_id = :id LIMIT 1', ['id' => $id]);
+        } catch (Throwable) {
+        }
+        $downloadName = self::resolveDownloadFilename($model, $fileRow);
+        $sha = strtolower(trim((string)($model['checksum_sha256'] ?? '')));
+        $ttlSec = 900; // 15 minutes
+        $exp = time() + $ttlSec;
+        $uid = preg_replace('/[^A-Za-z0-9_-]/', '', (string)($user['id'] ?? 'admin')) ?: 'admin';
+        $uid = substr($uid, 0, 64);
+        $nonce = bin2hex(random_bytes(16));
+        $sig = self::signDownloadToken($id, $exp, $uid, $nonce);
+
+        $url = '/api/public-ai/models/' . rawurlencode($id) . '/download'
+            . '?exp=' . $exp
+            . '&uid=' . rawurlencode($uid)
+            . '&nonce=' . $nonce
+            . '&sig=' . $sig;
+
+        $expiresAtUtc = gmdate('Y-m-d\TH:i:s\Z', $exp);
+        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'model_download_link_created', 'model', $id, null, [
+            'name' => $model['name'] ?? null,
+            'filename' => $downloadName,
+            'size_bytes' => $fileSize,
+            'expires_at_utc' => $expiresAtUtc,
+        ], $request);
+
+        Response::json([
+            'success' => true,
+            'url' => $url,
+            'filename' => $downloadName,
+            'size_bytes' => $fileSize,
+            'checksum_sha256' => preg_match('/^[a-f0-9]{64}$/', $sha) ? $sha : null,
+            'expires_in_sec' => $ttlSec,
+            'expires_at_utc' => $expiresAtUtc,
+        ]);
+    }
+
+    /**
+     * GET|HEAD /api/public-ai/models/:id/download
+     * Verifies a short-lived HMAC-SHA256 signature and streams the model file natively from disk
+     * with HTTP Range resume support and zero PHP RAM buffering.
+     */
+    public function downloadModelSigned(Request $request, array $params = []): void
+    {
+        $id = trim((string)($params['id'] ?? ''));
+        $expRaw = trim((string)$request->query('exp', ''));
+        $uid = trim((string)$request->query('uid', ''));
+        $nonce = strtolower(trim((string)$request->query('nonce', '')));
+        $sig = strtolower(trim((string)$request->query('sig', '')));
+
+        if (
+            $id === '' || strlen($id) > 128
+            || preg_match('/^\d{10,12}$/', $expRaw) !== 1
+            || preg_match('/^[A-Za-z0-9_-]{1,64}$/', $uid) !== 1
+            || preg_match('/^[a-f0-9]{16,64}$/', $nonce) !== 1
+            || preg_match('/^[a-f0-9]{64}$/', $sig) !== 1
+        ) {
+            Response::error('Invalid or missing download signature.', 403, null, 'DOWNLOAD_SIGNATURE_INVALID');
+        }
+
+        $now = time();
+        $exp = (int)$expRaw;
+        if ($exp < $now || $exp > $now + 960) {
+            Response::error('This download link has expired. Generate a fresh link in Private AI Studio.', 403, null, 'DOWNLOAD_LINK_EXPIRED');
+        }
+
+        $expectedSig = self::signDownloadToken($id, $exp, $uid, $nonce);
+        if (!hash_equals($expectedSig, $sig)) {
+            Response::error('Download signature verification failed.', 403, null, 'DOWNLOAD_SIGNATURE_INVALID');
+        }
+
+        $model = $this->db->fetchOne('SELECT * FROM ai_models WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$model) {
+            Response::notFound('Model not found.');
+        }
+        $resolved = self::resolveVerifiedModelPath($model);
+        if (empty($resolved['ok'])) {
+            Response::error((string)($resolved['error'] ?? 'Model file is missing on server disk.'), 404, null, 'MODEL_FILE_MISSING');
+        }
+
+        $isHead = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'HEAD';
+        $rangeHeader = trim((string)($_SERVER['HTTP_RANGE'] ?? ''));
+        $isInitialChunk = ($rangeHeader === '' || preg_match('/^bytes=0-/i', $rangeHeader) === 1);
+        if (!$isHead && $isInitialChunk) {
+            PrivateAiStudioService::audit($this->db, $uid, 'model_file_downloaded_signed', 'model', $id, null, [
+                'name' => $model['name'] ?? null,
+                'storage_key' => $model['storage_key'] ?? null,
+                'size_bytes' => $resolved['size_bytes'],
+                'range' => $rangeHeader,
+            ], $request);
+        }
+
         self::streamModelFileResponse($this->db, $model);
     }
 

@@ -121,6 +121,10 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
   const [rotatingId, setRotatingId] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [cmdBusyKey, setCmdBusyKey] = useState<string | null>(null);
+  const [cmdStatusByDevice, setCmdStatusByDevice] = useState<
+    Record<string, { jobId: string; command: string; status: string; message: string; isError?: boolean }>
+  >({});
+  const cmdTimersRef = useRef<Record<string, number>>({});
   const [newTokenInfo, setNewTokenInfo] = useState<{
     name: string;
     nodeId: string;
@@ -135,14 +139,9 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
 
   const ANDROID_VERSION = '1.2.2';
   const ANDROID_FILENAME = 'hambak-android-ai-runtime-complete-v1.2.2-arm64.tar.gz';
-  const ANDROID_SIZE_LABEL = '76.2 MB · 79,883,589 bytes';
-  const ANDROID_SHA256 = 'eb348622a89b7b41f04f8ae32c4b9ae9063cbbd01b256a8aa91b8d24db6a5638';
-  const ANDROID_TERMUX_CMD = [
-    `tar -xzf ~/storage/downloads/${ANDROID_FILENAME} -C ~`,
-    'cd ~/hambak-android-ai-runtime && bash install_android_termux.sh',
-    'python3 ~/hambak-ai/hambak_android_node.py set-token',
-    'bash ~/hambak-ai/start.sh',
-  ].join('\n');
+  const ANDROID_SIZE_LABEL = '76.2 MB · 79,885,856 bytes';
+  const ANDROID_SHA256 = '538900fa717e7bd65a87f98d39b100fb148a72fd938667cffadf05c880a9ab82';
+  const ANDROID_TERMUX_CMD = `(set -euo pipefail; pkill -f '[h]ambak_android_node.py' 2>/dev/null || true; pkill -f '[l]lama-server' 2>/dev/null || true; TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT; curl -fsSL https://hambaktech.com.ng/downloads/${ANDROID_FILENAME} -o "$TMP/${ANDROID_FILENAME}" && curl -fsSL https://hambaktech.com.ng/downloads/${ANDROID_FILENAME}.sha256 -o "$TMP/${ANDROID_FILENAME}.sha256" && (cd "$TMP" && sha256sum -c ${ANDROID_FILENAME}.sha256) && tar -xzf "$TMP/${ANDROID_FILENAME}" -C "$TMP" && HAMBAK_NONINTERACTIVE=1 bash "$TMP/hambak-android-ai-runtime/install_android_termux.sh" && cd ~/hambak-ai && python3 hambak_android_node.py diag)`;
 
   const handleDownloadAndroidKit = async () => {
     setDownloadingAndroidKit(true);
@@ -175,7 +174,11 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
     const id = window.setInterval(() => {
       void loadDevices(false);
     }, 15000);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      Object.values(cmdTimersRef.current).forEach((t) => window.clearInterval(t));
+      cmdTimersRef.current = {};
+    };
   }, [loadDevices]);
 
   const handleQuickRegister = async (slot: SlotSpec) => {
@@ -262,10 +265,82 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
     setNotice(null);
     try {
       const res = await privateAiStudioApi.sendNodeCommand(device.id, payload);
-      setNotice(res.message || `Command '${payload.command}' queued for ${device.name}.`);
-      window.setTimeout(() => {
-        void loadDevices(false);
-      }, 1800);
+      const initialMsg = res.message || `Command '${payload.command}' queued for ${device.name}.`;
+      setNotice(initialMsg);
+      const jobId = res.job?.id;
+      if (jobId) {
+        if (cmdTimersRef.current[device.id]) {
+          window.clearInterval(cmdTimersRef.current[device.id]);
+          delete cmdTimersRef.current[device.id];
+        }
+        setCmdStatusByDevice((prev) => ({
+          ...prev,
+          [device.id]: { jobId, command: payload.command, status: 'queued', message: initialMsg },
+        }));
+        const startedAt = Date.now();
+        const maxWaitMs = payload.command === 'download_model' ? 15 * 60 * 1000 : 3 * 60 * 1000;
+        const timer = window.setInterval(async () => {
+          if (Date.now() - startedAt > maxWaitMs) {
+            window.clearInterval(timer);
+            delete cmdTimersRef.current[device.id];
+            setCmdStatusByDevice((prev) => ({
+              ...prev,
+              [device.id]: {
+                jobId,
+                command: payload.command,
+                status: 'timeout',
+                message: `Stopped polling '${payload.command}' after timeout. Check Recent Inference Tasks below.`,
+                isError: true,
+              },
+            }));
+            return;
+          }
+          try {
+            const jRes = await privateAiStudioApi.getInferenceJob(jobId);
+            const job = jRes.job;
+            const status = String(job.status || 'queued');
+            if (['completed', 'failed', 'cancelled', 'expired'].includes(status)) {
+              window.clearInterval(timer);
+              delete cmdTimersRef.current[device.id];
+              const isErr = status !== 'completed';
+              const finalMsg =
+                status === 'completed'
+                  ? job.result_content || `Command '${payload.command}' completed on ${device.name}.`
+                  : job.error_message || `Command '${payload.command}' ended with status '${status}'.`;
+              setCmdStatusByDevice((prev) => ({
+                ...prev,
+                [device.id]: { jobId, command: payload.command, status, message: finalMsg, isError: isErr },
+              }));
+              if (isErr) setError(`${device.name}: ${finalMsg}`);
+              else setNotice(`${device.name}: ${finalMsg}`);
+              void loadDevices(false);
+              void onRefreshStudio();
+            } else {
+              const streamLines = String(job.streamed_content || '')
+                .trim()
+                .split('\n')
+                .filter(Boolean);
+              const latestLine = streamLines.length > 0 ? streamLines[streamLines.length - 1] : '';
+              setCmdStatusByDevice((prev) => ({
+                ...prev,
+                [device.id]: {
+                  jobId,
+                  command: payload.command,
+                  status,
+                  message: latestLine || `${payload.command}: ${status}…`,
+                },
+              }));
+            }
+          } catch {
+            // Keep polling across brief network hiccups
+          }
+        }, 2000);
+        cmdTimersRef.current[device.id] = timer;
+      } else {
+        window.setTimeout(() => {
+          void loadDevices(false);
+        }, 1800);
+      }
     } catch (err: any) {
       setError(err?.message || `Failed to send '${payload.command}' command.`);
     } finally {
@@ -466,13 +541,22 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
                   </span>
                 </p>
                 <p className="text-[12px] text-[#C4C7C5] mt-1">
-                  Copy and save this key right now — it is hashed on the server and will not be shown again. Paste it into{' '}
-                  <code className="font-mono text-white">config.json</code>{' '}
-                  {newTokenInfo.deviceClass === 'always_on_server'
-                    ? 'at /etc/hambak-ai/config.json on your Ubuntu VPS.'
-                    : newTokenInfo.deviceClass === 'android_local'
-                    ? 'at ~/hambak-ai/config.json in Termux.'
-                    : 'inside that device node folder.'}
+                  Copy and save this key right now — it is hashed on the server and will not be shown again.{' '}
+                  {newTokenInfo.deviceClass === 'android_local' ? (
+                    <>
+                      Run{' '}
+                      <code className="font-mono text-white">python3 ~/hambak-ai/hambak_android_node.py set-token</code>{' '}
+                      in Termux (hidden prompt, saves with chmod 600), then restart the node agent.
+                    </>
+                  ) : (
+                    <>
+                      Paste it into{' '}
+                      <code className="font-mono text-white">config.json</code>{' '}
+                      {newTokenInfo.deviceClass === 'always_on_server'
+                        ? 'at /etc/hambak-ai/config.json on your Ubuntu VPS.'
+                        : 'inside that device node folder.'}
+                    </>
+                  )}
                 </p>
               </div>
               <button
@@ -572,6 +656,7 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
                         revoking={revokingId === dev.id}
                         onCommand={handleNodeCommand}
                         cmdBusyKey={cmdBusyKey}
+                        activeCmdStatus={cmdStatusByDevice[dev.id] || null}
                       />
                     ))}
                   </div>
@@ -601,6 +686,7 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
                   revoking={revokingId === dev.id}
                   onCommand={handleNodeCommand}
                   cmdBusyKey={cmdBusyKey}
+                  activeCmdStatus={cmdStatusByDevice[dev.id] || null}
                 />
               ))}
             </div>
@@ -735,7 +821,7 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
                   <span className="text-[#9AA0A6]">({ANDROID_SIZE_LABEL})</span>
                 </p>
                 <p className="text-[#C4C7C5] text-[11.5px]">
-                  Canonical layout: <code className="font-mono">bin/llama-server</code> (7,192 B ELF64 ARM64 launcher) + <code className="font-mono">lib/</code> (all 6 core engine <code className="font-mono">.so</code> libs &amp; 7 runtime-dispatched ARM64 CPU backends = 292.63 MB uncompressed, official <code className="font-mono">ggml-org/llama.cpp b13870</code>, Android 9.0+ / API 28+) + 12 v{ANDROID_VERSION} kit files with remote Studio control, crash diagnostics, and secret redaction.
+                  Canonical flat layout: <code className="font-mono">bin/llama-server</code> (7,192 B ELF64 ARM64 launcher) co-located inside <code className="font-mono">bin/</code> with all 6 core engine <code className="font-mono">.so</code> libs &amp; 7 runtime-dispatched ARM64 CPU backends (292.63 MB uncompressed, official <code className="font-mono">ggml-org/llama.cpp b13870</code>, Android 9.0+ / API 28+) + 12 v{ANDROID_VERSION} kit files with remote Studio control, crash diagnostics, and secret redaction.
                 </p>
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                   <p className="text-[#9AA0A6] text-[11px] font-mono break-all min-w-0">
@@ -913,13 +999,13 @@ const DeviceCardRow: React.FC<{
     busyKey: string
   ) => Promise<void>;
   cmdBusyKey: string | null;
-}> = ({ device, libraryModels, onCopy, copiedKey, onRotateKey, rotating, onRevoke, revoking, onCommand, cmdBusyKey }) => {
+  activeCmdStatus?: { jobId: string; command: string; status: string; message: string; isError?: boolean } | null;
+}> = ({ device, libraryModels, onCopy, copiedKey, onRotateKey, rotating, onRevoke, revoking, onCommand, cmdBusyKey, activeCmdStatus }) => {
   const [confirmDeleteFile, setConfirmDeleteFile] = useState<string | null>(null);
   const [selectedLibraryModelId, setSelectedLibraryModelId] = useState<string>('');
   const online = device.freshly_online;
   const standaloneCount = device.available_models.filter((m) => !m.is_mmproj).length;
   const idCopyKey = `node_id_${device.id}`;
-  const keyHintCopyKey = `node_hint_${device.id}`;
   const diagCopyKey = `node_diag_${device.id}`;
   const supportsRemoteControl = device.runtime_type === 'llama_cpp_pull' && device.status !== 'revoked';
   const downloadableLibraryModels = libraryModels.filter(
@@ -1000,15 +1086,9 @@ const DeviceCardRow: React.FC<{
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
           {device.credential_hint && (
-            <button
-              type="button"
-              onClick={() => onCopy(device.credential_hint || '', keyHintCopyKey)}
-              className="h-6 px-2 rounded bg-[#252629] hover:bg-[#313337] text-[#C4C7C5] text-[10.5px] inline-flex items-center gap-1"
-              title="Copy masked key prefix"
-            >
-              {copiedKey === keyHintCopyKey ? <Check className="w-2.5 h-2.5 text-emerald-300" /> : <Copy className="w-2.5 h-2.5" />}
-              <span>{copiedKey === keyHintCopyKey ? 'Copied' : 'Copy Prefix'}</span>
-            </button>
+            <span className="text-[10.5px] text-[#8E918F]">
+              masked — use New Key for full token
+            </span>
           )}
           <button
             type="button"
@@ -1098,6 +1178,22 @@ const DeviceCardRow: React.FC<{
               </span>
             </p>
           )}
+          {(device.cpu_backends_installed?.length || device.backend_error || device.gguf_inference_verified !== undefined) && (
+            <p className="truncate">
+              <span className="text-[#7D8287]">Backends / Inference:</span>{' '}
+              <span className={device.backends_colocated_with_exe ? 'text-emerald-300' : device.backend_error ? 'text-red-300' : 'text-[#C4C7C5]'}>
+                {device.cpu_backends_installed?.length
+                  ? `${device.cpu_backends_installed.length} CPU ${device.backends_colocated_with_exe ? 'co-located in bin/' : `in ${device.cpu_backends_dir || 'wrong dir'}`}`
+                  : device.backend_error
+                  ? 'missing/error'
+                  : 'not reported'}
+              </span>
+              {' · '}
+              <span className={device.gguf_inference_verified ? 'text-emerald-300' : 'text-amber-300'}>
+                {device.gguf_inference_verified ? 'GGUF inference verified' : 'inference not yet verified'}
+              </span>
+            </p>
+          )}
           {device.paused_reason && (
             <p className="text-amber-300 truncate">
               Paused: {device.paused_reason}
@@ -1159,6 +1255,21 @@ const DeviceCardRow: React.FC<{
               </button>
             )}
           </div>
+
+          {activeCmdStatus && (
+            <div
+              className={`rounded-md px-2.5 py-1.5 text-[10.5px] border break-words ${
+                activeCmdStatus.isError
+                  ? 'bg-red-500/10 border-red-400/25 text-red-200'
+                  : activeCmdStatus.status === 'completed'
+                  ? 'bg-emerald-500/10 border-emerald-400/25 text-emerald-200'
+                  : 'bg-[#0F131A] border-white/[0.08] text-[#A8C7FA]'
+              }`}
+            >
+              <span className="font-mono uppercase mr-1.5">[{activeCmdStatus.status}]</span>
+              {activeCmdStatus.message}
+            </div>
+          )}
 
           {device.available_models.length === 0 ? (
             <p className="text-[#8E918F] text-[10.5px]">
@@ -1284,39 +1395,53 @@ const DeviceCardRow: React.FC<{
             </div>
           )}
 
-          {downloadableLibraryModels.length > 0 && (
-            <div className="pt-1.5 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center gap-1.5">
-              <select
-                value={selectedLibraryModelId}
-                onChange={(e) => setSelectedLibraryModelId(e.target.value)}
-                aria-label={`Select HAMBAK Library model to download to ${device.name}`}
-                className="flex-1 min-w-0 h-7 rounded-md bg-[#131314] border border-white/[0.1] px-2 text-[11px] text-[#E3E3E3]"
-              >
-                <option value="">Send model from HAMBAK Library…</option>
-                {downloadableLibraryModels.map((lm) => (
-                  <option key={lm.id} value={lm.id}>
-                    {lm.name} ({((lm.actual_size_bytes || lm.size_bytes || 0) / (1024 * 1024)).toFixed(0)} MB)
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                disabled={!selectedLibraryModelId || cmdBusyKey === `${device.id}:dl`}
-                onClick={async () => {
-                  if (!selectedLibraryModelId) return;
-                  await onCommand(
-                    device,
-                    { command: 'download_model', model_id: selectedLibraryModelId },
-                    `${device.id}:dl`
-                  );
-                  setSelectedLibraryModelId('');
-                }}
-                className="h-7 px-2.5 rounded-md bg-[#2A2B2E] hover:bg-[#35373A] border border-white/[0.1] text-[#E3E3E3] text-[10.5px] shrink-0 disabled:opacity-40"
-              >
-                {cmdBusyKey === `${device.id}:dl` ? 'Sending…' : 'Download to Device'}
-              </button>
-            </div>
-          )}
+          {downloadableLibraryModels.length > 0 && (() => {
+            const pickedLib = downloadableLibraryModels.find((lm) => lm.id === selectedLibraryModelId) || null;
+            const pickedMb = pickedLib ? (pickedLib.actual_size_bytes || pickedLib.size_bytes || 0) / (1024 * 1024) : 0;
+            const estRamMb = pickedMb > 0 ? Math.round(pickedMb * 1.12 + 300) : 0;
+            const freeRamMb = device.ram_free_gb !== null && device.ram_free_gb !== undefined ? Math.round(device.ram_free_gb * 1024) : null;
+            const ramWarn = Boolean(pickedLib && freeRamMb !== null && freeRamMb > 0 && estRamMb > freeRamMb);
+            return (
+              <div className="pt-1.5 border-t border-white/[0.06] space-y-1.5">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
+                  <select
+                    value={selectedLibraryModelId}
+                    onChange={(e) => setSelectedLibraryModelId(e.target.value)}
+                    aria-label={`Select HAMBAK Library model to download to ${device.name}`}
+                    className="flex-1 min-w-0 h-7 rounded-md bg-[#131314] border border-white/[0.1] px-2 text-[11px] text-[#E3E3E3]"
+                  >
+                    <option value="">Send model from HAMBAK Library…</option>
+                    {downloadableLibraryModels.map((lm) => (
+                      <option key={lm.id} value={lm.id}>
+                        {lm.name} ({((lm.actual_size_bytes || lm.size_bytes || 0) / (1024 * 1024)).toFixed(0)} MB)
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={!selectedLibraryModelId || cmdBusyKey === `${device.id}:dl`}
+                    onClick={async () => {
+                      if (!selectedLibraryModelId) return;
+                      await onCommand(
+                        device,
+                        { command: 'download_model', model_id: selectedLibraryModelId },
+                        `${device.id}:dl`
+                      );
+                      setSelectedLibraryModelId('');
+                    }}
+                    className="h-7 px-2.5 rounded-md bg-[#2A2B2E] hover:bg-[#35373A] border border-white/[0.1] text-[#E3E3E3] text-[10.5px] shrink-0 disabled:opacity-40"
+                  >
+                    {cmdBusyKey === `${device.id}:dl` ? 'Sending…' : 'Download to Device'}
+                  </button>
+                </div>
+                {ramWarn && (
+                  <p className="text-[10.5px] text-amber-300">
+                    Warning: estimated ~{(estRamMb / 1024).toFixed(2)} GB RAM needed vs ~{(freeRamMb! / 1024).toFixed(2)} GB free physical RAM (extended/swap RAM is excluded). Consider a smaller model (e.g. 0.5B–1.5B Q4_K_M) first.
+                  </p>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 

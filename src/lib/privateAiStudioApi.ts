@@ -707,6 +707,19 @@ export const privateAiStudioApi = {
       method: 'POST',
     }),
 
+  createModelDownloadLink: (modelId: string) =>
+    requestJson<{
+      success: boolean;
+      url: string;
+      filename: string;
+      size_bytes: number;
+      checksum_sha256: string | null;
+      expires_in_sec: number;
+      expires_at_utc: string;
+    }>(`/models/${encodeURIComponent(modelId)}/download-link`, {
+      method: 'POST',
+    }),
+
   downloadModelToDevice: async (
     modelId: string,
     fallbackFilename: string,
@@ -728,6 +741,7 @@ export const privateAiStudioApi = {
     computedSha256: string | null;
     checksumVerified: boolean | null;
     savedViaPicker?: boolean;
+    downloadMethod: 'picker' | 'blob';
   }> => {
     const DEFAULT_CHUNK_BYTES = 16 * 1024 * 1024; // 16 MiB — safely below LiteSpeed's ~500 MiB response cap
     const MIN_CHUNK_BYTES = 1024 * 1024; // 1 MiB floor when auto-halving on 413
@@ -1022,10 +1036,12 @@ export const privateAiStudioApi = {
         const a = document.createElement('a');
         a.href = url;
         a.download = filename;
+        a.rel = 'noopener';
+        a.style.display = 'none';
         document.body.appendChild(a);
         a.click();
-        a.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+        window.setTimeout(() => a.remove(), 2000);
+        window.setTimeout(() => URL.revokeObjectURL(url), 120000);
       }
 
       opts?.onProgress?.({
@@ -1043,6 +1059,7 @@ export const privateAiStudioApi = {
         computedSha256,
         checksumVerified,
         savedViaPicker,
+        downloadMethod: savedViaPicker ? 'picker' : 'blob',
       };
     } catch (err) {
       if (fileWritable) {

@@ -6,12 +6,17 @@ BASE_DIR="$(cd "$(dirname "$0")" && pwd)"
 echo "=== HAMBAK Android AI Diagnostics v1.2.2 ==="
 python3 "$BASE_DIR/hambak_android_node.py" diag
 echo ""
-echo "=== Runtime Files ($BASE_DIR/bin) ==="
+echo "=== Runtime Files, Core Libs & CPU Backends ($BASE_DIR/bin) ==="
 ls -lh "$BASE_DIR/bin" 2>/dev/null || echo "(none)"
 echo ""
-echo "=== Shared Libraries & CPU Backends ($BASE_DIR/lib) ==="
+echo "=== Legacy lib/ Folder Check ($BASE_DIR/lib — should be empty for canonical v1.2.2) ==="
 ls -lh "$BASE_DIR/lib" 2>/dev/null || echo "(none)"
 echo ""
+if [ -f "$BASE_DIR/bin/llama-server" ]; then
+  echo "=== Backend Device Probe (--list-devices, no dir GGML_BACKEND_PATH) ==="
+  (unset GGML_BACKEND_PATH; LD_LIBRARY_PATH="$BASE_DIR/bin:$BASE_DIR/lib" "$BASE_DIR/bin/llama-server" --list-devices 2>&1 || true)
+  echo ""
+fi
 echo "=== Executable ELF & Dependency Inspection ==="
 for p in "$BASE_DIR/bin/llama-server" "$HOME/hambak-build/build-android/bin/llama-server"; do
   if [ -f "$p" ]; then

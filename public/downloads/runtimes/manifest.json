@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
-  "kit_version": "1.2.1",
-  "updated_at": "2027-01-01T04:08:00Z",
+  "kit_version": "1.2.2",
+  "updated_at": "2027-01-01T05:15:00Z",
   "min_android_sdk": 28,
   "recommended_android_sdk": 28,
   "min_physical_ram_gb": 2.5,
@@ -31,7 +31,7 @@
       "size_bytes": 79840765,
       "sha256": "4dc26f5aadaa51e31c548126242dd6932e6144f2521c9bea64ca4fb4e5f34444",
       "shared_libs_bundled": true,
-      "source_evidence": "Official ggml-org/llama.cpp CI release b13870 (Android NDK r29, Clang 21, API 28+, pure Bionic deps). Dynamic build: 7,192 B ELF64 ARM64 launcher + 6 core .so libs + 7 CPU ISA backend .so libs (292.63 MB uncompressed). --version verified on physical TECNO KM6 Android 15 ARM64 (1.3.0-dev build 13870). GGUF inference awaiting acceptance test."
+      "source_evidence": "Official ggml-org/llama.cpp CI release b13870 (Android NDK r29, Clang 21, API 28+, pure Bionic deps). Dynamic build co-located in bin/: 7,192 B ELF64 ARM64 launcher + 6 core .so libs + 7 CPU ISA backend .so libs (292.63 MB uncompressed) so ggml_backend_load_all() discovers CPU backends automatically. --version verified on physical TECNO KM6 Android 15 ARM64 (1.3.0-dev build 13870). GGUF inference awaiting acceptance test."
     },
     {
       "id": "android-arm64-v8.4-i8mm-dotprod-fp16",

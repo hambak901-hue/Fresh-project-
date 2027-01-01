@@ -20,6 +20,7 @@ Modes:
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import html
 import json
@@ -57,6 +58,9 @@ LOCAL_MANIFEST_PATH = BASE_DIR / "runtime_manifest.json"
 RUNTIME_CHECKSUMS_PATH = BASE_DIR / "runtime_checksums.json"
 BACKUP_BIN_DIR = BASE_DIR / "bin.bak"
 BACKUP_LIB_DIR = BASE_DIR / "lib.bak"
+NODE_PID_PATH = LOGS_DIR / "node.pid"
+LLAMA_PID_PATH = LOGS_DIR / "llama.pid"
+STOP_EVENT = threading.Event()
 
 LLAMA_LOCK = threading.Lock()
 _SECRET_TOKEN_RE = re.compile(r"hbk_node_[A-Za-z0-9]{12,}")
@@ -66,6 +70,45 @@ def _redact_secrets(text: str) -> str:
     if not text:
         return ""
     return _SECRET_TOKEN_RE.sub("hbk_node_[REDACTED]", str(text))
+
+
+def _sanitize_header_value(value: Any) -> str:
+    """Guarantee strict ASCII single-line HTTP header values so http.client never raises latin-1 errors."""
+    raw = str(value or "").replace("\r", " ").replace("\n", " ")
+    return raw.encode("ascii", errors="ignore").decode("ascii").strip()
+
+
+def _validate_node_token(raw_token: str) -> Tuple[bool, str]:
+    """Validate that a configured node token is a full ASCII credential, not a masked UI prefix hint."""
+    token = str(raw_token or "").strip()
+    if not token:
+        return False, "empty"
+    if "\u2026" in token or "..." in token:
+        return False, "contains a masked ellipsis ('…') prefix hint instead of the full API key"
+    if any(ord(ch) > 127 or ord(ch) < 33 for ch in token):
+        return False, "contains non-ASCII or whitespace/control characters"
+    if not token.startswith("hbk_node_"):
+        return False, "does not start with 'hbk_node_'"
+    if len(token) < 20:
+        return False, "looks like a truncated prefix hint instead of the full API key"
+    return True, ""
+
+
+def _build_auth_headers(cfg: Dict[str, Any], extra: Optional[Dict[str, str]] = None) -> Tuple[Dict[str, str], Optional[str]]:
+    """Build strict ASCII-safe HTTP headers with validated Bearer token when configured."""
+    headers: Dict[str, str] = {"User-Agent": _sanitize_header_value(VERSION)}
+    if extra:
+        for k, v in extra.items():
+            hk = _sanitize_header_value(k)
+            if hk:
+                headers[hk] = _sanitize_header_value(v)
+    raw_token = str(cfg.get("node_token") or "").strip()
+    if raw_token:
+        ok, reason = _validate_node_token(raw_token)
+        if not ok:
+            return headers, reason
+        headers["Authorization"] = f"Bearer {raw_token}"
+    return headers, None
 
 ANDROID_SYSTEM_LIBS = {
     "libc.so", "libm.so", "libdl.so", "liblog.so",
@@ -188,9 +231,240 @@ class NodeState:
         self.sha256_models: Dict[str, Dict[str, Any]] = {}
         self.model_states: Dict[str, str] = {}
         self.model_errors: Dict[str, str] = {}
+        self.backend_diag_cache: Optional[Dict[str, Any]] = None
+        self.backend_diag_ts: float = 0.0
+        self.auth_error_logged: bool = False
+        self.config_mtime: float = 0.0
+        self.hb_connected_logged: bool = False
 
 
 STATE = NodeState()
+
+
+class _SafeStream:
+    """Wrap stdout/stderr so detached Termux terminals never crash the agent with BrokenPipeError/EIO."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+
+    def write(self, data: str) -> int:
+        try:
+            return self._stream.write(data)
+        except Exception:
+            return len(data)
+
+    def flush(self) -> None:
+        try:
+            self._stream.flush()
+        except Exception:
+            pass
+
+    def isatty(self) -> bool:
+        try:
+            return bool(self._stream.isatty())
+        except Exception:
+            return False
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+
+def _install_safe_stdio() -> None:
+    if not isinstance(sys.stdout, _SafeStream):
+        sys.stdout = _SafeStream(sys.stdout)  # type: ignore[assignment]
+    if not isinstance(sys.stderr, _SafeStream):
+        sys.stderr = _SafeStream(sys.stderr)  # type: ignore[assignment]
+
+
+def _write_pid_file(path: Path, pid: int) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(f"{int(pid)}\n", encoding="utf-8")
+        tmp.replace(path)
+    except Exception:
+        pass
+
+
+def _remove_pid_file(path: Path, expected_pid: Optional[int] = None) -> None:
+    try:
+        if not path.exists():
+            return
+        if expected_pid is not None:
+            raw = path.read_text(encoding="utf-8", errors="ignore").strip()
+            if raw.isdigit() and int(raw) != int(expected_pid):
+                return
+        path.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def _read_pid_file(path: Path) -> Optional[int]:
+    try:
+        if not path.exists():
+            return None
+        raw = path.read_text(encoding="utf-8", errors="ignore").strip()
+        return int(raw) if raw.isdigit() and int(raw) > 1 else None
+    except Exception:
+        return None
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except Exception:
+        return False
+
+
+def _pid_cmdline(pid: int) -> str:
+    try:
+        p = Path(f"/proc/{pid}/cmdline")
+        if p.is_file():
+            return p.read_bytes().replace(b"\x00", b" ").decode("utf-8", errors="ignore").strip()
+    except Exception:
+        pass
+    try:
+        res = subprocess.run(["ps", "-p", str(pid), "-o", "args="], capture_output=True, text=True, timeout=3)
+        if res.returncode == 0:
+            return res.stdout.strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _terminate_pid(pid: int, timeout_sec: float = 5.0) -> bool:
+    if pid <= 1 or pid == os.getpid() or not _pid_alive(pid):
+        return False
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return False
+    except Exception:
+        return False
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline:
+        if not _pid_alive(pid):
+            return True
+        time.sleep(0.15)
+    try:
+        os.kill(pid, signal.SIGKILL)
+        time.sleep(0.25)
+    except Exception:
+        pass
+    return not _pid_alive(pid)
+
+
+def cleanup_orphan_llama_server(cfg: Dict[str, Any]) -> int:
+    """Stop stale orphaned llama-server processes belonging to this node/port before starting fresh."""
+    killed = 0
+    saved_pid = _read_pid_file(LLAMA_PID_PATH)
+    if saved_pid and saved_pid != os.getpid() and _pid_alive(saved_pid):
+        cmd = _pid_cmdline(saved_pid)
+        if "llama-server" in cmd:
+            print(f"[RECOVERY] Stopping stale llama-server from pid file (pid={saved_pid})...")
+            if _terminate_pid(saved_pid):
+                killed += 1
+        _remove_pid_file(LLAMA_PID_PATH, saved_pid)
+    elif saved_pid:
+        _remove_pid_file(LLAMA_PID_PATH, saved_pid)
+
+    host = str(cfg.get("llama_host") or "127.0.0.1")
+    port = int(cfg.get("llama_port") or 8089)
+    if not _is_port_in_use(host, port):
+        return killed
+
+    exe_marker = str(BASE_DIR / "bin" / "llama-server")
+    port_flag = f"--port {port}"
+    proc_root = Path("/proc")
+    if proc_root.is_dir():
+        for entry in proc_root.iterdir():
+            if not entry.name.isdigit():
+                continue
+            pid = int(entry.name)
+            if pid <= 1 or pid == os.getpid():
+                continue
+            cmd = _pid_cmdline(pid)
+            if "llama-server" not in cmd:
+                continue
+            if exe_marker in cmd or port_flag in cmd or f"--port={port}" in cmd:
+                print(f"[RECOVERY] Stopping orphaned llama-server holding port {port} (pid={pid})...")
+                if _terminate_pid(pid):
+                    killed += 1
+    return killed
+
+
+def reload_node_token_if_changed(cfg: Dict[str, Any]) -> bool:
+    """Reload rotated node_token from config.json if the file was updated while running."""
+    try:
+        if not CONFIG_PATH.exists():
+            return False
+        st = CONFIG_PATH.stat()
+        if st.st_mtime <= STATE.config_mtime:
+            return False
+        loaded = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        if not isinstance(loaded, dict):
+            return False
+        new_token = str(loaded.get("node_token") or "").strip()
+        STATE.config_mtime = st.st_mtime
+        if new_token and new_token != str(cfg.get("node_token") or "").strip():
+            cfg["node_token"] = new_token
+            STATE.auth_error_logged = False
+            print("[AUTH] Reloaded updated node token from config.json (value hidden).")
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def select_startup_model(cfg: Dict[str, Any], models_dir: Path, hw: Dict[str, Any]) -> Optional[Path]:
+    """Select the safest compatible startup GGUF without deleting or modifying any other model."""
+    models_found = STATE.models_found or scan_models(models_dir, hw=hw)
+    active_name = str(cfg.get("active_model_file") or "").strip()
+    if active_name:
+        cand = Path(active_name)
+        if not cand.is_absolute():
+            cand = models_dir / cand
+        if cand.is_file():
+            info = inspect_gguf(cand, hw=hw)
+            if info.get("is_mmproj"):
+                print(f"[BLOCKED] {cand.name} is a vision projector (mmproj), NOT a standalone text LLM!")
+                sys.exit(1)
+            fit = info.get("fit")
+            if fit is None or fit.get("compatible", True):
+                return cand
+            print(
+                f"[WARN] Configured active_model_file '{cand.name}' exceeds safe free physical RAM "
+                f"({fit.get('label') or 'too large'}). Preserving it on disk and falling back to a smaller compatible model."
+            )
+        else:
+            print(f"[WARN] Configured active_model_file '{active_name}' not found in {models_dir}; auto-selecting a compatible local model.")
+
+    compat_models = [
+        m for m in models_found
+        if m.get("standalone_llm") and (m.get("fit") or {}).get("compatible")
+    ]
+    if compat_models:
+        verified_map = STATE.verified_models or {}
+        compat_models.sort(
+            key=lambda m: (
+                0 if m.get("filename") in verified_map else 1,
+                0 if "smollm" in str(m.get("filename") or "").lower() else 1,
+                float(m.get("size_bytes") or 0),
+            )
+        )
+        chosen = Path(compat_models[0]["path"])
+        print(
+            f"[MODEL] Auto-selected '{chosen.name}' for startup "
+            f"(verified={'yes' if chosen.name in verified_map else 'no'}, "
+            f"all other models preserved in {models_dir})."
+        )
+        return chosen
+    return None
 
 
 def enforce_private_file_mode(path: Path) -> None:
@@ -789,7 +1063,10 @@ def evaluate_model_fit(
     if max_safe_mb <= 0 or weights_mb > max_safe_mb * 1.25:
         label = "TOO LARGE (avoid)"
         compatible = False
-    elif weights_mb <= max_safe_mb * 0.72 and (ram_free_gb is None or ram_free_gb * 1024 >= est_total_mb * 0.85):
+    elif ram_free_gb is not None and ram_free_gb * 1024 < est_total_mb * 0.90:
+        label = "TOO LARGE (low free RAM)"
+        compatible = False
+    elif weights_mb <= max_safe_mb * 0.72 and (ram_free_gb is None or ram_free_gb * 1024 >= est_total_mb + 512):
         label = "FIT (recommended)"
         compatible = True
     elif weights_mb <= max_safe_mb:
@@ -915,13 +1192,16 @@ def find_llama_server(cfg: Dict[str, Any]) -> Optional[Path]:
 def build_llama_env(exe: Path, cfg: Dict[str, Any]) -> Dict[str, str]:
     env = dict(os.environ)
     lib_dirs: List[str] = []
+    # Canonical upstream b13870 layout places executable, core .so libs, and libggml-cpu-*.so together in bin/.
+    # Put exe.parent first, then sibling/legacy lib/ dirs for backward compatibility with older installs.
     standalone_dirs = (
+        exe.parent,
         exe.parent.parent / "lib",
         BASE_DIR / "lib",
         Path.home() / "hambak-ai" / "lib",
     )
     is_standalone_bundle = any((d / "libllama-server-impl.so").is_file() for d in standalone_dirs if d.is_dir())
-    for cand in (*standalone_dirs, exe.parent):
+    for cand in standalone_dirs:
         if cand.is_dir():
             lib_dirs.append(str(cand))
     for extra in (cfg.get("extra_lib_dirs") or []):
@@ -939,15 +1219,13 @@ def build_llama_env(exe: Path, cfg: Dict[str, Any]) -> Dict[str, str]:
             dedup.append(p)
     if dedup:
         env["LD_LIBRARY_PATH"] = ":".join(dedup)
-    # Point GGML runtime backend loader directly at the canonical directory holding libggml-cpu-*.so
-    for backend_cand in (
-        exe.parent.parent / "lib",
-        BASE_DIR / "lib",
-        exe.parent,
-    ):
-        if backend_cand.is_dir() and any(backend_cand.glob("libggml-cpu-*.so")):
-            env["GGML_BACKEND_PATH"] = str(backend_cand)
-            break
+    # CRITICAL (llama.cpp b13870): GGML_BACKEND_PATH is passed straight to dlopen() for a SINGLE .so file,
+    # NOT a directory. Setting it to a directory breaks backend discovery.
+    explicit_backend = str(cfg.get("ggml_backend_path") or env.get("GGML_BACKEND_PATH") or "").strip()
+    if explicit_backend and Path(explicit_backend).is_file():
+        env["GGML_BACKEND_PATH"] = str(Path(explicit_backend))
+    else:
+        env.pop("GGML_BACKEND_PATH", None)
     return env
 
 
@@ -1019,6 +1297,15 @@ def verify_llama_binary(exe: Optional[Path], cfg: Dict[str, Any], skip_exec: boo
         "search_dirs": [],
         "core_libs_found": [],
         "cpu_backends_found": [],
+        "cpu_backends_installed": [],
+        "cpu_backends_dir": None,
+        "backends_colocated_with_exe": False,
+        "backend_load_ok": None,
+        "loaded_backend_name": None,
+        "loaded_backend_path": None,
+        "backend_error": None,
+        "backend_warning": None,
+        "gguf_inference_verified": bool(STATE.verified_models),
         "missing_libs": [],
         "termux_only_deps": [],
         "total_engine_bytes": exe_size,
@@ -1043,12 +1330,12 @@ def verify_llama_binary(exe: Optional[Path], cfg: Dict[str, Any], skip_exec: boo
     except Exception:
         pass
 
-    # Candidate local library directories (canonical lib/ first, then exe.parent for legacy installs)
+    # Candidate local library directories (canonical exe.parent/bin/ first, then legacy lib/ fallback)
     search_dirs: List[Path] = []
     for cand in (
+        exe.parent,
         exe.parent.parent / "lib",
         BASE_DIR / "lib",
-        exe.parent,
     ):
         if cand.is_dir() and cand not in search_dirs:
             search_dirs.append(cand)
@@ -1081,8 +1368,12 @@ def verify_llama_binary(exe: Optional[Path], cfg: Dict[str, Any], skip_exec: boo
 
     cpu_backends: List[str] = []
     seen_backends = set()
+    backend_dirs_found: List[Path] = []
     for d in search_dirs:
-        for p in sorted(d.glob("libggml-cpu-*.so")):
+        dir_hits = sorted(d.glob("libggml-cpu-*.so"))
+        if dir_hits and d not in backend_dirs_found:
+            backend_dirs_found.append(d)
+        for p in dir_hits:
             if p.name not in seen_backends:
                 seen_backends.add(p.name)
                 cpu_backends.append(p.name)
@@ -1091,8 +1382,23 @@ def verify_llama_binary(exe: Optional[Path], cfg: Dict[str, Any], skip_exec: boo
                     counted_paths.add(rp)
                     total_bytes += p.stat().st_size
     info["cpu_backends_found"] = cpu_backends
+    info["cpu_backends_installed"] = cpu_backends
+    if backend_dirs_found:
+        info["cpu_backends_dir"] = backend_dirs_found[0].name
     info["total_engine_bytes"] = total_bytes
     info["total_engine_mb"] = round(total_bytes / (1024**2), 2)
+
+    # Check co-location with exe.parent (required for ggml_backend_load_all()) or explicit file GGML_BACKEND_PATH
+    exe_dir_has_cpu = any(exe.parent.glob("libggml-cpu-*.so"))
+    cfg_backend = str(cfg.get("ggml_backend_path") or "").strip()
+    env_backend = str(os.environ.get("GGML_BACKEND_PATH") or "").strip()
+    explicit_backend_file_ok = bool(cfg_backend and Path(cfg_backend).is_file())
+    if env_backend and Path(env_backend).is_dir():
+        info["backend_warning"] = (
+            f"Inherited GGML_BACKEND_PATH points to directory '{env_backend}'; "
+            "it will be unset automatically because llama.cpp b13870 expects a single .so file."
+        )
+    info["backends_colocated_with_exe"] = exe_dir_has_cpu or explicit_backend_file_ok
 
     # Classify binary honestly (never mistake an orphaned 7 KB stub for a full engine!)
     if exe_size >= 5 * 1024 * 1024:
@@ -1138,10 +1444,9 @@ def verify_llama_binary(exe: Optional[Path], cfg: Dict[str, Any], skip_exec: boo
                 continue
             expected_size = int(entry.get("size_bytes") or 0)
             expected_sha = str(entry.get("sha256") or "").lower()
-            inst_dir = str(entry.get("install_dir") or ("bin" if role == "executable" else "lib"))
+            inst_dir = str(entry.get("install_dir") or "bin")
             target_path = BASE_DIR / inst_dir / name
             if not target_path.is_file():
-                # Legacy fallback check in bin/ only to report clear reason
                 alt_path = BASE_DIR / ("lib" if inst_dir == "bin" else "bin") / name
                 if alt_path.is_file():
                     mismatches.append(f"{inst_dir}/{name} (found in wrong folder {alt_path.parent.name}/)")
@@ -1160,6 +1465,10 @@ def verify_llama_binary(exe: Optional[Path], cfg: Dict[str, Any], skip_exec: boo
         info["checksum_verified"] = len(mismatches) == 0
 
     errors: List[str] = []
+    if cfg_backend and not Path(cfg_backend).is_file():
+        info["backend_load_ok"] = False
+        info["backend_error"] = f"Configured ggml_backend_path is not a valid .so file: {cfg_backend}"
+        errors.append(info["backend_error"])
     if info["binary_kind"] == "incomplete_stub":
         errors.append(
             f"Incomplete runtime: llama-server is only {exe_size} bytes without required engine libraries "
@@ -1171,8 +1480,19 @@ def verify_llama_binary(exe: Optional[Path], cfg: Dict[str, Any], skip_exec: boo
         errors.append(f"Unbundled Termux-only dependencies detected: {', '.join(info['termux_only_deps'])}")
     if info["checksum_verified"] is False:
         errors.append(f"Integrity check failed: {', '.join(info['checksum_mismatches'][:5])}")
-    if info["binary_kind"] == "dynamic_launcher" and not info["cpu_backends_found"]:
-        errors.append("No ARM64 CPU backend libraries (libggml-cpu-*.so) found in lib/.")
+    if info["binary_kind"] == "dynamic_launcher":
+        if not info["cpu_backends_installed"]:
+            info["backend_load_ok"] = False
+            info["backend_error"] = "No ARM64 CPU backend libraries (libggml-cpu-*.so) found."
+            errors.append(info["backend_error"])
+        elif not info["backends_colocated_with_exe"]:
+            info["backend_load_ok"] = False
+            info["backend_error"] = (
+                f"ARM64 CPU backends exist in {info.get('cpu_backends_dir') or 'another folder'}/ "
+                f"instead of {exe.parent.name}/ next to llama-server. "
+                "ggml_backend_load_all() only scans the executable directory; re-run install_android_termux.sh."
+            )
+            errors.append(info["backend_error"])
 
     if not skip_exec:
         env = build_llama_env(exe, cfg)
@@ -1196,6 +1516,43 @@ def verify_llama_binary(exe: Optional[Path], cfg: Dict[str, Any], skip_exec: boo
                     errors.append(f"Engine --help startup check failed (code {hproc.returncode}, server_flags={has_server_flags}).")
             except Exception as exc:
                 errors.append(f"Engine --help startup check failed: {exc}")
+
+        if info["version_ok"] and info["startup_ok"] and info["backend_load_ok"] is not False:
+            try:
+                dproc = subprocess.run([str(exe), "--list-devices"], env=env, capture_output=True, text=True, timeout=10)
+                dout = ((dproc.stdout or "") + "\n" + (dproc.stderr or "")).strip()
+                dlow = dout.lower()
+                m_loaded = re.search(r"loaded\s+([A-Za-z0-9_+-]+)\s+backend\s+from\s+([^\r\n]+)", dout, re.IGNORECASE)
+                if m_loaded:
+                    info["loaded_backend_name"] = m_loaded.group(1).strip()
+                    info["loaded_backend_path"] = m_loaded.group(2).strip()
+                    info["backend_load_ok"] = True
+                if (
+                    "no backends are loaded" in dlow
+                    or "no cpu backend found" in dlow
+                    or "failed to find ggml_backend_init" in dlow
+                    or "failed to initialize backend" in dlow
+                    or "incompatible api version" in dlow
+                ):
+                    info["backend_load_ok"] = False
+                    info["backend_error"] = f"Backend probe reported load error: {dout[:240]}"
+                    errors.append(info["backend_error"])
+                elif dproc.returncode != 0:
+                    info["backend_load_ok"] = False
+                    info["backend_error"] = f"--list-devices exited {dproc.returncode}: {dout[:200]}"
+                    errors.append(info["backend_error"])
+                elif not m_loaded:
+                    # Check if --list-devices printed any concrete non-(none) device line
+                    dev_section = re.search(r"available devices:\s*(.+)", dout, re.IGNORECASE | re.DOTALL)
+                    if dev_section:
+                        dev_txt = dev_section.group(1).strip()
+                        if dev_txt and dev_txt.lower() != "(none)":
+                            info["backend_load_ok"] = True
+                            info["loaded_backend_name"] = dev_txt.splitlines()[0].strip()[:80]
+                    # On CPU-only llama.cpp builds, --list-devices may print "(none)" even when CPU works;
+                    # stay honest (None = pending real GGUF test-local verification) unless an explicit error appeared.
+            except Exception as exc:
+                info["backend_warning"] = f"--list-devices probe skipped: {exc}"
 
     if errors:
         info["error"] = " | ".join(errors)
@@ -1283,8 +1640,20 @@ def classify_llama_failure(returncode: Optional[int], log_tail: str) -> Tuple[st
     Permanent failures MUST disable automatic restart loops immediately.
     """
     low = (log_tail or "").lower()
+    if (
+        "no backends are loaded" in low
+        or "no cpu backend found" in low
+        or "failed to find ggml_backend_init" in low
+        or "failed to initialize backend" in low
+        or "incompatible api version" in low
+    ):
+        return (
+            "No GGML compute backend loaded — verify libggml-cpu-*.so files are co-located in bin/ next to llama-server "
+            "and GGML_BACKEND_PATH is not set to a directory. Re-run install_android_termux.sh to repair.",
+            False,
+        )
     if "cannot locate symbol" in low or ("library" in low and "not found" in low) or "dlopen failed" in low:
-        return ("Missing or incompatible shared library (.so) — rerun install_android_termux.sh to repair lib/.", False)
+        return ("Missing or incompatible shared library (.so) — rerun install_android_termux.sh to repair bin/.", False)
     if returncode in (-4, 132) or "illegal instruction" in low:
         return ("Illegal CPU instruction (SIGILL) — runtime backend incompatible with this CPU.", False)
     if "address already in use" in low or "could not bind" in low or "failed to bind" in low:
@@ -1426,6 +1795,7 @@ def start_llama_server(cfg: Dict[str, Any], model_path: Path, is_auto_restart: b
             proc = subprocess.Popen(cmd, env=env, stdout=log_fh, stderr=subprocess.STDOUT)
             log_fh.close()
             STATE.llama_proc = proc
+            _write_pid_file(LLAMA_PID_PATH, proc.pid)
             STATE.llama_exe = str(exe)
             STATE.active_model = model_path.name
             STATE.active_model_path = str(model_path)
@@ -1496,6 +1866,7 @@ def stop_llama_server(user_requested: bool = False) -> None:
                 pass
     STATE.llama_proc = None
     STATE.llama_running = False
+    _remove_pid_file(LLAMA_PID_PATH)
     if user_requested:
         STATE.user_stopped = True
         STATE.auto_restart_allowed = False
@@ -1509,25 +1880,47 @@ def stop_llama_server(user_requested: bool = False) -> None:
 
 def api_request(cfg: Dict[str, Any], method: str, path: str, payload: Optional[Dict[str, Any]] = None, timeout: int = 20) -> Optional[Dict[str, Any]]:
     base = str(cfg["server_url"]).rstrip("/")
-    token = str(cfg["node_token"]).strip()
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    headers = {"User-Agent": VERSION}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    if data is not None:
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(f"{base}{path}", data=data, method=method, headers=headers)
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+    extra = {"Content-Type": "application/json; charset=utf-8"} if data is not None else None
+    headers, token_err = _build_auth_headers(cfg, extra=extra)
+    if token_err:
+        STATE.connected = False
+        reloaded = reload_node_token_if_changed(cfg)
+        if reloaded:
+            headers, token_err = _build_auth_headers(cfg, extra=extra)
+    if token_err:
+        STATE.last_error = f"Invalid node_token in config.json: {token_err}"
+        if not STATE.auth_error_logged:
+            STATE.auth_error_logged = True
+            print(
+                f"[AUTH] Invalid node_token in config.json ({token_err}). "
+                "Generate a full key via Private AI Studio -> Devices -> New Key, then save it with: "
+                "python3 ~/hambak-ai/hambak_android_node.py set-token"
+            )
+        return None
     try:
+        req = urllib.request.Request(f"{base}{path}", data=data, method=method, headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+            parsed = json.loads(resp.read().decode("utf-8"))
+            if STATE.auth_error_logged:
+                STATE.auth_error_logged = False
+                print("[AUTH] Studio authentication recovered.")
+            return parsed
     except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="ignore")[:300]
+        body = _redact_secrets(exc.read().decode("utf-8", errors="ignore")[:300])
         STATE.last_error = f"HTTP {exc.code} on {path}: {body}"
         if exc.code == 401:
             STATE.connected = False
+            reloaded = reload_node_token_if_changed(cfg)
+            if not reloaded and not STATE.auth_error_logged:
+                STATE.auth_error_logged = True
+                print(
+                    f"[AUTH] HTTP 401 on {path} — node token was rejected or rotated. "
+                    "Save the new full key with: python3 ~/hambak-ai/hambak_android_node.py set-token"
+                )
         return None
     except Exception as exc:
-        STATE.last_error = f"Connection error on {path}: {exc}"
+        STATE.last_error = _redact_secrets(f"Connection error on {path}: {exc}")
         STATE.connected = False
         return None
 
@@ -1551,6 +1944,7 @@ def download_with_resume(
     expected_bytes: int = 0,
     expected_sha256: str = "",
     timeout: int = 180,
+    progress_cb: Optional[Any] = None,
 ) -> Tuple[bool, str]:
     """Download a file using HTTP Range resumption and strict SHA-256 verification."""
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -1568,13 +1962,14 @@ def download_with_resume(
     req = urllib.request.Request(url, method="GET", headers=req_headers)
     started = time.time()
     last_print = 0.0
+    last_cb = 0.0
     try:
         try:
             resp_ctx = urllib.request.urlopen(req, timeout=timeout)
         except urllib.error.HTTPError as exc:
             if exc.code == 416 and existing > 0:
                 tmp.unlink(missing_ok=True)
-                return download_with_resume(url, dest, headers, expected_bytes, expected_sha256, timeout)
+                return download_with_resume(url, dest, headers, expected_bytes, expected_sha256, timeout, progress_cb=progress_cb)
             return False, f"HTTP {exc.code}: {exc.reason}"
 
         with resp_ctx as resp:
@@ -1597,6 +1992,12 @@ def download_with_resume(
                         speed = round(((got - (existing if append_mode else 0)) / (1024**2)) / max(0.2, now - started), 2)
                         print(f"\r[DL] {pct} ({speed} MB/s)   ", end="", flush=True)
                         last_print = now
+                    if progress_cb and (now - last_cb >= 15.0):
+                        last_cb = now
+                        try:
+                            progress_cb(got, expected_bytes)
+                        except Exception:
+                            pass
             print()
     except Exception as exc:
         # Keep .part so user can resume after transient mobile network drops
@@ -1720,9 +2121,7 @@ def cmd_install_runtime(cfg: Dict[str, Any], force: bool = False) -> None:
     if dl_url and not dl_url.startswith("http"):
         dl_url = base_url + ("/" if not dl_url.startswith("/") else "") + dl_url
     dest_arc = BASE_DIR / str(art.get("filename") or "runtime.tar.gz")
-    headers = {"User-Agent": VERSION}
-    if cfg.get("node_token"):
-        headers["Authorization"] = f"Bearer {cfg['node_token']}"
+    headers, _ = _build_auth_headers(cfg)
     ok, msg = download_with_resume(
         dl_url, dest_arc, headers,
         expected_bytes=int(art.get("size_bytes") or 0),
@@ -1752,7 +2151,8 @@ def cmd_install_runtime(cfg: Dict[str, Any], force: bool = False) -> None:
     bin_dir.mkdir(parents=True, exist_ok=True)
     lib_dir.mkdir(parents=True, exist_ok=True)
 
-    # Safe tar extraction: executable & LICENSE -> bin/, ALL shared libraries & CPU backends -> lib/
+    # Safe tar extraction: canonical upstream layout keeps executable, core .so libs & CPU backends together in bin/
+    # so ggml_backend_load_all() discovers libggml-cpu-*.so automatically via /proc/self/exe directory.
     extracted_so = 0
     extracted_exe = False
     with tarfile.open(dest_arc, "r:gz") as tf:
@@ -1768,7 +2168,7 @@ def cmd_install_runtime(cfg: Dict[str, Any], force: bool = False) -> None:
                 target_root = bin_dir
                 mode = 0o644 if leaf == "LICENSE" else 0o755
             elif leaf in DYNAMIC_CORE_LIBS or (leaf.startswith("libggml-cpu-android_") and leaf.endswith(".so")):
-                target_root = lib_dir
+                target_root = bin_dir
                 mode = 0o755
             else:
                 continue
@@ -1788,8 +2188,8 @@ def cmd_install_runtime(cfg: Dict[str, Any], force: bool = False) -> None:
                 extracted_so += 1
     dest_arc.unlink(missing_ok=True)
 
-    # Remove stale duplicate .so files left inside bin/ from older v1.2.0 installs
-    for stale_so in bin_dir.glob("*.so"):
+    # Remove stale split .so copies left inside lib/ from earlier v1.2.2 installs so plugins load from bin/ only
+    for stale_so in lib_dir.glob("*.so"):
         stale_so.unlink(missing_ok=True)
 
     def _rollback_dirs() -> None:
@@ -1840,12 +2240,23 @@ def send_heartbeat_now(cfg: Dict[str, Any]) -> None:
             "standalone_llm": bool(m.get("standalone_llm")),
             "lifecycle_state": m.get("lifecycle_state"),
             "sha256_verified": bool(m.get("sha256_verified")),
+            "sha256": m.get("sha256"),
             "inference_verified": bool(m.get("inference_verified")),
             "error_message": _redact_secrets(str(m.get("error_message") or "")) or None,
             "fit": m.get("fit"),
         }
         for m in STATE.models_found[:50]
     ]
+    now_ts = time.time()
+    if STATE.backend_diag_cache is None or (now_ts - STATE.backend_diag_ts) >= 300.0:
+        try:
+            exe = find_llama_server(cfg)
+            if exe:
+                STATE.backend_diag_cache = verify_llama_binary(exe, cfg, skip_exec=True)
+                STATE.backend_diag_ts = now_ts
+        except Exception:
+            pass
+    bdiag = STATE.backend_diag_cache or {}
     hw_payload = dict(STATE.hardware)
     hw_payload["llama_running"] = STATE.llama_running
     hw_payload["active_model"] = STATE.active_model if STATE.llama_running else None
@@ -1872,6 +2283,14 @@ def send_heartbeat_now(cfg: Dict[str, Any]) -> None:
         "os_platform": hw_payload.get("os_platform"),
         "storage_total_gb": hw_payload.get("storage_total_gb"),
         "cpu_load_pct": hw_payload.get("cpu_load_pct"),
+        "cpu_backends_installed": list(bdiag.get("cpu_backends_installed") or []),
+        "cpu_backends_dir": bdiag.get("cpu_backends_dir"),
+        "backends_colocated_with_exe": bdiag.get("backends_colocated_with_exe"),
+        "backend_load_ok": bdiag.get("backend_load_ok"),
+        "loaded_backend_name": bdiag.get("loaded_backend_name"),
+        "backend_error": _redact_secrets(str(bdiag.get("backend_error") or "")) or None,
+        "backend_warning": _redact_secrets(str(bdiag.get("backend_warning") or "")) or None,
+        "gguf_inference_verified": bool(STATE.verified_models),
         "hardware": hw_payload,
         "loaded_models": loaded,
         "local_models": local_models,
@@ -1879,9 +2298,19 @@ def send_heartbeat_now(cfg: Dict[str, Any]) -> None:
     }
     res = api_post(cfg, "/api/node/v1/heartbeat", payload, timeout=15)
     if res and res.get("success"):
+        was_connected = STATE.connected
         STATE.connected = True
         STATE.last_heartbeat = time.strftime("%Y-%m-%d %H:%M:%S")
+        if not was_connected or not STATE.hb_connected_logged:
+            STATE.hb_connected_logged = True
+            print(
+                f"[SYNC] Studio heartbeat OK ({STATE.last_heartbeat}) — "
+                f"phase={STATE.runtime_phase}, active_model={STATE.active_model if STATE.llama_running else 'none'}, "
+                f"accepts_tasks={accepts_tasks}, verified_models={len(STATE.verified_models)}"
+            )
     else:
+        if STATE.connected:
+            print(f"[SYNC] Heartbeat lost ({_redact_secrets(str(STATE.last_error or 'unreachable'))}); will keep retrying.")
         STATE.connected = False
 
 
@@ -1990,11 +2419,23 @@ def execute_node_command(cfg: Dict[str, Any], job: Dict[str, Any]) -> None:
             dest = models_dir / fname
             dl_path = str(chosen.get("download_endpoint") or f"/api/node/v1/models/{urllib.parse.quote(str(chosen['id']))}/download")
             url = f"{str(cfg['server_url']).rstrip('/')}{dl_path}"
+            def _dl_keepalive(got_bytes: int, total_bytes: int) -> None:
+                send_heartbeat_now(cfg)
+                if total_bytes > 0:
+                    pct = round(got_bytes * 100.0 / total_bytes, 1)
+                    api_post(cfg, f"/api/node/v1/jobs/{job_id}/chunk", {
+                        "delta": f"Downloading '{fname}': {round(got_bytes / (1024**2), 1)} / {round(total_bytes / (1024**2), 1)} MB ({pct}%)\n",
+                    }, timeout=10)
+
+            dl_headers, dl_tok_err = _build_auth_headers(cfg)
+            if dl_tok_err:
+                raise RuntimeError(f"Invalid node_token in config.json: {dl_tok_err}")
             ok, msg = download_with_resume(
                 url, dest,
-                {"Authorization": f"Bearer {str(cfg['node_token']).strip()}", "User-Agent": VERSION},
+                dl_headers,
                 expected_bytes=expected_bytes,
                 expected_sha256=expected_sha,
+                progress_cb=_dl_keepalive,
             )
             if not ok:
                 raise RuntimeError(msg)
@@ -2164,62 +2605,83 @@ def execute_job(cfg: Dict[str, Any], job: Dict[str, Any]) -> None:
 
 def heartbeat_loop(cfg: Dict[str, Any]) -> None:
     interval = max(8, int(cfg.get("heartbeat_interval_sec", 12)))
-    while True:
-        send_heartbeat_now(cfg)
-        time.sleep(interval)
+    while not STOP_EVENT.is_set():
+        try:
+            send_heartbeat_now(cfg)
+        except Exception as exc:
+            STATE.connected = False
+            STATE.last_error = _redact_secrets(f"Heartbeat loop error: {exc}")
+            print(f"[WARN] Heartbeat iteration failed (retrying): {STATE.last_error}")
+        STOP_EVENT.wait(interval)
 
 
 def worker_loop(cfg: Dict[str, Any]) -> None:
     poll_sec = max(1.0, float(cfg.get("poll_interval_sec", 1.8)))
     max_restarts = max(0, int(cfg.get("max_restart_attempts", 3)))
-    while True:
-        # Controlled crash recovery ONLY if llama-server died AFTER previously starting cleanly!
-        # Permanent errors (missing .so, SIGILL, OOM, bad GGUF, port conflict) disable auto-restart.
-        if (
-            not STATE.user_stopped
-            and STATE.auto_restart_allowed
-            and STATE.active_model_path
-            and STATE.llama_proc is not None
-            and STATE.llama_proc.poll() is not None
-        ):
-            rc = STATE.llama_proc.poll()
-            tail = _read_log_tail(LOGS_DIR / "llama-server.log", 1000)
-            reason, recoverable = classify_llama_failure(rc, tail)
-            if not recoverable:
-                _record_runtime_failure(Path(STATE.active_model_path).name, f"{reason} (exit {rc})", rc, reason, tail, False)
-                send_heartbeat_now(cfg)
-            elif STATE.restart_count < max_restarts and STATE.paused_reason is None:
-                STATE.restart_count += 1
-                backoff = min(30, 2 ** STATE.restart_count)
-                print(f"[RECOVERY] llama-server exited (code {rc}: {reason}); restart {STATE.restart_count}/{max_restarts} in {backoff}s...")
-                STATE.llama_running = False
-                STATE.runtime_phase = "loading"
-                send_heartbeat_now(cfg)
-                time.sleep(backoff)
-                if not STATE.user_stopped and start_llama_server(cfg, Path(STATE.active_model_path), is_auto_restart=True):
-                    STATE.restart_count = 0
-                send_heartbeat_now(cfg)
+    consecutive_errors = 0
+    while not STOP_EVENT.is_set():
+        try:
+            # Controlled crash recovery ONLY if llama-server died AFTER previously starting cleanly!
+            # Permanent errors (missing .so, SIGILL, OOM, bad GGUF, port conflict) disable auto-restart.
+            if (
+                not STATE.user_stopped
+                and STATE.auto_restart_allowed
+                and STATE.active_model_path
+                and STATE.llama_proc is not None
+                and STATE.llama_proc.poll() is not None
+            ):
+                rc = STATE.llama_proc.poll()
+                tail = _read_log_tail(LOGS_DIR / "llama-server.log", 1000)
+                reason, recoverable = classify_llama_failure(rc, tail)
+                if not recoverable:
+                    _record_runtime_failure(Path(STATE.active_model_path).name, f"{reason} (exit {rc})", rc, reason, tail, False)
+                    send_heartbeat_now(cfg)
+                elif STATE.restart_count < max_restarts and STATE.paused_reason is None:
+                    STATE.restart_count += 1
+                    backoff = min(30, 2 ** STATE.restart_count)
+                    print(f"[RECOVERY] llama-server exited (code {rc}: {reason}); restart {STATE.restart_count}/{max_restarts} in {backoff}s...")
+                    STATE.llama_running = False
+                    STATE.runtime_phase = "loading"
+                    send_heartbeat_now(cfg)
+                    if STOP_EVENT.wait(backoff):
+                        break
+                    if not STATE.user_stopped and start_llama_server(cfg, Path(STATE.active_model_path), is_auto_restart=True):
+                        STATE.restart_count = 0
+                    send_heartbeat_now(cfg)
+                else:
+                    _record_runtime_failure(
+                        Path(STATE.active_model_path).name,
+                        f"Stopped restarting after {STATE.restart_count} failed attempts. Last exit {rc}: {reason}",
+                        rc, reason, tail, False,
+                    )
+                    send_heartbeat_now(cfg)
+
+            if not cfg.get("node_token"):
+                reload_node_token_if_changed(cfg)
+                STOP_EVENT.wait(2.5)
+                continue
+
+            # Always poll Studio for control commands (load_model / download_model / delete_model)
+            # even when llama-server is stopped or failed — pass commands_only=True so we never steal chat jobs!
+            commands_only = (not STATE.llama_running) or (STATE.paused_reason is not None)
+            res = api_post(cfg, "/api/node/v1/jobs/claim", {"commands_only": commands_only}, timeout=15)
+            if isinstance(res, dict):
+                consecutive_errors = 0
+                job = res.get("job")
+                if job and job.get("id"):
+                    execute_job(cfg, job)
+                else:
+                    STOP_EVENT.wait(poll_sec if not commands_only else max(2.2, poll_sec))
             else:
-                _record_runtime_failure(
-                    Path(STATE.active_model_path).name,
-                    f"Stopped restarting after {STATE.restart_count} failed attempts. Last exit {rc}: {reason}",
-                    rc, reason, tail, False,
-                )
-                send_heartbeat_now(cfg)
-
-        if not cfg.get("node_token"):
-            time.sleep(2.5)
-            continue
-
-        # Always poll Studio for control commands (load_model / download_model / delete_model)
-        # even when llama-server is stopped or failed — pass commands_only=True so we never steal chat jobs!
-        commands_only = (not STATE.llama_running) or (STATE.paused_reason is not None)
-        res = api_post(cfg, "/api/node/v1/jobs/claim", {"commands_only": commands_only}, timeout=15)
-        job = res.get("job") if isinstance(res, dict) else None
-        if job and job.get("id"):
-            execute_job(cfg, job)
-        else:
-            time.sleep(poll_sec if not commands_only else max(2.2, poll_sec))
+                consecutive_errors = min(6, consecutive_errors + 1)
+                backoff = min(15.0, poll_sec * (1.5 ** consecutive_errors))
+                STOP_EVENT.wait(backoff)
+        except Exception as exc:
+            consecutive_errors = min(6, consecutive_errors + 1)
+            err_msg = _redact_secrets(str(exc))
+            STATE.last_error = f"Worker loop error: {err_msg}"
+            print(f"[WARN] Worker loop recovered from error (retrying): {err_msg}")
+            STOP_EVENT.wait(min(15.0, 2.0 * consecutive_errors))
 
 
 def make_handler(cfg: Dict[str, Any]):
@@ -2438,14 +2900,21 @@ def make_handler(cfg: Dict[str, Any]):
                     if loaded_here
                     else f"<button onclick='loadModel({fn_js})'>Load</button>"
                 )
+                sha_tag = " · sha256✓" if m.get("sha256_verified") else ""
+                inf_tag = " · inf✓" if m.get("inference_verified") else ""
                 model_rows += (
                     f"<li style='margin-bottom:10px'><code>{fn}</code> — {m['size_mb']} MB · {html.escape(str(m.get('quantization') or '?'))} · "
-                    f"<strong>{st}</strong> · <span style='color:#9aa0a6'>{fit_lbl}</span><br>"
+                    f"<strong>{st}{sha_tag}{inf_tag}</strong> · <span style='color:#9aa0a6'>{fit_lbl}</span><br>"
                     f"{btn} <button class='sec' onclick='verifyModel({fn_js})'>Verify SHA-256</button> "
                     f"<button class='danger' onclick='delModel({fn_js})'>Delete</button></li>"
                 )
             if not model_rows:
                 model_rows = "<li>No .gguf models downloaded yet. Download one from Private AI Studio or run <code>python3 hambak_android_node.py download 1</code>.</li>"
+            bdiag = STATE.backend_diag_cache or {}
+            b_cnt = len(bdiag.get("cpu_backends_installed") or [])
+            b_coloc = bool(bdiag.get("backends_colocated_with_exe"))
+            backends_lbl = f"{b_cnt} in bin/" if (b_cnt > 0 and b_coloc) else (f"{b_cnt} misplaced" if b_cnt > 0 else "Not checked")
+            inf_ver_lbl = "YES" if STATE.verified_models else "Not yet verified"
             page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>HAMBAK Android AI Diagnostics v{KIT_VERSION}</title>
@@ -2478,6 +2947,8 @@ a{{color:#8ab4f8}}
 <div class="stat"><span>Physical RAM</span>{html.escape(str(hw.get('ram_free_gb')))} / {html.escape(str(hw.get('ram_total_gb')))} GB</div>
 <div class="stat"><span>Storage Free</span>{html.escape(str(hw.get('disk_free_gb')))} GB</div>
 <div class="stat"><span>Power / Thermal</span>{html.escape(bat_str + temp_str)}</div>
+<div class="stat"><span>CPU Backends</span>{html.escape(backends_lbl)}</div>
+<div class="stat"><span>GGUF Verified</span>{html.escape(inf_ver_lbl)}</div>
 <div class="stat"><span>Compatibility</span>{html.escape(str(compat.get('status') or 'unknown').upper())}</div>
 <div class="stat"><span>Last Speed</span>{html.escape(str(STATE.last_tok_per_sec or '—'))} tok/s</div>
 </div></div><div class="card"><strong>Local Models</strong><ul>{model_rows}</ul></div></div></div>
@@ -2543,19 +3014,31 @@ def cmd_verify_runtime(cfg: Dict[str, Any], as_json: bool = False, skip_exec: bo
         print(f"Runtime Verification: {status}")
         print(f"  Executable     : {info.get('path') or 'NOT FOUND'}")
         print(f"  Binary Kind    : {info.get('binary_kind')} ({info.get('size_bytes', 0)} bytes, ELF={info.get('elf_arch') or '?'})")
-        print(f"  Engine Total   : {info.get('total_engine_mb', 0)} MB ({len(info.get('core_libs_found') or [])} core libs + {len(info.get('cpu_backends_found') or [])} CPU backends)")
+        print(
+            f"  Engine Total   : {info.get('total_engine_mb', 0)} MB "
+            f"({len(info.get('core_libs_found') or [])} core libs + "
+            f"{len(info.get('cpu_backends_installed') or [])} CPU backends installed in {info.get('cpu_backends_dir') or 'none'}/)"
+        )
+        print(f"  Co-located     : {'YES' if info.get('backends_colocated_with_exe') else 'NO'}")
         print(f"  Library Paths  : {', '.join(info.get('search_dirs') or []) or '(none)'}")
         ck = info.get("checksum_verified")
         print(f"  SHA-256 Check  : {'PASS (all files match)' if ck is True else ('FAIL' if ck is False else 'N/A (no bundle manifest)')}")
         if not skip_exec:
             print(f"  --version      : {'PASS' if info.get('version_ok') else 'FAIL'} {info.get('version_output') or ''}".strip())
             print(f"  --help startup : {'PASS' if info.get('startup_ok') else 'FAIL'}")
+            bl = info.get("backend_load_ok")
+            bl_lbl = "PASS" if bl is True else ("FAIL" if bl is False else "PENDING (run test-local to confirm GGUF inference)")
+            bl_extra = f" ({info.get('loaded_backend_name')})" if info.get("loaded_backend_name") else ""
+            print(f"  Backend Load   : {bl_lbl}{bl_extra}")
+        print(f"  GGUF Inference : {'VERIFIED' if info.get('gguf_inference_verified') else 'NOT VERIFIED (run test-local)'}")
         if info.get("missing_libs"):
             print(f"  Missing Libs   : {', '.join(info['missing_libs'])}")
         if info.get("termux_only_deps"):
             print(f"  Termux Deps    : {', '.join(info['termux_only_deps'])}")
         if info.get("checksum_mismatches"):
             print(f"  Mismatches     : {', '.join(info['checksum_mismatches'][:8])}")
+        if info.get("backend_warning"):
+            print(f"  Warning        : {info['backend_warning']}")
         if info.get("error"):
             print(f"  Error          : {info['error']}")
     if not info.get("overall_ok"):
@@ -2598,10 +3081,18 @@ def cmd_diag(cfg: Dict[str, Any], as_json: bool = False) -> None:
             f"elf={rb.get('elf_arch')} exe={rb.get('size_bytes', 0)}B "
             f"engine_total={rb.get('total_engine_mb', 0)}MB "
             f"core_libs={len(rb.get('core_libs_found') or [])} "
-            f"cpu_backends={len(rb.get('cpu_backends_found') or [])} "
+            f"cpu_backends_installed={len(rb.get('cpu_backends_installed') or [])} "
+            f"backends_dir={rb.get('cpu_backends_dir') or 'none'} "
+            f"colocated={rb.get('backends_colocated_with_exe')} "
+            f"backend_load_ok={rb.get('backend_load_ok')} "
+            f"inference_verified={rb.get('gguf_inference_verified')} "
             f"checksum={rb.get('checksum_verified')} "
             f"version_ok={rb.get('version_ok')} startup_ok={rb.get('startup_ok')}"
         )
+        if rb.get("loaded_backend_name"):
+            print(f"[BACKEND LOAD] {rb.get('loaded_backend_name')} ({rb.get('loaded_backend_path') or ''})")
+        if rb.get("backend_warning"):
+            print(f"[BACKEND WARN] {rb['backend_warning']}")
         if rb.get("missing_libs"):
             print(f"[MISSING LIBS] {', '.join(rb['missing_libs'])}")
         if rb.get("termux_only_deps"):
@@ -2663,15 +3154,21 @@ def cmd_download(cfg: Dict[str, Any], target: str) -> None:
     dest = models_dir / fname
     dl_path = str(chosen.get("download_endpoint") or f"/api/node/v1/models/{urllib.parse.quote(str(chosen['id']))}/download")
     url = f"{str(cfg['server_url']).rstrip('/')}{dl_path}"
+    dl_headers, dl_tok_err = _build_auth_headers(cfg)
+    if dl_tok_err:
+        print(f"[AUTH] Invalid node_token in config.json ({dl_tok_err}).")
+        sys.exit(1)
     ok, msg = download_with_resume(
         url, dest,
-        {"Authorization": f"Bearer {str(cfg['node_token']).strip()}", "User-Agent": VERSION},
+        dl_headers,
         expected_bytes=expected_bytes,
         expected_sha256=str(chosen.get("checksum_sha256") or ""),
     )
     if not ok:
         print(f"[ERROR] {msg}")
         sys.exit(1)
+    actual_sha = str(chosen.get("checksum_sha256") or "") or _sha256_file(dest)
+    mark_model_sha256_verified(fname, actual_sha, dest.stat().st_size)
     print(f"[OK] {msg}")
 
 
@@ -2680,9 +3177,24 @@ def cmd_test_local(cfg: Dict[str, Any], model_arg: Optional[str] = None) -> None
     hw = probe_hardware(models_dir, cfg)
     STATE.hardware = hw
     models = scan_models(models_dir, hw=hw)
-    chosen = Path(model_arg) if model_arg else next((Path(m["path"]) for m in models if m.get("standalone_llm")), None)
+    chosen: Optional[Path] = None
+    if model_arg:
+        cand = Path(model_arg)
+        if not cand.is_absolute() and not cand.is_file():
+            cand = models_dir / cand
+        chosen = cand
+    else:
+        compat_models = [m for m in models if m.get("standalone_llm") and (m.get("fit") or {}).get("compatible")]
+        compat_models.sort(key=lambda m: float(m.get("size_bytes") or 0))
+        if compat_models:
+            chosen = Path(compat_models[0]["path"])
+        else:
+            fallback = next((m for m in models if m.get("standalone_llm")), None)
+            if fallback:
+                print(f"[WARN] No model currently fits free physical RAM comfortably; attempting '{fallback['filename']}'.")
+                chosen = Path(fallback["path"])
     if not chosen or not chosen.is_file():
-        print("[ERROR] No standalone .gguf model found to test.")
+        print(f"[ERROR] No standalone .gguf model found in {models_dir} to test.")
         sys.exit(1)
     if not start_llama_server(cfg, chosen):
         print(f"[ERROR] Failed to start llama-server: {STATE.last_error}")
@@ -2737,8 +3249,48 @@ def cmd_uninstall(purge_models: bool = False) -> None:
         print("[INFO] Downloaded models in ./models were preserved. Pass --purge-models to remove them.")
 
 
+def cmd_status(cfg: Dict[str, Any]) -> None:
+    node_pid = _read_pid_file(NODE_PID_PATH)
+    llama_pid = _read_pid_file(LLAMA_PID_PATH)
+    node_alive = bool(node_pid and _pid_alive(node_pid) and "hambak_android_node" in _pid_cmdline(node_pid))
+    llama_alive = bool(llama_pid and _pid_alive(llama_pid) and "llama-server" in _pid_cmdline(llama_pid))
+    status_port = int(cfg.get("status_port", 8090))
+    print(f"version      : {VERSION}")
+    print(f"agent_running: {'YES (pid ' + str(node_pid) + ')' if node_alive else 'NO'}")
+    print(f"llama_running: {'YES (pid ' + str(llama_pid) + ')' if llama_alive else 'NO'}")
+    if node_alive:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{status_port}/api/local/status", timeout=3) as resp:
+                st = json.loads(resp.read().decode("utf-8"))
+                print(f"connected    : {st.get('connected')}")
+                print(f"phase        : {st.get('runtime_phase')}")
+                print(f"active_model : {st.get('active_model') or 'none'}")
+                if st.get("last_error"):
+                    print(f"last_error   : {_redact_secrets(str(st.get('last_error')))}")
+        except Exception:
+            pass
+
+
+def cmd_stop(cfg: Dict[str, Any]) -> None:
+    node_pid = _read_pid_file(NODE_PID_PATH)
+    if node_pid and _pid_alive(node_pid) and "hambak_android_node" in _pid_cmdline(node_pid):
+        print(f"[STOP] Stopping node agent (pid={node_pid})...")
+        _terminate_pid(node_pid, timeout_sec=6.0)
+    _remove_pid_file(NODE_PID_PATH)
+    cleanup_orphan_llama_server(cfg)
+    release_wake_lock()
+    print("[OK] Stopped HAMBAK Android node cleanly.")
+
+
 def cmd_run(cfg: Dict[str, Any]) -> None:
+    _install_safe_stdio()
+    STOP_EVENT.clear()
     STATE.verified_models = load_verified_models()
+    try:
+        if CONFIG_PATH.exists():
+            STATE.config_mtime = CONFIG_PATH.stat().st_mtime
+    except Exception:
+        pass
     models_dir = Path(cfg["models_dir"])
     STATE.hardware = probe_hardware(models_dir, cfg)
     STATE.models_found = scan_models(models_dir, hw=STATE.hardware)
@@ -2749,62 +3301,86 @@ def cmd_run(cfg: Dict[str, Any]) -> None:
             print(f"  - {blk}")
         sys.exit(2)
 
-    chosen: Optional[Path] = None
-    if cfg.get("active_model_file"):
-        cand = Path(cfg["active_model_file"])
-        if not cand.is_absolute():
-            cand = models_dir / cand
-        if cand.is_file():
-            info = inspect_gguf(cand, hw=STATE.hardware)
-            if info.get("is_mmproj"):
-                print(f"[BLOCKED] {cand.name} is a vision projector (mmproj), NOT a standalone text LLM!")
-                sys.exit(1)
-            chosen = cand
-    else:
-        for m in STATE.models_found:
-            if m.get("standalone_llm"):
-                chosen = Path(m["path"])
-                break
+    chosen = select_startup_model(cfg, models_dir, STATE.hardware)
+    if not chosen and any(m.get("standalone_llm") for m in STATE.models_found):
+        print("[WARN] Local .gguf model(s) exist, but exceed safe free physical RAM. Starting in standby — close apps or load a smaller model from Studio.")
 
-    def _cleanup(*_args: Any) -> None:
-        print("\n[ANDROID] Shutting down cleanly...")
-        stop_llama_server()
-        release_wake_lock()
-        sys.exit(0)
+    status_port = int(cfg.get("status_port", 8090))
+    try:
+        httpd = ThreadingHTTPServer(("127.0.0.1", status_port), make_handler(cfg))
+    except OSError as exc:
+        print(
+            f"[ERROR] Cannot bind local status port 127.0.0.1:{status_port} ({exc}). "
+            "Another HAMBAK Android agent instance may already be running — stop it before restarting."
+        )
+        sys.exit(1)
 
-    signal.signal(signal.SIGINT, _cleanup)
-    signal.signal(signal.SIGTERM, _cleanup)
+    my_pid = os.getpid()
+    _write_pid_file(NODE_PID_PATH, my_pid)
+    atexit.register(stop_llama_server)
+
+    def _request_stop(signum: int, _frame: Any) -> None:
+        if not STOP_EVENT.is_set():
+            print(f"\n[ANDROID] Signal {signum} received — shutting down cleanly...")
+            STOP_EVENT.set()
+
+    signal.signal(signal.SIGINT, _request_stop)
+    signal.signal(signal.SIGTERM, _request_stop)
+    if hasattr(signal, "SIGHUP"):
+        try:
+            signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        except Exception:
+            pass
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
     if cfg.get("wake_lock", True):
         acquire_wake_lock(True)
+
+    print(
+        f"[ANDROID] Starting {VERSION} (pid={my_pid}, status_port={status_port}, "
+        f"token_configured={'yes' if str(cfg.get('node_token') or '').strip() else 'no'})"
+    )
+    # Start heartbeat thread BEFORE model load so Studio sees this device come online right away.
+    threading.Thread(target=heartbeat_loop, args=(cfg,), daemon=True).start()
 
     exe = find_llama_server(cfg)
     if exe:
         ver = verify_llama_binary(exe, cfg)
         STATE.llama_version = ver.get("version_output")
+        STATE.backend_diag_cache = ver
+        STATE.backend_diag_ts = time.time()
     if chosen and cfg.get("auto_start_llama", True):
-        start_llama_server(cfg, chosen)
+        cleanup_orphan_llama_server(cfg)
+        ok = start_llama_server(cfg, chosen)
+        if ok:
+            try:
+                send_heartbeat_now(cfg)
+            except Exception:
+                pass
     elif not chosen:
-        print(f"[WARN] No standalone .gguf found in {models_dir}.")
+        print(f"[INFO] Starting in standby (no auto-loaded .gguf in {models_dir}).")
 
-    status_port = int(cfg.get("status_port", 8090))
-    httpd = ThreadingHTTPServer(("127.0.0.1", status_port), make_handler(cfg))
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    threading.Thread(target=heartbeat_loop, args=(cfg,), daemon=True).start()
     print(f"[ANDROID] Local chat & status ready at http://127.0.0.1:{status_port}")
     try:
         worker_loop(cfg)
     finally:
+        STOP_EVENT.set()
+        try:
+            httpd.shutdown()
+            httpd.server_close()
+        except Exception:
+            pass
         stop_llama_server()
+        _remove_pid_file(NODE_PID_PATH, my_pid)
         release_wake_lock()
+        print("[ANDROID] Exited cleanly.")
 
 
 def cmd_set_token(cfg: Dict[str, Any]) -> None:
     token = getpass.getpass("Paste new HAMBAK Studio node token (input hidden): ").strip()
-    if not token:
-        print("[ERROR] Token cannot be empty.")
-        sys.exit(1)
-    if not token.startswith("hbk_node_"):
-        print("[ERROR] Expected a HAMBAK node token starting with 'hbk_node_'.")
+    ok, reason = _validate_node_token(token)
+    if not ok:
+        print(f"[ERROR] Token rejected: {reason}. Copy the full key shown after clicking 'New Key' (never the shortened prefix).")
         sys.exit(1)
     merged = dict(cfg)
     merged["node_token"] = token
@@ -2856,6 +3432,10 @@ def main() -> None:
         cmd_test_local(cfg, m_arg)
     elif cmd == "uninstall":
         cmd_uninstall(purge_models="--purge-models" in args)
+    elif cmd == "status":
+        cmd_status(cfg)
+    elif cmd == "stop":
+        cmd_stop(cfg)
     elif cmd in ("run", "start"):
         cmd_run(cfg)
     else:

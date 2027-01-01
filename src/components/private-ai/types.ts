@@ -723,6 +723,14 @@ export interface UnifiedDevice {
   restart_count?: number | null;
   auto_restart_allowed?: boolean | null;
   user_stopped?: boolean | null;
+  cpu_backends_installed?: string[];
+  cpu_backends_dir?: string | null;
+  backends_colocated_with_exe?: boolean | null;
+  backend_load_ok?: boolean | null;
+  loaded_backend_name?: string | null;
+  backend_error?: string | null;
+  backend_warning?: string | null;
+  gguf_inference_verified?: boolean | null;
   compatibility_status?: string | null;
   build_profile?: string | null;
   inference_engine?: string | null;

@@ -53,10 +53,12 @@ assert.ok(fs.readFileSync(fullShaPath, 'utf8').trim().startsWith(actualFullSha),
 const relManifest = JSON.parse(fs.readFileSync(relManifestPath, 'utf8'));
 assert.equal(relManifest.archive.sha256, actualZipSha, 'ZIP SHA-256 mismatch against RELEASE_MANIFEST');
 assert.equal(relManifest.complete_bundle.sha256, actualFullSha, 'Complete archive SHA-256 mismatch against RELEASE_MANIFEST');
-assert.equal(relManifest.complete_bundle.bin_files_count, 2, 'Expected 2 files in bin/');
-assert.equal(relManifest.complete_bundle.lib_files_count, 13, 'Expected 13 .so files in lib/');
+assert.equal(relManifest.complete_bundle.bin_files_count, 15, 'Expected 15 co-located files in bin/');
+assert.equal(relManifest.complete_bundle.lib_files_count, 0, 'Expected 0 split .so files in lib/');
 assert.equal(relManifest.files.length, 12, 'Expected 12 files in v1.2.2 Android kit');
 assert.equal(relManifest.gguf_inference_physically_verified, false);
+const kitManifestPath = path.join(root, 'tools/hambak-android-ai-node/runtime_manifest.json');
+assert.equal(sha256File(kitManifestPath), sha256File(runtimeManifestPath), 'Kit and public runtime_manifest.json must stay byte-identical');
 
 // 3. Check ZIP contents via unzip -l
 const unzipOut = execFileSync('unzip', ['-l', zipPath], { encoding: 'utf8' });

@@ -94,13 +94,23 @@ final class NodePullQueueService
                    AND (last_heartbeat_at IS NULL OR last_heartbeat_at < DATE_SUB(NOW(), INTERVAL {$maxAgeSec} SECOND))"
             );
             $staleJobSec = self::STALE_JOB_TIMEOUT_SEC;
+            $downloadJobSec = 1800;
             $db->execute(
                 "UPDATE ai_inference_jobs
                  SET status = 'expired',
                      error_message = COALESCE(error_message, 'Runtime node went offline or exceeded execution timeout.'),
                      completed_at = NOW()
                  WHERE status IN ('queued', 'claimed', 'generating')
-                   AND updated_at < DATE_SUB(NOW(), INTERVAL {$staleJobSec} SECOND)"
+                   AND (
+                     (
+                       (options_json IS NULL OR options_json NOT LIKE '%\"command\":\"download_model\"%')
+                       AND updated_at < DATE_SUB(NOW(), INTERVAL {$staleJobSec} SECOND)
+                     )
+                     OR (
+                       options_json LIKE '%\"command\":\"download_model\"%'
+                       AND updated_at < DATE_SUB(NOW(), INTERVAL {$downloadJobSec} SECOND)
+                     )
+                   )"
             );
         } catch (Throwable) {
         }

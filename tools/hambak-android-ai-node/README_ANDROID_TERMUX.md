@@ -1,8 +1,8 @@
-# HAMBAK Universal Android Local AI Runtime v1.2.0
+# HAMBAK Universal Android Local AI Runtime v1.2.2
 
 Turn any compatible ARM64 Android phone or tablet into an independent local AI node running `.gguf` models directly on-device — no root, no VPS, no paid cloud APIs, and no laptop dependency.
 
-> **Honest Compatibility Notice:** Physical-device verification of GGUF token generation is still pending on **TECNO KM6** (Android 15 SDK 35, MediaTek MT6789, ~7.5 GB physical RAM). The existing `$HOME/hambak-build/build-android/bin/llama-server` build (~22 MB, `1.3.0-dev`, Clang 21.1.8, DOTPROD + FP16) passed `--version` on-device and is auto-discovered by v1.2.0 without overwriting the original binary.
+> **Honest Compatibility Notice:** Physical-device verification of GGUF token generation is still pending on **TECNO KM6** (Android 15 SDK 35, MediaTek MT6789, ~7.5 GB physical RAM). The bundled standalone universal `llama.cpp` b13870 runtime (`1.3.0-dev`, NDK r29, pure Bionic) passed `--version` and `--help` on-device. In v1.2.2, all 6 core `.so` libs and 7 `libggml-cpu-android_*.so` backends are co-located in `~/hambak-ai/bin/` (matching upstream b13870) and `GGML_BACKEND_PATH` is no longer set to a directory. Separate Termux-linked custom builds are never auto-substituted.
 
 ## Quick Install (Termux)
 
@@ -10,7 +10,7 @@ Turn any compatible ARM64 Android phone or tablet into an independent local AI n
 termux-setup-storage
 pkg install -y unzip python
 mkdir -p ~/hambak-android-kit
-unzip ~/storage/downloads/hambak-android-ai-node.zip -d ~/hambak-android-kit
+unzip ~/storage/downloads/hambak-android-ai-node-v1.2.2.zip -d ~/hambak-android-kit
 bash ~/hambak-android-kit/hambak-android-ai-node/install_android_termux.sh
 ```
 
@@ -20,8 +20,8 @@ What the installer does automatically:
 3. Checks free storage and runtime compatibility before changing anything.
 4. Copies kit files to `~/hambak-ai` (preserving existing `config.json` and `models/`).
 5. Enforces `chmod 600` on `config.json`.
-6. Auto-imports `$HOME/hambak-build/build-android/bin/llama-server` (if present, with non-system `.so` libs into `~/hambak-ai/lib/`) **or** fetches a compatible prebuilt binary from the versioned manifest with SHA-256 verification.
-7. Runs `runtime-info` self-test and creates `~/hambak-ai/start.sh`.
+6. Installs the standalone universal ARM64 `llama-server`, 6 core `.so` libraries, and all 7 multi-ISA `libggml-cpu-android_*.so` backends **co-located in `~/hambak-ai/bin/`** (migrating any stale split `.so` copies out of `lib/`).
+7. Runs `verify-runtime` (checksums, ELF arch, `NEEDED` resolution, co-location check, `--version`, `--help`, and `--list-devices` backend probe) and creates `~/hambak-ai/start.sh`.
 
 ## Start & Use
 

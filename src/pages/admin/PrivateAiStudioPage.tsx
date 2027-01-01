@@ -64,6 +64,11 @@ export function PrivateAiStudioPage() {
   const stoppedRef = useRef(false);
   const activeJobIdRef = useRef<string | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const sendingRef = useRef(false);
+
+  useEffect(() => {
+    sendingRef.current = sending;
+  }, [sending]);
 
   useEffect(() => {
     return () => {
@@ -106,8 +111,23 @@ export function PrivateAiStudioPage() {
       .finally(() => {
         if (active) setLoading(false);
       });
+
+    const tick = () => {
+      if (!active || document.hidden || sendingRef.current) return;
+      void refreshOverview().catch(() => {
+        // Keep last good overview state during transient mobile/network hiccups
+      });
+    };
+    const timer = window.setInterval(tick, 20000);
+    const onVisibility = () => {
+      if (!document.hidden) tick();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     return () => {
       active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [refreshOverview]);
 

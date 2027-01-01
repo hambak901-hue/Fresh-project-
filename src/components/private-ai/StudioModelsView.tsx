@@ -159,7 +159,24 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
     speedBps: number;
     status: string;
   } | null>(null);
+  const [preparingLinkId, setPreparingLinkId] = useState<string | null>(null);
+  const [directDl, setDirectDl] = useState<{
+    modelId: string;
+    modelName: string;
+    filename: string;
+    sizeBytes: number;
+    url: string;
+    sha256: string | null;
+    expiresAtUtc: string;
+  } | null>(null);
   const deviceDlCtrlRef = useRef<AbortController | null>(null);
+  const directDlRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (directDl && directDlRef.current) {
+      directDlRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [directDl]);
 
   // Node registration form
   const [nodeName, setNodeName] = useState('');
@@ -627,6 +644,49 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
     }
     setActionErr(null);
     setActionMsg(null);
+    setPreparingLinkId(model.id);
+    try {
+      const link = await privateAiStudioApi.createModelDownloadLink(model.id);
+      const rawUrl = String(link.url || '').trim();
+      if (!rawUrl.startsWith('/api/public-ai/')) {
+        throw new Error('Server returned an unexpected download URL.');
+      }
+      const fullUrl = new URL(rawUrl, window.location.origin).toString();
+      const safeName = (link.filename || model.original_filename || 'model.gguf').replace(/[^A-Za-z0-9._-]+/g, '-');
+      setDirectDl({
+        modelId: model.id,
+        modelName: model.name,
+        filename: safeName,
+        sizeBytes: link.size_bytes || model.actual_size_bytes || model.size_bytes || 0,
+        url: fullUrl,
+        sha256: link.checksum_sha256 || model.checksum_sha256 || null,
+        expiresAtUtc: link.expires_at_utc,
+      });
+
+      // Trigger a native HTTPS browser download (never a JS blob: URL), so Android
+      // DownloadManager / Chrome / Safari save directly with OS progress and Range resume.
+      const a = document.createElement('a');
+      a.href = fullUrl;
+      a.download = safeName;
+      a.rel = 'noopener';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      window.setTimeout(() => a.remove(), 2000);
+
+      setActionMsg(
+        `Browser download requested for '${safeName}' (${formatBytes(link.size_bytes)}). Check your phone's Download notification or Downloads folder. If nothing started automatically, tap the direct download link below.`
+      );
+    } catch (err: any) {
+      setActionErr(err?.message || 'Failed to prepare direct model download link.');
+    } finally {
+      setPreparingLinkId(null);
+    }
+  };
+
+  const handleChunkedFallbackDownload = async (model: StudioModel) => {
+    setActionErr(null);
+    setActionMsg(null);
     const fallbackFilename =
       model.original_filename ||
       `${model.name.replace(/[^a-zA-Z0-9._-]+/g, '-')}.${(model.format || 'gguf').toLowerCase()}`;
@@ -665,11 +725,12 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
           : result.sizeBytes > 256 * 1024 * 1024
           ? ' (Large file: streamed in 16 MiB chunks without in-memory SHA-256; run Verify Integrity on server or Get-FileHash/sha256sum locally.)'
           : '';
-      const destNote = result.savedViaPicker
-        ? `Saved '${result.filename}' (${formatBytes(result.sizeBytes)}) straight to your chosen location.`
-        : `Saved '${result.filename}' (${formatBytes(result.sizeBytes)}) to your Downloads folder.`;
+      const destNote =
+        result.downloadMethod === 'picker'
+          ? `Saved '${result.filename}' (${formatBytes(result.sizeBytes)}) straight to your chosen location.`
+          : `Handed '${result.filename}' (${formatBytes(result.sizeBytes)}) to your browser's download manager. Check your browser Downloads list to confirm the file finished saving.`;
       setActionMsg(
-        `${destNote}${checksumNote} Move it into hambak-private-ai-node\\models\\ to run locally.`
+        `${destNote}${checksumNote} Place it in hambak-private-ai-node\\models\\ (Windows) or ~/hambak-ai/models/ (Android Termux) to run locally.`
       );
     } catch (err: any) {
       if (err?.name === 'AbortError') {
@@ -1063,10 +1124,10 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                 <div className="space-y-1">
                   <h3 className="text-[14px] font-semibold text-white flex items-center gap-2">
                     <FolderOpen className="w-4 h-4 text-[#A8C7FA]" />
-                    <span>Local model storage (Windows PC Node)</span>
+                    <span>Local model storage (Windows Node &amp; Android Termux)</span>
                   </h3>
                   <p className="text-[12px] text-[#9AA0A6]">
-                    After downloading a <code className="font-mono text-[#E3E3E3]">.gguf</code> file, move it into the folder below inside your extracted Windows Node Kit. Web browsers cannot silently write files directly into arbitrary local folders for security reasons.
+                    After downloading a <code className="font-mono text-[#E3E3E3]">.gguf</code> file, move it into the folder below (or use <strong>Send model from HAMBAK Library</strong> in <strong>Devices &amp; runtimes</strong> to pull directly to an online phone/PC). Web browsers cannot silently write into arbitrary local folders for security reasons.
                   </p>
                 </div>
                 <button
@@ -1082,13 +1143,108 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                   <span>{copiedPathKey === 'models_dir' ? 'Copied path' : 'Copy path'}</span>
                 </button>
               </div>
-              <div className="px-3 py-2 rounded-lg bg-[#131314] border border-white/[0.08] font-mono text-[12px] text-white">
-                {windowsNodeModelsPath}
+              <div className="px-3 py-2 rounded-lg bg-[#131314] border border-white/[0.08] font-mono text-[12px] text-white space-y-1">
+                <div>Windows: {windowsNodeModelsPath}</div>
+                <div className="text-emerald-300/90">Android (Termux): ~/hambak-ai/models/</div>
               </div>
               <p className="text-[11.5px] text-[#8E918F]">
-                Once placed there, restart <code className="font-mono text-[#C4C7C5]">start_hambak_node.bat</code> (or wait up to 30 seconds for the heartbeat) — the node auto-detects <code className="font-mono text-[#C4C7C5]">.gguf</code> files and reports them below. You can also pull straight into <code className="font-mono text-[#C4C7C5]">models\</code> from PowerShell using <code className="font-mono text-[#C4C7C5]">GET /api/node/v1/models/&lt;MODEL_ID&gt;/download</code> with your node token (click <strong>File Info</strong> on any model for its exact command).
+                Once placed there, the node auto-detects <code className="font-mono text-[#C4C7C5]">.gguf</code> files on the next heartbeat (up to 30 seconds). You can also pull straight into your node using <code className="font-mono text-[#C4C7C5]">GET /api/node/v1/models/&lt;MODEL_ID&gt;/download</code> (click <strong>File Info</strong> on any model for exact Windows &amp; Android Termux commands).
               </p>
             </div>
+
+            {/* Persistent signed direct HTTPS download card (reliable on Android Chrome, WebView, Safari & Termux) */}
+            {directDl && (() => {
+              const safeTermuxFile = directDl.filename.replace(/[^A-Za-z0-9._-]+/g, '-');
+              const termuxCmd = `mkdir -p ~/hambak-ai/models && curl -C - -fL "${directDl.url}" -o ~/hambak-ai/models/${safeTermuxFile}`;
+              const expiryLabel = directDl.expiresAtUtc
+                ? new Date(directDl.expiresAtUtc).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                : '15 min';
+              const targetModel = libraryModels.find((item) => item.id === directDl.modelId) || null;
+              return (
+                <div
+                  ref={directDlRef}
+                  className="p-4 rounded-2xl bg-[#1E1F20] border border-[#2F6FED]/60 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-[13px] font-semibold text-white">
+                        Direct HTTPS download ready (link valid until {expiryLabel})
+                      </p>
+                      <p className="text-[12px] text-[#C4C7C5]">
+                        <span className="font-mono text-white break-all">{directDl.filename}</span> ({formatBytes(directDl.sizeBytes)})
+                      </p>
+                      <p className="text-[11.5px] text-[#9AA0A6]">
+                        Check your phone&apos;s notification bar or Downloads folder. If your browser didn&apos;t start saving automatically, tap the blue button below — or copy the Termux command to save straight into <code className="font-mono text-emerald-300">~/hambak-ai/models/</code>.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDirectDl(null)}
+                      aria-label="Dismiss direct download panel"
+                      className="p-1.5 rounded-lg text-[#9AA0A6] hover:text-white hover:bg-white/[0.08] shrink-0"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={directDl.url}
+                      download={directDl.filename}
+                      rel="noopener"
+                      className="h-9 px-4 rounded-lg bg-[#2F6FED] hover:bg-[#3B7BFA] text-white text-[12px] font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Tap here to download</span>
+                    </a>
+
+                    <button
+                      type="button"
+                      onClick={() => copyText(directDl.url, `direct-url-${directDl.modelId}`)}
+                      className="h-9 px-3 rounded-lg bg-white/[0.07] hover:bg-white/[0.12] text-[#E3E3E3] text-[12px] inline-flex items-center gap-1.5"
+                    >
+                      {copiedPathKey === `direct-url-${directDl.modelId}` ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-300" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedPathKey === `direct-url-${directDl.modelId}` ? 'Link copied' : 'Copy direct link'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => copyText(termuxCmd, `termux-dl-${directDl.modelId}`)}
+                      className="h-9 px-3 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 text-[12px] inline-flex items-center gap-1.5"
+                    >
+                      {copiedPathKey === `termux-dl-${directDl.modelId}` ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedPathKey === `termux-dl-${directDl.modelId}` ? 'Termux cmd copied' : 'Copy Termux save cmd'}</span>
+                    </button>
+
+                    {targetModel && !deviceDl && (
+                      <button
+                        type="button"
+                        onClick={() => handleChunkedFallbackDownload(targetModel)}
+                        className="h-9 px-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-[#C4C7C5] text-[11.5px] inline-flex items-center gap-1.5"
+                        title="Streams in 16 MiB chunks inside the browser with optional SHA-256 check (best for desktop browsers)"
+                      >
+                        <HardDrive className="w-3.5 h-3.5" />
+                        <span>Desktop chunked saver</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {directDl.sha256 && (
+                    <div className="px-3 py-1.5 rounded-lg bg-[#131314] border border-white/[0.08] text-[11px] font-mono text-[#9AA0A6] break-all">
+                      Expected SHA-256: <span className="text-[#E3E3E3]">{directDl.sha256}</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Active browser-to-device download progress bar */}
             {deviceDl && (
@@ -1284,21 +1440,27 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                       <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.06]">
                         <button
                           type="button"
-                          disabled={!downloadReady || isThisDownloading || Boolean(deviceDl)}
+                          disabled={!downloadReady || preparingLinkId === m.id || isThisDownloading}
                           onClick={() => handleDownloadToDevice(m)}
                           title={
                             !downloadReady
                               ? 'File is missing on server disk — cannot download'
-                              : 'Stream the verified model file straight to your device Downloads folder'
+                              : 'Generate a 15-minute signed HTTPS download link for your phone or PC Downloads folder'
                           }
                           className="h-9 px-3.5 rounded-lg bg-[#2F6FED] hover:bg-[#3B7BFA] disabled:bg-white/[0.08] disabled:text-[#6E7275] disabled:cursor-not-allowed text-white text-[12px] font-semibold inline-flex items-center gap-1.5"
                         >
-                          {isThisDownloading ? (
+                          {preparingLinkId === m.id || isThisDownloading ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
                             <Download className="w-3.5 h-3.5" />
                           )}
-                          <span>{isThisDownloading ? `Downloading (${deviceDl?.percent}%)` : 'DOWNLOAD TO THIS DEVICE'}</span>
+                          <span>
+                            {preparingLinkId === m.id
+                              ? 'Preparing link…'
+                              : isThisDownloading
+                              ? `Downloading (${deviceDl?.percent}%)`
+                              : 'DOWNLOAD TO THIS DEVICE'}
+                          </span>
                         </button>
 
                         <button
@@ -1346,7 +1508,7 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                           onClick={() => setTab('nodes')}
                           className="h-9 px-3 rounded-lg bg-[#2F6FED]/15 hover:bg-[#2F6FED]/25 text-[#A8C7FA] text-[12px] whitespace-nowrap"
                         >
-                          Windows Node
+                          Nodes / Devices
                         </button>
 
                         <button
@@ -1376,10 +1538,10 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                 <div>
                   <h3 className="text-[14px] font-semibold text-white flex items-center gap-2">
                     <Laptop className="w-4 h-4 text-[#A8C7FA]" />
-                    <span>Detected on Windows Node (no duplicate registration needed)</span>
+                    <span>Detected on Connected Nodes (Windows &amp; Android)</span>
                   </h3>
                   <p className="text-[12px] text-[#9AA0A6] mt-0.5">
-                    These <code className="font-mono">.gguf</code> files were auto-detected inside <code className="font-mono">hambak-private-ai-node\models\</code> via heartbeat.
+                    These <code className="font-mono">.gguf</code> files were auto-detected inside <code className="font-mono">models\</code> (Windows) or <code className="font-mono">~/hambak-ai/models/</code> (Android Termux) via heartbeat.
                   </p>
                 </div>
                 <div className="divide-y divide-white/[0.06] rounded-xl bg-[#131314] border border-white/[0.08] overflow-hidden">
@@ -1401,7 +1563,7 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                             : 'bg-emerald-500/15 text-emerald-200'
                         }`}
                       >
-                        {nm.is_mmproj ? 'Vision projector (not standalone)' : 'Ready on node'}
+                        {nm.is_mmproj ? 'Vision projector (not standalone)' : 'Detected on node'}
                       </span>
                     </div>
                   ))}
@@ -2381,7 +2543,7 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
             <div className="w-full max-w-md rounded-2xl bg-[#1E1F20] border border-red-400/25 p-6 space-y-4">
               <h4 className="text-[16px] font-semibold text-white">Remove server copy permanently?</h4>
               <p className="text-[13px] text-[#C4C7C5]">
-                This permanently deletes <strong>{confirmDelete.name}</strong> ({formatBytes(confirmDelete.actual_size_bytes || confirmDelete.size_bytes)}) and its stored file from <code className="font-mono text-[11.5px]">{confirmDelete.storage_key}</code> on the server. Any copy already downloaded to your Windows PC will not be affected. This action is audit-logged and cannot be undone.
+                This permanently deletes <strong>{confirmDelete.name}</strong> ({formatBytes(confirmDelete.actual_size_bytes || confirmDelete.size_bytes)}) and its stored file from <code className="font-mono text-[11.5px]">{confirmDelete.storage_key}</code> on the server. Any copy already downloaded to your Windows PC or Android device will not be affected. This action is audit-logged and cannot be undone.
               </p>
               <div className="flex justify-end gap-2">
                 <button

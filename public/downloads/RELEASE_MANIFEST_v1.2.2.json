@@ -1,0 +1,121 @@
+{
+  "release_version": "1.2.2",
+  "supersedes": "1.2.1",
+  "generated_at_utc": "2027-01-01T14:54:52Z",
+  "archive": {
+    "filename": "hambak-android-ai-node-v1.2.2.zip",
+    "path": "/downloads/hambak-android-ai-node-v1.2.2.zip",
+    "api_download_endpoint": "/api/admin/ai/android-kit/download",
+    "size_bytes": 56591,
+    "sha256": "da9e921301e481f8b635a21a7788f79322832d6054d3f20c23df2f8cb7884d00"
+  },
+  "complete_bundle": {
+    "filename": "hambak-android-ai-runtime-complete-v1.2.2-arm64.tar.gz",
+    "path": "/downloads/hambak-android-ai-runtime-complete-v1.2.2-arm64.tar.gz",
+    "size_bytes": 79885856,
+    "sha256": "538900fa717e7bd65a87f98d39b100fb148a72fd938667cffadf05c880a9ab82",
+    "contains_prebuilt_llama_server": true,
+    "layout": "bin/ (llama-server 7,192 B ELF64 ARM64 launcher + LICENSE + 6 core .so libs + 7 CPU ISA backend .so libs = 292.63 MB, matching upstream b13870 so ggml_backend_load_all() discovers backends)",
+    "runtime_source": "Official ggml-org/llama.cpp b13870 (Android NDK r29, Clang 21.0.0, API 28+, Bionic only)",
+    "bin_files_count": 15,
+    "lib_files_count": 0,
+    "checksum_manifest_included": true
+  },
+  "runtime_engine_archive": {
+    "id": "android-arm64-universal-b13870",
+    "filename": "llama-server-android-arm64-universal-b13870.tar.gz",
+    "path": "/downloads/runtimes/android-arm64-universal-b13870/llama-server-android-arm64-universal-b13870.tar.gz",
+    "api_download_endpoint": "/api/node/v1/runtime/download/android-arm64-universal-b13870",
+    "size_bytes": 79840765,
+    "sha256": "4dc26f5aadaa51e31c548126242dd6932e6144f2521c9bea64ca4fb4e5f34444"
+  },
+  "version_verified_on_physical_android": true,
+  "physical_version_output": "1.3.0-dev (build 13870) on TECNO KM6 Android 15 ARM64",
+  "gguf_inference_physically_verified": false,
+  "files": [
+    {
+      "name": "README_ANDROID_TERMUX.md",
+      "arcname": "hambak-android-ai-node/README_ANDROID_TERMUX.md",
+      "size_bytes": 3357,
+      "sha256": "c027bcdf8973e827fdc0495f545818259ae871beba7855fb67b1332cd63cec01",
+      "mode": "0o644"
+    },
+    {
+      "name": "TROUBLESHOOTING.md",
+      "arcname": "hambak-android-ai-node/TROUBLESHOOTING.md",
+      "size_bytes": 2664,
+      "sha256": "15a219ba506d06cbc2345367c76fa27338efdf8d17c183384d872301a9f651c3",
+      "mode": "0o644"
+    },
+    {
+      "name": "UPGRADE_AND_ROLLBACK.md",
+      "arcname": "hambak-android-ai-node/UPGRADE_AND_ROLLBACK.md",
+      "size_bytes": 1442,
+      "sha256": "ac9346ec463fd9d4978e9ca4a7738c880fce4a2a7591d62c69d4f3144bac63cf",
+      "mode": "0o644"
+    },
+    {
+      "name": "config.android.example.json",
+      "arcname": "hambak-android-ai-node/config.android.example.json",
+      "size_bytes": 794,
+      "sha256": "f72aa64296532edc051d6bc70330320e5a9bfe7727483cdb83ffc58f2df05f81",
+      "mode": "0o644"
+    },
+    {
+      "name": "diagnostics_android.sh",
+      "arcname": "hambak-android-ai-node/diagnostics_android.sh",
+      "size_bytes": 1397,
+      "sha256": "5e1cd7216b471d667d7d61a253b975babcd815e9aca01044d844dd428226d461",
+      "mode": "0o755"
+    },
+    {
+      "name": "hambak_android_node.py",
+      "arcname": "hambak-android-ai-node/hambak_android_node.py",
+      "size_bytes": 155454,
+      "sha256": "cb31025ffa39025ae49f8e0aaafb38bf30ed8b9aad737dd16d1aea4f166102bb",
+      "mode": "0o755"
+    },
+    {
+      "name": "install_android_termux.sh",
+      "arcname": "hambak-android-ai-node/install_android_termux.sh",
+      "size_bytes": 11220,
+      "sha256": "2ee0f7d2472c442ac68f1727c61f283d90b2bae6058a9da4025b23ce4c1357f0",
+      "mode": "0o755"
+    },
+    {
+      "name": "package_prebuilt_android.sh",
+      "arcname": "hambak-android-ai-node/package_prebuilt_android.sh",
+      "size_bytes": 3687,
+      "sha256": "db75193c04edc232c3db469f2a485892e3ef1f25edd3baace1dc07d915479823",
+      "mode": "0o755"
+    },
+    {
+      "name": "runtime_checksums.json",
+      "arcname": "hambak-android-ai-node/runtime_checksums.json",
+      "size_bytes": 4311,
+      "sha256": "38709edfda525bc33bb7beb49a881fc5060d237578239fff867e1cb1829f9fa8",
+      "mode": "0o644"
+    },
+    {
+      "name": "runtime_manifest.json",
+      "arcname": "hambak-android-ai-node/runtime_manifest.json",
+      "size_bytes": 4536,
+      "sha256": "872ff3d1bb31eb52f8ab13359775e85e97a49316b17f3e072aa6e869fe3de91c",
+      "mode": "0o644"
+    },
+    {
+      "name": "start_hambak_android.sh",
+      "arcname": "hambak-android-ai-node/start_hambak_android.sh",
+      "size_bytes": 4456,
+      "sha256": "6c886f2cfa68aba5db4162baf8ce326ff83b4eb58e16be22cf587dde28980159",
+      "mode": "0o755"
+    },
+    {
+      "name": "uninstall_android.sh",
+      "arcname": "hambak-android-ai-node/uninstall_android.sh",
+      "size_bytes": 228,
+      "sha256": "97fdb2f1c5986e98e7ee9be427e34120868beaa25448781bba645580a956cafb",
+      "mode": "0o755"
+    }
+  ]
+}

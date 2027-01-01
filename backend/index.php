@@ -1481,6 +1481,9 @@ $router->get('/api/admin/ai/models', [PrivateAiStudioController::class, 'listMod
 $router->get('/api/admin/ai/uploads', [PrivateAiStudioController::class, 'listUploads']);
 $router->delete('/api/admin/ai/uploads/:upload_id', [PrivateAiStudioController::class, 'cancelUpload']);
 $router->get('/api/admin/ai/models/:id/download', [PrivateAiStudioController::class, 'downloadModelFile']);
+$router->post('/api/admin/ai/models/:id/download-link', [PrivateAiStudioController::class, 'createModelDownloadLink']);
+$router->get('/api/public-ai/models/:id/download', [PrivateAiStudioController::class, 'downloadModelSigned']);
+$router->addRoute('HEAD', '/api/public-ai/models/:id/download', [PrivateAiStudioController::class, 'downloadModelSigned']);
 $router->post('/api/admin/ai/models/:id/verify-integrity', [PrivateAiStudioController::class, 'verifyModelIntegrity']);
 $router->get('/api/admin/ai/models/:id', [PrivateAiStudioController::class, 'getModel']);
 $router->post('/api/admin/ai/models/:id/validate', [PrivateAiStudioController::class, 'validateModel']);

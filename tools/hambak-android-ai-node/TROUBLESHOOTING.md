@@ -1,21 +1,30 @@
-# Troubleshooting — HAMBAK Android AI v1.2.0
+# Troubleshooting — HAMBAK Android AI v1.2.2
+
+## `no backends are loaded` / `no CPU backend found`
+- This is **not** a corrupt GGUF file. In `llama.cpp` b13870, `ggml_backend_load_all()` only scans the directory containing `llama-server` (`~/hambak-ai/bin/`), and `GGML_BACKEND_PATH` expects a **single `.so` file**, not a directory.
+- Confirm all 7 `libggml-cpu-android_*.so` files and 6 core `.so` libs live in `~/hambak-ai/bin/` alongside `llama-server`.
+- Run `bash install_android_termux.sh` (it migrates any stale split `.so` files from `lib/` into `bin/`), then run `unset GGML_BACKEND_PATH`.
+- Verify with `python3 ~/hambak-ai/hambak_android_node.py verify-runtime`.
+
+## Port `8090` Already In Use
+- Another `hambak_android_node.py` agent instance is already running. Stop it (`pkill -f hambak_android_node.py` or `Ctrl+C` in its Termux session) before running `bash ~/hambak-ai/start.sh`.
 
 ## `llama-server` Not Found
-- Check `python3 ~/hambak-ai/hambak_android_node.py runtime-info`.
-- Confirm `$HOME/hambak-build/build-android/bin/llama-server` or `~/hambak-ai/bin/llama-server` exists, or set `"llama_server_path"` in `~/hambak-ai/config.json`.
+- Check `python3 ~/hambak-ai/hambak_android_node.py verify-runtime`.
+- Confirm `~/hambak-ai/bin/llama-server` exists, or run `python3 ~/hambak-ai/hambak_android_node.py install-runtime --force`.
 
 ## Missing Shared Library (`CANNOT LINK EXECUTABLE`)
-- Run `bash ~/hambak-ai/diagnostics_android.sh` to see `readelf -d` `NEEDED` libraries.
-- Always launch through `bash ~/hambak-ai/start.sh` so `LD_LIBRARY_PATH` includes `~/hambak-ai/lib` and `$PREFIX/lib`.
+- Run `bash ~/hambak-ai/diagnostics_android.sh` to inspect `bin/` and `readelf -d` `NEEDED` libraries.
+- Always launch through `bash ~/hambak-ai/start.sh` so `LD_LIBRARY_PATH` puts `~/hambak-ai/bin` first.
 
 ## `Illegal Instruction (SIGILL)`
 - An optimized `DOTPROD+FP16` or `I8MM` binary was placed on an older ARMv8.0 CPU.
-- Switch to the portable `android-arm64-v8.0-neon` build profile.
+- Ensure the official multi-ISA universal runtime is installed in `bin/` so GGML auto-selects the safest backend.
 
 ## Startup Timeout / OOM Killed
 - Check `~/hambak-ai/logs/llama-server.log`.
-- Close background apps and pick a smaller model sized to **physical RAM** (ignore MemFusion/RAM Plus).
-- Lower `context_size` to `1024` in `config.json`.
+- Close background apps and pick a smaller model sized to **free physical RAM** (ignore MemFusion/RAM Plus extended RAM).
+- For 7.5 GB physical RAM phones with ~2.8 GB free, validate first with `0.5B–1.5B Q4_K_M` or lower `context_size` to `1024` in `config.json`.
 
 ## Thermal Pause or Low Battery Pause
 - At `>= 42°C`, threads automatically throttle to `2`.

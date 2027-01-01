@@ -428,10 +428,24 @@ class PrivateAiStudioService
                 $nodeHw = $decoded;
             }
         }
-        $nodeRamAvailMb = isset($nodeHw['ram_available_mb']) ? (int)$nodeHw['ram_available_mb']
-            : (isset($nodeHw['ram_total_mb']) ? (int)$nodeHw['ram_total_mb'] : null);
-        $nodeVramAvailMb = isset($nodeHw['vram_free_mb']) ? (int)$nodeHw['vram_free_mb']
-            : (isset($nodeHw['vram_total_mb']) ? (int)$nodeHw['vram_total_mb'] : null);
+        $nodeRamAvailMb = isset($nodeHw['ram_available_mb']) && is_numeric($nodeHw['ram_available_mb'])
+            ? (int)$nodeHw['ram_available_mb']
+            : (isset($nodeHw['ram_free_gb']) && is_numeric($nodeHw['ram_free_gb'])
+                ? (int)round((float)$nodeHw['ram_free_gb'] * 1024)
+                : (isset($nodeHw['ram_total_mb']) && is_numeric($nodeHw['ram_total_mb'])
+                    ? (int)$nodeHw['ram_total_mb']
+                    : (isset($nodeHw['ram_total_gb']) && is_numeric($nodeHw['ram_total_gb'])
+                        ? (int)round((float)$nodeHw['ram_total_gb'] * 1024)
+                        : null)));
+        $nodeVramAvailMb = isset($nodeHw['vram_free_mb']) && is_numeric($nodeHw['vram_free_mb'])
+            ? (int)$nodeHw['vram_free_mb']
+            : (isset($nodeHw['gpu_vram_free_gb']) && is_numeric($nodeHw['gpu_vram_free_gb'])
+                ? (int)round((float)$nodeHw['gpu_vram_free_gb'] * 1024)
+                : (isset($nodeHw['vram_total_mb']) && is_numeric($nodeHw['vram_total_mb'])
+                    ? (int)$nodeHw['vram_total_mb']
+                    : (isset($nodeHw['gpu_vram_total_gb']) && is_numeric($nodeHw['gpu_vram_total_gb'])
+                        ? (int)round((float)$nodeHw['gpu_vram_total_gb'] * 1024)
+                        : null)));
 
         $hasActiveRuntime = $onlineNode !== null && ($onlineNode['status'] ?? '') === 'online'
             && (($onlineNode['runtime_type'] ?? '') !== 'mock_test');
