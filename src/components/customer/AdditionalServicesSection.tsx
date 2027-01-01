@@ -422,6 +422,7 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
         });
       }
     } catch (e: any) {
+      setServices([]);
       setError(e?.message || 'Unable to load clearance & additional services catalog.');
     } finally {
       setLoadingCatalog(false);
@@ -1556,10 +1557,14 @@ export const AdditionalServicesSection: React.FC<AdditionalServicesSectionProps>
                     )}
                   </div>
                   <h2 className="text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
-                    {serviceTitleOverride || (isDedicatedMode && selectedService ? selectedService.name : 'Clearance, Validation & Personalisation')}
+                    {isDedicatedMode && !loadingCatalog && !selectedService
+                      ? 'Service Currently Unavailable'
+                      : serviceTitleOverride || (isDedicatedMode && selectedService ? selectedService.name : 'Clearance, Validation & Personalisation')}
                   </h2>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    {isDedicatedMode && selectedService
+                    {isDedicatedMode && !loadingCatalog && !selectedService
+                      ? 'This service is not currently available for your account and cannot accept orders or debit your wallet.'
+                      : isDedicatedMode && selectedService
                       ? selectedService.description
                       : 'Submit clearance, validation, personalisation, NPC attestation, or NIN delinking requests securely and track live status updates.'}
                   </p>

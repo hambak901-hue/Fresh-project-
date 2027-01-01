@@ -265,6 +265,7 @@ class NodeQueueController
                 $m['actual_size_bytes'] = (int)($resolved['size_bytes'] ?? 0);
                 $m['is_mmproj'] = $isMmproj;
                 $m['download_endpoint'] = '/api/node/v1/models/' . rawurlencode((string)$m['id']) . '/download';
+                $m['download_recommended_chunk_bytes'] = 16 * 1024 * 1024;
                 $out[] = $m;
             }
             Response::success(['models' => $out]);

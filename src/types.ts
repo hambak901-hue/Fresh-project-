@@ -32,6 +32,14 @@ export interface User {
   role: UserRole;
   assigned_dashboard?: DashboardKey;
   dashboard_config?: RoleDashboardConfig;
+  service_visibility?: {
+    is_superadmin: boolean;
+    disabled_domains: string[];
+    disabled_categories: string[];
+    disabled_services: string[];
+    disabled_options: Array<{ service_domain: string; service_key: string | null; option_key: string }>;
+    active_rules_count: number;
+  };
   wallet_balance: number;
   kyc_status: 'unverified' | 'pending' | 'verified' | 'rejected';
   bvn?: string;

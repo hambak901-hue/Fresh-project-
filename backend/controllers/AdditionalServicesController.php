@@ -1406,6 +1406,27 @@ class AdditionalServicesController
             Response::error('Please select a verified clearance or additional NIN service.', 422);
         }
 
+        // Enforce visibility restriction immediately on canonical key & aliases before any
+        // catalogue/active lookup, wallet touch, or provider call.
+        ServiceVisibilityService::assertAllowedOrForbidden(
+            $this->db,
+            $user,
+            'additional_services',
+            'additional_services',
+            $serviceKey
+        );
+        $earlyOptKey = trim((string)($body['type'] ?? ($body['slip_type'] ?? ($body['fields']['type'] ?? ($body['fields']['slip_type'] ?? '')))));
+        if ($earlyOptKey !== '') {
+            ServiceVisibilityService::assertAllowedOrForbidden(
+                $this->db,
+                $user,
+                'additional_services',
+                'additional_services',
+                $serviceKey,
+                $earlyOptKey
+            );
+        }
+
         // Explicitly block unverified / unsupported service keys
         $unverifiedKeys = array_column(self::getUnverifiedServiceNotices(), 'service_key');
         if (in_array($serviceKey, $unverifiedKeys, true)) {
@@ -3665,21 +3686,24 @@ class AdditionalServicesController
 
         $body = $request->getBody();
         $serviceKey = strtolower(trim((string)($body['service_key'] ?? '')));
-        if ($serviceKey === 'nin_validation') {
+        $canonServiceKey = ServiceVisibilityService::canonicalServiceKey($serviceKey) ?? $serviceKey;
+        if ($canonServiceKey === 'nin_validation') {
             $this->submitBatchValidation($request);
             return;
         }
-        if (!in_array($serviceKey, ['ipe_clearance', 'nin_personalization', 'nin_personalization_2', 'nin_express_personalization', 'express_personalization'], true)) {
-            Response::error('Batch tracking submission is supported for IPE Clearance and NIN Personalisation services.', 422);
-        }
-
         $user = Auth::requireVerifiedEmail($request);
         $isAdmin = Auth::isAdmin($user) && (Auth::hasPermission($user, 'services') || Auth::hasPermission($user, 'manual_fulfilment'));
-        ServiceVisibilityService::assertAllowedOrForbidden($this->db, $user, 'additional_services', 'additional_services', $serviceKey);
-        $rawSlipCheck = trim((string)($body['type'] ?? ($body['slip_type'] ?? ($body['fields']['type'] ?? ($body['fields']['slip_type'] ?? '')))));
-        if ($rawSlipCheck !== '') {
-            ServiceVisibilityService::assertAllowedOrForbidden($this->db, $user, 'additional_services', 'additional_services', $serviceKey, $rawSlipCheck);
+        if ($canonServiceKey !== '') {
+            ServiceVisibilityService::assertAllowedOrForbidden($this->db, $user, 'additional_services', 'additional_services', $canonServiceKey);
+            $rawSlipCheck = trim((string)($body['type'] ?? ($body['slip_type'] ?? ($body['fields']['type'] ?? ($body['fields']['slip_type'] ?? '')))));
+            if ($rawSlipCheck !== '') {
+                ServiceVisibilityService::assertAllowedOrForbidden($this->db, $user, 'additional_services', 'additional_services', $canonServiceKey, $rawSlipCheck);
+            }
         }
+        if (!in_array($canonServiceKey, ['ipe_clearance', 'nin_personalization', 'nin_personalization_2', 'nin_express_personalization'], true)) {
+            Response::error('Batch tracking submission is supported for IPE Clearance and NIN Personalisation services.', 422);
+        }
+        $serviceKey = $canonServiceKey;
 
         $consentRaw = $body['consent'] ?? null;
         if (!filter_var($consentRaw, FILTER_VALIDATE_BOOLEAN)) {

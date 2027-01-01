@@ -382,6 +382,7 @@ export const api = {
     challenge?: import('../types').MfaChallengeResponse;
     pin_policy?: import('../types').PinPolicy;
     session_policy?: SessionPolicy;
+    service_visibility?: User['service_visibility'];
   }> {
     const res = await request<any>('/api/auth/login', {
       method: 'POST',
@@ -408,6 +409,7 @@ export const api = {
       dashboard_config: dashboardConfig,
       pin_policy: res.pin_policy || res.data?.pin_policy,
       session_policy: res.session_policy || res.data?.session_policy,
+      service_visibility: res.service_visibility || res.data?.service_visibility,
     };
   },
 
@@ -547,18 +549,27 @@ export const api = {
     dashboard_config?: import('../types').RoleDashboardConfig;
     pin_policy?: import('../types').PinPolicy;
     session_policy?: SessionPolicy;
+    service_visibility?: User['service_visibility'];
   }> {
     const res = await request<any>('/api/auth/me', {
       ...(typeof opts?.timeoutMs === 'number' ? { timeoutMs: opts.timeoutMs } : {}),
     });
     const user = res.user || res.data?.user;
     const dashboardConfig = res.dashboard_config || res.data?.dashboard_config || user?.dashboard_config;
+    const serviceVisibility = res.service_visibility || res.data?.service_visibility;
     return {
       success: true,
-      user: user && dashboardConfig ? { ...user, dashboard_config: dashboardConfig } : user,
+      user: user
+        ? {
+            ...user,
+            ...(dashboardConfig ? { dashboard_config: dashboardConfig } : {}),
+            ...(serviceVisibility ? { service_visibility: serviceVisibility } : {}),
+          }
+        : user,
       dashboard_config: dashboardConfig,
       pin_policy: res.pin_policy || res.data?.pin_policy,
       session_policy: res.session_policy || res.data?.session_policy,
+      service_visibility: serviceVisibility,
     };
   },
 

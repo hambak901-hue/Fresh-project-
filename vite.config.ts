@@ -150,6 +150,13 @@ export default defineConfig(() => {
         'jspdf',
         'qrcode',
         'canvas-confetti',
+        '@mlc-ai/web-llm',
+        'workbox-cacheable-response',
+        'workbox-core',
+        'workbox-expiration',
+        'workbox-precaching',
+        'workbox-routing',
+        'workbox-strategies',
       ],
     },
     server: {

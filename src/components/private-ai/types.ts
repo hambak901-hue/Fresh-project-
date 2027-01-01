@@ -691,6 +691,20 @@ export interface UnifiedDevice {
   ram_free_gb: number | null;
   disk_free_gb: number | null;
   storage_total_gb: number | null;
+  swap_total_gb?: number | null;
+  abi?: string | null;
+  device_model?: string | null;
+  soc_model?: string | null;
+  android_version?: string | null;
+  sdk_int?: number | null;
+  battery_pct?: number | null;
+  charging?: boolean | null;
+  thermal_c?: number | null;
+  inference_engine?: string | null;
+  recommended_tier?: string | null;
+  recommended_models?: string | null;
+  last_tok_per_sec?: number | null;
+  wake_lock_active?: boolean | null;
   gpu_name: string | null;
   gpu_vram_total_gb: number | null;
   gpu_vram_free_gb: number | null;
@@ -726,8 +740,11 @@ export interface InfrastructureStatus {
 
 export interface AndroidRuntimeAssessment {
   windows_kit_supported_on_android: boolean;
+  android_kit_available?: boolean;
+  android_kit_endpoint?: string;
   recommended_mobile_mode: string;
   optional_local_options: string[];
+  ram_sizing_note?: string;
   storage_note: string;
 }
 

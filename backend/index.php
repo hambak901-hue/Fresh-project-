@@ -1530,6 +1530,7 @@ $router->post('/api/admin/ai/knowledge/add', [PrivateAiStudioController::class, 
 $router->post('/api/admin/ai/file-analysis/extract', [PrivateAiStudioController::class, 'extractFileForAnalysis']);
 $router->post('/api/admin/ai/workspace/ask', [PrivateAiStudioController::class, 'askWorkspace']);
 $router->get('/api/admin/ai/node-kit/download', [PrivateAiStudioController::class, 'downloadNodeKit']);
+$router->get('/api/admin/ai/android-kit/download', [PrivateAiStudioController::class, 'downloadAndroidKit']);
 
 // HAMBAK Private AI Node — Outbound Pull-Based Queue (Node Bearer Auth)
 $router->post('/api/node/v1/heartbeat', [NodeQueueController::class, 'heartbeat']);

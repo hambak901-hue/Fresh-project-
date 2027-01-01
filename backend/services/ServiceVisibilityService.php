@@ -326,6 +326,10 @@ class ServiceVisibilityService
             return ['allowed' => true, 'reason' => null, 'rule_id' => null];
         }
 
+        $globalBest = null;
+        $globalBestScore = -1;
+        $globalOptBest = null;
+        $globalOptBestScore = -1;
         $bestRule = null;
         $bestScore = -1;
 
@@ -355,9 +359,8 @@ class ServiceVisibilityService
             }
 
             if ($rSvc !== null) {
-                // CRITICAL FIX: When a rule names a specific service_key, match on canonical
-                // service_key regardless of whether category_key was stored as 'personalisation'
-                // vs 'additional_services'.
+                // Match on canonical service_key regardless of whether category_key was stored as
+                // 'personalisation' vs 'additional_services'.
                 if ($rSvc !== $canonSvc) {
                     continue;
                 }
@@ -370,16 +373,31 @@ class ServiceVisibilityService
                 }
             }
 
-            $scopeWeight = match ($rScope) {
-                'staff' => 300,
-                'group' => 200,
-                'global' => 100,
-                default => 0,
-            };
             $specScore = ($rDom !== '*' ? 10 : 0)
                 + ($rCatRaw !== null ? 20 : 0)
                 + ($rSvc !== null ? 40 : 0)
                 + ($rOpt !== null ? 80 : 0);
+
+            if ($rScope === 'global') {
+                if ($rOpt !== null) {
+                    if ($specScore > $globalOptBestScore) {
+                        $globalOptBestScore = $specScore;
+                        $globalOptBest = $r;
+                    }
+                } else {
+                    if ($specScore > $globalBestScore) {
+                        $globalBestScore = $specScore;
+                        $globalBest = $r;
+                    }
+                }
+                continue;
+            }
+
+            $scopeWeight = match ($rScope) {
+                'staff' => 300,
+                'group' => 200,
+                default => 0,
+            };
             $totalScore = $scopeWeight + $specScore;
 
             if ($totalScore > $bestScore) {
@@ -388,19 +406,39 @@ class ServiceVisibilityService
             }
         }
 
-        if ($bestRule === null) {
+        // STRICT HIERARCHY: A matching Global block (is_enabled = 0) ALWAYS wins.
+        // No group or staff allow rule (and no global option allow rule) can bypass it.
+        if ($globalBest !== null && ((int)($globalBest['is_enabled'] ?? 1)) === 0) {
+            $reason = trim((string)($globalBest['reason'] ?? ''));
+            return [
+                'allowed' => false,
+                'reason' => $reason !== '' ? $reason : 'This service is currently disabled globally by the Superadmin.',
+                'rule_id' => (string)($globalBest['id'] ?? ''),
+            ];
+        }
+        if ($globalOptBest !== null && ((int)($globalOptBest['is_enabled'] ?? 1)) === 0) {
+            $reason = trim((string)($globalOptBest['reason'] ?? ''));
+            return [
+                'allowed' => false,
+                'reason' => $reason !== '' ? $reason : 'This service option is currently disabled globally by the Superadmin.',
+                'rule_id' => (string)($globalOptBest['id'] ?? ''),
+            ];
+        }
+
+        // No global block matched; apply staff/group override if present, otherwise global allow rule.
+        $effectiveRule = $bestRule ?? $globalOptBest ?? $globalBest;
+        if ($effectiveRule === null) {
             return ['allowed' => true, 'reason' => null, 'rule_id' => null];
         }
 
-        $enabled = ((int)($bestRule['is_enabled'] ?? 1)) === 1;
+        $enabled = ((int)($effectiveRule['is_enabled'] ?? 1)) === 1;
+        $reason = trim((string)($effectiveRule['reason'] ?? ''));
         return [
             'allowed' => $enabled,
             'reason' => !$enabled
-                ? (trim((string)($bestRule['reason'] ?? '')) !== ''
-                    ? trim((string)$bestRule['reason'])
-                    : 'This service is restricted for your account by the Superadmin.')
+                ? ($reason !== '' ? $reason : 'This service is restricted for your account by the Superadmin.')
                 : null,
-            'rule_id' => (string)($bestRule['id'] ?? ''),
+            'rule_id' => (string)($effectiveRule['id'] ?? ''),
         ];
     }
 

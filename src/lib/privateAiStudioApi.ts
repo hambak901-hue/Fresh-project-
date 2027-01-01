@@ -681,6 +681,7 @@ export const privateAiStudioApi = {
     fallbackFilename: string,
     opts?: {
       signal?: AbortSignal;
+      expectedSizeBytes?: number;
       onProgress?: (p: {
         loadedBytes: number;
         totalBytes: number;
@@ -695,130 +696,333 @@ export const privateAiStudioApi = {
     expectedSha256: string | null;
     computedSha256: string | null;
     checksumVerified: boolean | null;
+    savedViaPicker?: boolean;
   }> => {
-    const res = await fetch(`${BASE}/models/${encodeURIComponent(modelId)}/download`, {
-      method: 'GET',
-      credentials: 'include',
-      headers: authHeaders(),
-      signal: opts?.signal,
-    });
-    if (!res.ok) {
-      let msg = `Download failed (${res.status})`;
-      try {
-        const err = await res.json();
-        msg = err?.error || err?.message || msg;
-      } catch {
-        // ignore non-JSON error
-      }
-      throw new Error(msg);
-    }
+    const DEFAULT_CHUNK_BYTES = 16 * 1024 * 1024; // 16 MiB — safely below LiteSpeed's ~500 MiB response cap
+    const MIN_CHUNK_BYTES = 1024 * 1024; // 1 MiB floor when auto-halving on 413
+    const MAX_CHUNK_RETRIES = 3;
+    const downloadUrl = `${BASE}/models/${encodeURIComponent(modelId)}/download`;
+    const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+    const maxBlobBytes = isMobile ? 256 * 1024 * 1024 : 1024 * 1024 * 1024;
+    const hintSize = Number(opts?.expectedSizeBytes || 0);
 
-    const totalHeader = Number(res.headers.get('Content-Length') || res.headers.get('X-Model-Size-Bytes') || 0);
-    const totalBytes = Number.isFinite(totalHeader) && totalHeader > 0 ? totalHeader : 0;
-    const expectedShaRaw = (res.headers.get('X-Checksum-SHA256') || '').trim().toLowerCase();
-    const expectedSha256 = /^[a-f0-9]{64}$/.test(expectedShaRaw) ? expectedShaRaw : null;
-
-    let filename = (res.headers.get('X-Model-Filename') || '').trim();
-    if (!filename) {
-      const disp = res.headers.get('Content-Disposition') || '';
-      const utf8Match = disp.match(/filename\*=UTF-8''([^;]+)/i);
-      const plainMatch = disp.match(/filename="([^"]+)"/i);
-      if (utf8Match?.[1]) {
-        try {
-          filename = decodeURIComponent(utf8Match[1]);
-        } catch {
-          filename = utf8Match[1];
+    const parseFilename = (res: Response): string => {
+      let name = (res.headers.get('X-Model-Filename') || '').trim();
+      if (!name) {
+        const disp = res.headers.get('Content-Disposition') || '';
+        const utf8Match = disp.match(/filename\*=UTF-8''([^;]+)/i);
+        const plainMatch = disp.match(/filename="([^"]+)"/i);
+        if (utf8Match?.[1]) {
+          try {
+            name = decodeURIComponent(utf8Match[1]);
+          } catch {
+            name = utf8Match[1];
+          }
+        } else if (plainMatch?.[1]) {
+          name = plainMatch[1];
         }
-      } else if (plainMatch?.[1]) {
-        filename = plainMatch[1];
       }
+      return name || fallbackFilename || 'model.gguf';
+    };
+
+    const parseTotalBytes = (res: Response): number => {
+      const cr = res.headers.get('Content-Range') || '';
+      const crMatch = cr.match(/bytes\s+\d+-\d+\/(\d+)/i);
+      if (crMatch?.[1]) {
+        const n = Number(crMatch[1]);
+        if (Number.isFinite(n) && n > 0) return n;
+      }
+      const xSize = Number(res.headers.get('X-Model-Size-Bytes') || 0);
+      if (Number.isFinite(xSize) && xSize > 0) return xSize;
+      const cl = Number(res.headers.get('Content-Length') || 0);
+      if (Number.isFinite(cl) && cl > 0) return cl;
+      return 0;
+    };
+
+    const parseErrorMessage = async (res: Response): Promise<string> => {
+      let msg = `Download failed (${res.status})`;
+      const ct = (res.headers.get('Content-Type') || '').toLowerCase();
+      if (ct.includes('application/json')) {
+        try {
+          const err = await res.json();
+          msg = err?.error || err?.message || msg;
+        } catch {
+          // keep default message
+        }
+      } else if (res.status === 413) {
+        msg =
+          'Server rejected the response size (HTTP 413). Use the chunked Android Termux or Windows PowerShell downloader in File Info.';
+      } else {
+        try {
+          const text = (await res.text()).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+          if (text) msg = `Download failed (${res.status}): ${text.slice(0, 140)}`;
+        } catch {
+          // keep default message
+        }
+      }
+      return msg;
+    };
+
+    const sleepWithAbort = (ms: number): Promise<void> =>
+      new Promise((resolve, reject) => {
+        if (opts?.signal?.aborted) {
+          reject(new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        const timer = window.setTimeout(resolve, ms);
+        const onAbort = () => {
+          window.clearTimeout(timer);
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+        opts?.signal?.addEventListener('abort', onAbort, { once: true });
+      });
+
+    const savePicker = (
+      window as unknown as {
+        showSaveFilePicker?: (options?: {
+          suggestedName?: string;
+          types?: Array<{ description: string; accept: Record<string, string[]> }>;
+        }) => Promise<{
+          createWritable: () => Promise<{
+            write: (data: Uint8Array) => Promise<void>;
+            close: () => Promise<void>;
+            abort: () => Promise<void>;
+          }>;
+        }>;
+      }
+    ).showSaveFilePicker;
+
+    // For large models (>128 MiB) on Chromium browsers with File System Access API,
+    // open the Save dialog immediately while user activation is active so chunks stream
+    // straight to disk with ~16 MiB RAM usage.
+    let fileWritable: {
+      write: (data: Uint8Array) => Promise<void>;
+      close: () => Promise<void>;
+      abort: () => Promise<void>;
+    } | null = null;
+    let savedViaPicker = false;
+
+    if (typeof savePicker === 'function' && hintSize > 128 * 1024 * 1024) {
+      const handle = await savePicker({
+        suggestedName: fallbackFilename || 'model.gguf',
+        types: [{ description: 'GGUF Model', accept: { 'application/octet-stream': ['.gguf'] } }],
+      });
+      fileWritable = await handle.createWritable();
+      savedViaPicker = true;
+    } else if (typeof savePicker !== 'function' && hintSize > maxBlobBytes) {
+      throw new Error(
+        `This model is ${(hintSize / (1024 ** 3)).toFixed(2)} GB — too large to buffer safely inside this browser's memory. Open File Info and use the resumable Android Termux or Windows PowerShell command (chunked HTTP Range, zero 413), or download from desktop Chrome/Edge.`
+      );
     }
-    if (!filename) filename = fallbackFilename || 'model.gguf';
+
+    const fetchRangeChunk = async (
+      start: number,
+      end: number
+    ): Promise<Response> => {
+      const headers: Record<string, string> = {
+        ...authHeaders(),
+        Range: `bytes=${start}-${end}`,
+      };
+      return fetch(downloadUrl, {
+        method: 'GET',
+        credentials: 'include',
+        headers,
+        signal: opts?.signal,
+      });
+    };
 
     const startedAt = Date.now();
-    let loadedBytes = 0;
+    let offset = 0;
+    let totalBytes = hintSize > 0 ? hintSize : 0;
+    let chunkSize = DEFAULT_CHUNK_BYTES;
+    let filename = fallbackFilename || 'model.gguf';
+    let expectedSha256: string | null = null;
     const chunks: BlobPart[] = [];
+    let lastReport = 0;
 
-    if (res.body && typeof res.body.getReader === 'function') {
-      const reader = res.body.getReader();
-      let lastReport = 0;
+    try {
       while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          chunks.push(value);
-          loadedBytes += value.byteLength;
-          const now = Date.now();
-          if (now - lastReport >= 120) {
-            lastReport = now;
-            const elapsedSec = Math.max(0.15, (now - startedAt) / 1000);
-            opts?.onProgress?.({
-              loadedBytes,
-              totalBytes,
-              percent: totalBytes > 0 ? Math.min(99, Math.round((loadedBytes / totalBytes) * 100)) : 0,
-              speedBps: loadedBytes / elapsedSec,
-              status: 'downloading',
-            });
+        if (opts?.signal?.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+        let res: Response | null = null;
+        let lastErr: Error | null = null;
+
+        for (let attempt = 1; attempt <= MAX_CHUNK_RETRIES; attempt++) {
+          const rangeEnd = totalBytes > 0 ? Math.min(offset + chunkSize - 1, totalBytes - 1) : offset + chunkSize - 1;
+          try {
+            const candidate = await fetchRangeChunk(offset, rangeEnd);
+            if (candidate.status === 413 && chunkSize > MIN_CHUNK_BYTES) {
+              chunkSize = Math.max(MIN_CHUNK_BYTES, Math.floor(chunkSize / 2));
+              lastErr = new Error('Server requested smaller chunk size (HTTP 413).');
+              continue;
+            }
+            if ([429, 500, 502, 503, 504].includes(candidate.status) && attempt < MAX_CHUNK_RETRIES) {
+              lastErr = new Error(`Transient HTTP ${candidate.status} on byte range ${offset}-${rangeEnd}`);
+              await sleepWithAbort(700 * attempt);
+              continue;
+            }
+            if (!candidate.ok && candidate.status !== 206) {
+              throw new Error(await parseErrorMessage(candidate));
+            }
+            res = candidate;
+            break;
+          } catch (err: any) {
+            if (err?.name === 'AbortError') throw err;
+            lastErr = err instanceof Error ? err : new Error(String(err));
+            if (attempt >= MAX_CHUNK_RETRIES) throw lastErr;
+            await sleepWithAbort(700 * attempt);
           }
         }
-      }
-    } else {
-      const buf = new Uint8Array(await res.arrayBuffer());
-      chunks.push(buf);
-      loadedBytes = buf.byteLength;
-    }
 
-    const blob = new Blob(chunks, { type: 'application/octet-stream' });
-    let computedSha256: string | null = null;
-    let checksumVerified: boolean | null = null;
+        if (!res) {
+          throw lastErr || new Error('Failed to fetch model chunk.');
+        }
 
-    // Verify SHA-256 directly in browser when size fits comfortably in memory (<= 256 MB)
-    if (window.crypto?.subtle && blob.size > 0 && blob.size <= 256 * 1024 * 1024) {
-      opts?.onProgress?.({
-        loadedBytes,
-        totalBytes: totalBytes || loadedBytes,
-        percent: 99,
-        speedBps: loadedBytes / Math.max(0.15, (Date.now() - startedAt) / 1000),
-        status: 'verifying',
-      });
-      const digest = await window.crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
-      computedSha256 = Array.from(new Uint8Array(digest))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
-      if (expectedSha256) {
-        checksumVerified = computedSha256 === expectedSha256;
-        if (!checksumVerified) {
-          throw new Error(
-            `Checksum mismatch! Expected ${expectedSha256.slice(0, 16)}…, got ${computedSha256.slice(0, 16)}…. Download was aborted for safety.`
-          );
+        if (offset === 0) {
+          filename = parseFilename(res);
+          const parsedTotal = parseTotalBytes(res);
+          if (parsedTotal > 0) totalBytes = parsedTotal;
+          const maxChunkHdr = Number(res.headers.get('X-Max-Chunk-Bytes') || 0);
+          if (Number.isFinite(maxChunkHdr) && maxChunkHdr >= MIN_CHUNK_BYTES) {
+            chunkSize = Math.min(chunkSize, Math.floor(maxChunkHdr));
+          }
+          const expectedShaRaw = (res.headers.get('X-Checksum-SHA256') || '').trim().toLowerCase();
+          expectedSha256 = /^[a-f0-9]{64}$/.test(expectedShaRaw) ? expectedShaRaw : null;
+
+          if (!fileWritable && totalBytes > maxBlobBytes) {
+            throw new Error(
+              `This model is ${(totalBytes / (1024 ** 3)).toFixed(2)} GB — too large to buffer safely inside this browser's memory. Open File Info and use the resumable Android Termux or Windows PowerShell command (chunked HTTP Range, zero 413), or download from desktop Chrome/Edge.`
+            );
+          }
+        }
+
+        const isFullResponse = res.status === 200;
+        if (isFullResponse && offset > 0) {
+          throw new Error('Server ignored Range header during resumed download; please retry.');
+        }
+
+        let chunkBytesRead = 0;
+        if (res.body && typeof res.body.getReader === 'function') {
+          const reader = res.body.getReader();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0) {
+              if (fileWritable) {
+                await fileWritable.write(value);
+              } else {
+                chunks.push(value);
+              }
+              offset += value.byteLength;
+              chunkBytesRead += value.byteLength;
+              const now = Date.now();
+              if (now - lastReport >= 120) {
+                lastReport = now;
+                const elapsedSec = Math.max(0.15, (now - startedAt) / 1000);
+                opts?.onProgress?.({
+                  loadedBytes: offset,
+                  totalBytes,
+                  percent: totalBytes > 0 ? Math.min(99, Math.round((offset / totalBytes) * 100)) : 0,
+                  speedBps: offset / elapsedSec,
+                  status: 'downloading',
+                });
+              }
+            }
+          }
+        } else {
+          const buf = new Uint8Array(await res.arrayBuffer());
+          if (buf.byteLength > 0) {
+            if (fileWritable) {
+              await fileWritable.write(buf);
+            } else {
+              chunks.push(buf);
+            }
+            offset += buf.byteLength;
+            chunkBytesRead += buf.byteLength;
+          }
+        }
+
+        if (isFullResponse) break;
+        if (totalBytes > 0 && offset >= totalBytes) break;
+        if (chunkBytesRead === 0) {
+          if (totalBytes > 0 && offset < totalBytes) {
+            throw new Error(`Unexpected empty chunk at byte ${offset} of ${totalBytes}.`);
+          }
+          break;
         }
       }
+
+      if (totalBytes > 0 && offset !== totalBytes) {
+        throw new Error(`Incomplete download: received ${offset} of ${totalBytes} bytes.`);
+      }
+
+      let computedSha256: string | null = null;
+      let checksumVerified: boolean | null = null;
+
+      if (fileWritable) {
+        await fileWritable.close();
+        fileWritable = null;
+      } else {
+        const blob = new Blob(chunks, { type: 'application/octet-stream' });
+        if (window.crypto?.subtle && blob.size > 0 && blob.size <= 256 * 1024 * 1024) {
+          opts?.onProgress?.({
+            loadedBytes: offset,
+            totalBytes: totalBytes || offset,
+            percent: 99,
+            speedBps: offset / Math.max(0.15, (Date.now() - startedAt) / 1000),
+            status: 'verifying',
+          });
+          const digest = await window.crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+          computedSha256 = Array.from(new Uint8Array(digest))
+            .map((b) => b.toString(16).padStart(2, '0'))
+            .join('');
+          if (expectedSha256) {
+            checksumVerified = computedSha256 === expectedSha256;
+            if (!checksumVerified) {
+              throw new Error(
+                `Checksum mismatch! Expected ${expectedSha256.slice(0, 16)}…, got ${computedSha256.slice(0, 16)}…. Download was aborted for safety.`
+              );
+            }
+          }
+        }
+
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      }
+
+      opts?.onProgress?.({
+        loadedBytes: offset,
+        totalBytes: totalBytes || offset,
+        percent: 100,
+        speedBps: offset / Math.max(0.15, (Date.now() - startedAt) / 1000),
+        status: 'completed',
+      });
+
+      return {
+        filename,
+        sizeBytes: offset,
+        expectedSha256,
+        computedSha256,
+        checksumVerified,
+        savedViaPicker,
+      };
+    } catch (err) {
+      if (fileWritable) {
+        try {
+          await fileWritable.abort();
+        } catch {
+          // ignore abort errors
+        }
+      }
+      throw err;
     }
-
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-
-    opts?.onProgress?.({
-      loadedBytes,
-      totalBytes: totalBytes || loadedBytes,
-      percent: 100,
-      speedBps: loadedBytes / Math.max(0.15, (Date.now() - startedAt) / 1000),
-      status: 'completed',
-    });
-
-    return {
-      filename,
-      sizeBytes: blob.size,
-      expectedSha256,
-      computedSha256,
-      checksumVerified,
-    };
   },
 
   downloadNodeKit: async () => {
@@ -836,6 +1040,27 @@ export const privateAiStudioApi = {
     const a = document.createElement('a');
     a.href = url;
     a.download = 'hambak-private-ai-node-windows.zip';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  },
+
+  downloadAndroidKit: async () => {
+    const res = await fetch(`${BASE}/android-kit/download`, {
+      method: 'GET',
+      credentials: 'include',
+      headers: authHeaders(),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => null);
+      throw new Error(err?.error || err?.message || `Download failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'hambak-android-ai-node.zip';
     document.body.appendChild(a);
     a.click();
     a.remove();

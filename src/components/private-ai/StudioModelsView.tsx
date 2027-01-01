@@ -643,6 +643,7 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
     try {
       const result = await privateAiStudioApi.downloadModelToDevice(model.id, fallbackFilename, {
         signal: ctrl.signal,
+        expectedSizeBytes: model.actual_size_bytes || model.size_bytes || 0,
         onProgress: (p) => {
           setDeviceDl({
             modelId: model.id,
@@ -661,10 +662,13 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
           : result.checksumVerified === false
           ? ' WARNING: SHA-256 mismatch.'
           : result.sizeBytes > 256 * 1024 * 1024
-          ? ' (Large file: browser streamed directly without in-memory SHA-256; run Verify Integrity on server or Get-FileHash locally.)'
+          ? ' (Large file: streamed in 16 MiB chunks without in-memory SHA-256; run Verify Integrity on server or Get-FileHash/sha256sum locally.)'
           : '';
+      const destNote = result.savedViaPicker
+        ? `Saved '${result.filename}' (${formatBytes(result.sizeBytes)}) straight to your chosen location.`
+        : `Saved '${result.filename}' (${formatBytes(result.sizeBytes)}) to your Downloads folder.`;
       setActionMsg(
-        `Saved '${result.filename}' (${formatBytes(result.sizeBytes)}) to your Downloads folder.${checksumNote} Move it into hambak-private-ai-node\\models\\ to run locally.`
+        `${destNote}${checksumNote} Move it into hambak-private-ai-node\\models\\ to run locally.`
       );
     } catch (err: any) {
       if (err?.name === 'AbortError') {
@@ -711,6 +715,17 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
       setActionMsg('Downloaded hambak-private-ai-node-windows.zip. Extract it on your Windows PC and run setup_windows.ps1.');
     } catch (err: any) {
       setActionErr(err?.message || 'Failed to download Windows Node Kit.');
+    }
+  };
+
+  const handleDownloadAndroidKit = async () => {
+    setActionErr(null);
+    setActionMsg(null);
+    try {
+      await privateAiStudioApi.downloadAndroidKit();
+      setActionMsg('Downloaded hambak-android-ai-node.zip. Extract it inside Termux on your Android phone and run install_android_termux.sh.');
+    } catch (err: any) {
+      setActionErr(err?.message || 'Failed to download Android AI Runtime Kit.');
     }
   };
 
@@ -797,8 +812,17 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
   const verifiedPresentCount = libraryModels.filter((m) => m.file_exists === true).length;
   const windowsNodeModelsPath = 'hambak-private-ai-node\\models\\';
 
-  const buildNodePullCmd = (modelId: string, filename: string) =>
-    `curl.exe -L -H "Authorization: Bearer <YOUR_HBK_NODE_TOKEN>" -o "models\\${filename}" "https://hambaktech.com.ng/api/node/v1/models/${encodeURIComponent(modelId)}/download"`;
+  const buildNodePullCmd = (modelId: string, filename: string, sizeBytes?: number) => {
+    const safeName = filename.replace(/"/g, '');
+    const url = `https://hambaktech.com.ng/api/node/v1/models/${encodeURIComponent(modelId)}/download`;
+    if (sizeBytes && sizeBytes > 400 * 1024 * 1024) {
+      return `$t="<YOUR_HBK_NODE_TOKEN>"; $u="${url}"; $o="models\\${safeName}"; $c=16MB; $p=0L; $tot=${sizeBytes}L; if(Test-Path $o){$p=(Get-Item $o).Length}; $fs=[IO.File]::Open($o,[IO.FileMode]::Append); while($p -lt $tot){$e=[Math]::Min($p+$c-1,$tot-1); $h=@{Authorization="Bearer $t";Range="bytes=$p-$e"}; $r=Invoke-WebRequest -Uri $u -Headers $h -UseBasicParsing; $ms=$r.RawContentStream; $ms.Position=0; $ms.CopyTo($fs); $fs.Flush(); $p=$e+1; Write-Progress "Downloading" "$p / $tot" -PercentComplete ([int](100*$p/$tot))}; $fs.Close()`;
+    }
+    return `curl.exe -L -H "Authorization: Bearer <YOUR_HBK_NODE_TOKEN>" -o "models\\${safeName}" "${url}"`;
+  };
+
+  const buildAndroidPullCmd = (modelId: string) =>
+    `cd ~/hambak-ai && python3 hambak_android_node.py download ${modelId}`;
 
   return (
     <div className="flex-1 overflow-y-auto bg-[#131314] text-[#E3E3E3] px-4 sm:px-8 py-6">
@@ -1928,6 +1952,23 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
               </button>
             </div>
 
+            <div className="p-5 sm:p-6 rounded-2xl bg-[#1E1F20] border border-[#3B7BFA]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <h3 className="text-[15px] font-semibold text-white">HAMBAK Android AI Runtime — Termux ARM64 Kit</h3>
+                <p className="text-[12.5px] text-[#9AA0A6]">
+                  Runs <code className="font-mono">llama.cpp</code> natively on your Android phone (with NEON/DOTPROD/FP16 detection, SHA-256 GGUF downloads, offline chat on <code className="font-mono">127.0.0.1:8090</code>, and Studio sync). Zero paid APIs or laptop dependency.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleDownloadAndroidKit}
+                className="h-10 px-4 rounded-full bg-[#2F6FED] hover:bg-[#3B7BFA] text-white text-[12.5px] font-medium inline-flex items-center gap-2 shrink-0"
+              >
+                <Download className="w-4 h-4" />
+                <span>Download Android Kit (.zip)</span>
+              </button>
+            </div>
+
             <form
               onSubmit={handleRegisterNode}
               className="p-5 sm:p-6 rounded-2xl bg-[#1E1F20] border border-white/[0.08] space-y-4"
@@ -2228,7 +2269,11 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                       type="button"
                       onClick={() =>
                         copyText(
-                          buildNodePullCmd(infoModel.id, infoModel.original_filename || `${infoModel.storage_key}`),
+                          buildNodePullCmd(
+                            infoModel.id,
+                            infoModel.original_filename || `${infoModel.storage_key}`,
+                            infoModel.actual_size_bytes || infoModel.size_bytes
+                          ),
                           `pull_${infoModel.id}`
                         )
                       }
@@ -2243,7 +2288,38 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                     </button>
                   </div>
                   <code className="block text-[11px] font-mono text-[#A8C7FA] break-all">
-                    {buildNodePullCmd(infoModel.id, infoModel.original_filename || `${infoModel.storage_key}`)}
+                    {buildNodePullCmd(
+                      infoModel.id,
+                      infoModel.original_filename || `${infoModel.storage_key}`,
+                      infoModel.actual_size_bytes || infoModel.size_bytes
+                    )}
+                  </code>
+                </div>
+              )}
+
+              {infoModel.download_ready && (
+                <div className="p-3 rounded-xl bg-[#131314] border border-white/[0.08] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[#8E918F] text-[10.5px] uppercase tracking-wider">
+                      Download straight to Android phone (Termux)
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        copyText(buildAndroidPullCmd(infoModel.id), `android_pull_${infoModel.id}`)
+                      }
+                      className="h-7 px-2.5 rounded-lg bg-[#2E3033] text-white text-[11px] inline-flex items-center gap-1"
+                    >
+                      {copiedPathKey === `android_pull_${infoModel.id}` ? (
+                        <Check className="w-3 h-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                      <span>{copiedPathKey === `android_pull_${infoModel.id}` ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+                  <code className="block text-[11px] font-mono text-emerald-300 break-all">
+                    {buildAndroidPullCmd(infoModel.id)}
                   </code>
                 </div>
               )}

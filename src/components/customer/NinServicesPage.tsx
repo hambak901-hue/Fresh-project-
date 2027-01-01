@@ -185,6 +185,11 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   const [selectedModServiceKey, setSelectedModServiceKey] = useState<string | null>(null);
   const [enrolmentServices, setEnrolmentServices] = useState<EnrolmentServiceItem[]>([]);
   const [additionalCatalog, setAdditionalCatalog] = useState<AdditionalServiceCatalogItem[]>([]);
+  const [disabledServiceKeys, setDisabledServiceKeys] = useState<string[]>(() =>
+    Array.isArray(user?.service_visibility?.disabled_services)
+      ? user!.service_visibility!.disabled_services.map(k => String(k || '').toLowerCase())
+      : []
+  );
   const [walletSummary, setWalletSummary] = useState<WalletOverviewSummary | null>(null);
   const [services, setServices] = useState<IdentityService[]>([]);
   const [categories, setCategories] = useState<Record<string, IdentityService[]>>({});
@@ -404,8 +409,16 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
   }, []);
 
   useEffect(() => {
+    if (Array.isArray(user?.service_visibility?.disabled_services)) {
+      setDisabledServiceKeys(
+        user!.service_visibility!.disabled_services.map(k => String(k || '').toLowerCase())
+      );
+    }
+  }, [user?.service_visibility]);
+
+  useEffect(() => {
     loadCatalog();
-  }, []);
+  }, [user?.id]);
 
   useEffect(() => {
     const currentId = user?.id ?? null;
@@ -435,14 +448,20 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
     try {
       setLoadingServices(true);
       setLoadingModServices(true);
-      const [verRes, modRes, enrRes, addRes, bankRes, walletRes] = await Promise.allSettled([
+      const [verRes, modRes, enrRes, addRes, bankRes, walletRes, visRes] = await Promise.allSettled([
         api.getVerificationServices(),
         api.getModificationServices(),
         api.getEnrolmentServices(),
         api.getAdditionalServicesCatalog(),
         api.getBvnModificationBanks(),
         api.getWalletSummary(),
+        user?.id ? api.getMyServiceVisibility() : Promise.resolve(null),
       ]);
+
+      const visVal = visRes.status === 'fulfilled' ? visRes.value : null;
+      if (visVal && Array.isArray(visVal.disabled_services)) {
+        setDisabledServiceKeys(visVal.disabled_services.map(k => String(k || '').toLowerCase()));
+      }
 
       const modVal = modRes.status === 'fulfilled' ? modRes.value : null;
       if (modVal?.success) {
@@ -453,11 +472,16 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       const enrVal = enrRes.status === 'fulfilled' ? enrRes.value : null;
       if (enrVal?.success) {
         setEnrolmentServices(Array.isArray(enrVal.services) ? enrVal.services : []);
+      } else {
+        setEnrolmentServices([]);
       }
 
       const addVal = addRes.status === 'fulfilled' ? addRes.value : null;
       if (addVal?.success) {
         setAdditionalCatalog(Array.isArray(addVal.services) ? addVal.services : []);
+      } else {
+        // Fail closed so a network error never leaves stale restricted services visible
+        setAdditionalCatalog([]);
       }
 
       const bankVal = bankRes.status === 'fulfilled' ? bankRes.value : null;
@@ -1793,9 +1817,47 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       ].filter(item => Boolean(item.value))
     : [];
 
+  const isSuperadminUser = String(user?.role || '').toLowerCase() === 'superadmin';
+  const disabledServiceSet = useMemo(() => {
+    if (isSuperadminUser) return new Set<string>();
+    const s = new Set<string>();
+    for (const k of disabledServiceKeys) {
+      if (k) s.add(k.toLowerCase());
+    }
+    if (Array.isArray(user?.service_visibility?.disabled_services)) {
+      for (const k of user!.service_visibility!.disabled_services) {
+        if (k) s.add(String(k).toLowerCase());
+      }
+    }
+    return s;
+  }, [isSuperadminUser, disabledServiceKeys, user?.service_visibility]);
+
+  const visibleAdditionalCatalog = useMemo(
+    () => additionalCatalog.filter(s => !disabledServiceSet.has(String(s.service_key || '').toLowerCase())),
+    [additionalCatalog, disabledServiceSet]
+  );
+
+  const visibleEnrolmentServices = useMemo(
+    () => enrolmentServices.filter(s => !disabledServiceSet.has(String(s.service_key || '').toLowerCase())),
+    [enrolmentServices, disabledServiceSet]
+  );
+
+  const isDedicatedServiceRestricted = useMemo(() => {
+    if (!dedicatedService || isSuperadminUser) return false;
+    const dk = dedicatedService.toLowerCase();
+    if (disabledServiceSet.has(dk)) return true;
+    // Express Personalisation must be strictly present in the live filtered catalog after load.
+    if (dk === 'nin_express_personalization' && !loadingModServices) {
+      return !visibleAdditionalCatalog.some(s => String(s.service_key || '').toLowerCase() === dk);
+    }
+    return false;
+  }, [dedicatedService, isSuperadminUser, disabledServiceSet, loadingModServices, visibleAdditionalCatalog]);
+
   const activeViewLabel = dedicatedService
-    ? DEDICATED_11_SERVICES.find(s => s.key === dedicatedService)?.label ||
-      (dedicatedService === 'nin_delinking' ? 'NIN Delinking' : dedicatedService.replace(/_/g, ' '))
+    ? isDedicatedServiceRestricted
+      ? 'Service Unavailable'
+      : DEDICATED_11_SERVICES.find(s => s.key === dedicatedService)?.label ||
+        (dedicatedService === 'nin_delinking' ? 'NIN Delinking' : dedicatedService.replace(/_/g, ' '))
     : activeCategory === 'nin_verify'
     ? 'NIN Verification'
     : activeCategory === 'bvn_verify'
@@ -1827,8 +1889,8 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
         demoVerificationAvailable={demoVerificationAvailable}
         vninAvailable={vninAvailable}
         bvnRetrievalAvailable={bvnRetrievalAvailable}
-        allowedAdditionalKeys={loadingModServices ? null : new Set(additionalCatalog.map(s => s.service_key))}
-        allowedEnrolmentKeys={loadingModServices ? null : new Set(enrolmentServices.map(s => s.service_key))}
+        allowedAdditionalKeys={loadingModServices ? new Set<string>() : new Set(visibleAdditionalCatalog.map(s => s.service_key))}
+        allowedEnrolmentKeys={loadingModServices ? new Set<string>() : new Set(visibleEnrolmentServices.map(s => s.service_key))}
         hasNinVerify={loadingServices ? true : services.some(s => String(s.key || '').startsWith('nin_v'))}
         hasPhoneVerify={loadingServices ? true : services.some(s => String(s.key || '').startsWith('phone_v'))}
         hasBvnVerify={loadingServices ? true : services.some(s => String(s.key || '').startsWith('bvn_v'))}
@@ -1878,8 +1940,8 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
           ninModServices={ninModServices}
           bvnModServices={bvnModServices}
           modBanks={modBanks}
-          enrolmentServices={enrolmentServices}
-          additionalCatalog={additionalCatalog}
+          enrolmentServices={visibleEnrolmentServices}
+          additionalCatalog={visibleAdditionalCatalog}
           history={history}
           modHistory={modHistory}
           enrolmentHistory={enrolmentHistory}
@@ -1925,6 +1987,35 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
           onBackToHub={() => openDedicatedService(null)}
           onNavigateService={targetKey => openDedicatedService(targetKey)}
         />
+      ) : isDedicatedServiceRestricted ? (
+        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-sm max-w-2xl mx-auto text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 flex items-center justify-center mx-auto">
+            <Lock className="w-6 h-6 text-amber-700 dark:text-amber-400" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
+              Service Currently Unavailable
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+              This service is currently disabled by administration and cannot accept new requests or debit your wallet.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => handleConsoleNavigate({ category: 'overview', dedicatedService: null })}
+              className="px-4 py-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Return to Services Overview</span>
+            </button>
+          </div>
+        </div>
+      ) : dedicatedService === 'nin_express_personalization' && !isSuperadminUser && loadingModServices ? (
+        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-8 shadow-sm max-w-2xl mx-auto flex items-center justify-center gap-2 text-xs text-slate-500">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          <span>Checking service availability...</span>
+        </div>
       ) : dedicatedService === 'nin_express_personalization' ? (
         <AdditionalServicesSection
           key="dedicated-nin-express-personalization"
@@ -1943,7 +2034,9 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
       ) : dedicatedService === 'nin_personalization' ? (
         <AdditionalServicesSection
           key="dedicated-nin-personalization"
-          allowedServiceKeys={['nin_personalization', 'nin_personalization_2', 'nin_express_personalization']}
+          allowedServiceKeys={['nin_personalization', 'nin_personalization_2', 'nin_express_personalization'].filter(
+            k => !disabledServiceSet.has(k)
+          )}
           serviceTitleOverride="NIN Personalisation"
           onBackToHub={() => openDedicatedService(null)}
           onRequestUpdated={() => {

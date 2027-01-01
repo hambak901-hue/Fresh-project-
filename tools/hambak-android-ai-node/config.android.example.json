@@ -1,0 +1,21 @@
+{
+  "server_url": "https://hambaktech.com.ng",
+  "node_token": "",
+  "device_class": "android_local",
+  "is_always_on": false,
+  "max_concurrent": 1,
+  "accepts_tasks": true,
+  "llama_server_path": "",
+  "models_dir": "./models",
+  "active_model_file": "",
+  "llama_host": "127.0.0.1",
+  "llama_port": 8089,
+  "status_port": 8090,
+  "context_size": 0,
+  "cpu_threads": 0,
+  "heartbeat_interval_sec": 12,
+  "poll_interval_sec": 1.8,
+  "max_tokens_default": 0,
+  "auto_start_llama": true,
+  "wake_lock": true
+}

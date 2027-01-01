@@ -101,10 +101,18 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-function mergeUserConfig(user?: User | null, dashboardConfig?: import('../types').RoleDashboardConfig | null): User | null {
+function mergeUserConfig(
+  user?: User | null,
+  dashboardConfig?: import('../types').RoleDashboardConfig | null,
+  serviceVisibility?: User['service_visibility']
+): User | null {
   if (!user) return null;
-  if (dashboardConfig) {
-    return { ...user, dashboard_config: dashboardConfig };
+  if (dashboardConfig || serviceVisibility) {
+    return {
+      ...user,
+      ...(dashboardConfig ? { dashboard_config: dashboardConfig } : {}),
+      ...(serviceVisibility ? { service_visibility: serviceVisibility } : {}),
+    };
   }
   return user;
 }
@@ -324,7 +332,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const res = await api.getMe({ timeoutMs: 10000 });
       if (res.success && res.user) {
         pendingSessionRetryRef.current = false;
-        const merged = mergeUserConfig(res.user, res.dashboard_config);
+        const merged = mergeUserConfig(res.user, res.dashboard_config, res.service_visibility);
         setUser(merged);
         const activeToken = getStoredToken();
         setToken(activeToken);
@@ -493,7 +501,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         throw new MfaChallengeRequiredError(res.challenge);
       }
       if (res.user) {
-        const merged = mergeUserConfig(res.user, res.dashboard_config);
+        const merged = mergeUserConfig(res.user, res.dashboard_config, res.service_visibility);
         const activeToken = res.token || getStoredToken();
         const now = Date.now();
         lastActivityRef.current = now;

@@ -273,12 +273,14 @@ class AuthController
             ]
         );
 
+        ServiceVisibilityService::sendNoCacheHeaders();
         Response::success([
             'user' => $user,
             'token' => $token,
             'dashboard_config' => $user['dashboard_config'],
             'pin_policy' => $pinService->getPublicPolicy(),
             'session_policy' => Auth::getSessionPolicyForUser($user, null, $token),
+            'service_visibility' => ServiceVisibilityService::getUserRestrictions($this->db, $user),
         ], 'Login successful');
     }
 

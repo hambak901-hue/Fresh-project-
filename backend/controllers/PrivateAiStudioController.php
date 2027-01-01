@@ -308,12 +308,16 @@ class PrivateAiStudioController
             'recent_jobs' => $recentJobs,
             'android_runtime_assessment' => [
                 'windows_kit_supported_on_android' => false,
-                'recommended_mobile_mode' => 'PWA / Mobile Web connected to Always-On HAMBAK Server',
+                'android_kit_available' => true,
+                'android_kit_endpoint' => '/api/admin/ai/android-kit/download',
+                'recommended_mobile_mode' => 'Dedicated HAMBAK Android Runtime (Termux + ARM64 llama.cpp) for independent on-device AI, or Always-On HAMBAK Server when available.',
                 'optional_local_options' => [
-                    'Termux + llama.cpp (ARM64) running hambak_node.py with device_class="android_local" (advanced users; 6–8+ GB RAM recommended for SmolLM2 135M / 0.5B–1B Q4).',
-                    'Browser WebLLM (WebGPU) on compatible flagship Android Chrome devices only (memory-capped and optional).',
+                    'HAMBAK Android Runtime Kit (Termux + ARM64 llama.cpp + hambak_android_node.py): runs your own .gguf models locally on-device with zero OpenAI/Gemini/laptop dependency, plus offline chat at http://127.0.0.1:8090.',
+                    'Native Kotlin + CMake + llama.cpp JNI scaffold (android-ai-runtime/) for compiling a standalone APK in Android Studio or CI.',
+                    'Browser WebLLM (WebGPU) on compatible Chrome devices only (runs pre-converted MLC models, not raw .gguf).',
                 ],
-                'storage_note' => 'Android scoped storage restricts arbitrary background disk access; keep models inside Termux home or approved app storage.',
+                'ram_sizing_note' => 'Always size GGUF models using PHYSICAL RAM only — extended/virtual RAM (e.g. RAM Plus, MemFusion, Memory Extension, DRE) is flash swap and too slow for model weights. Compatible ARM64 devices auto-select tiers: 3–4 GB (135M–1B), 6 GB (1B–3B), 8 GB (1.5B–3B, 4B tight), 12+ GB (3B–7B/8B).',
+                'storage_note' => 'Keep models inside Termux home (~/hambak-ai/models/) or app-scoped storage. Set Android battery optimization to Unrestricted for Termux.',
             ],
             'checked_at_utc' => gmdate('c'),
         ]);
@@ -2050,6 +2054,60 @@ class PrivateAiStudioController
         exit;
     }
 
+    public function downloadAndroidKit(Request $request): void
+    {
+        $this->requireSuperAdmin($request);
+        if (!class_exists(ZipArchive::class)) {
+            Response::error('PHP ZipArchive extension is required to bundle the Android AI Runtime kit.', 500);
+        }
+        $candidates = [
+            dirname(__DIR__, 2) . '/tools/hambak-android-ai-node',
+            dirname(__DIR__) . '/tools/hambak-android-ai-node',
+            dirname(__DIR__, 2) . '/public/downloads/hambak-android-ai-node',
+        ];
+        $kitDir = null;
+        foreach ($candidates as $cand) {
+            if (is_dir($cand) && is_file($cand . '/hambak_android_node.py')) {
+                $kitDir = $cand;
+                break;
+            }
+        }
+        if ($kitDir === null) {
+            Response::error('Android AI Runtime Kit files are not yet deployed on the server.', 404);
+        }
+        $tmpZip = tempnam(sys_get_temp_dir(), 'hbk_androidkit_');
+        if ($tmpZip === false) {
+            Response::error('Unable to create temporary ZIP buffer.', 500);
+        }
+        $zip = new ZipArchive();
+        if ($zip->open($tmpZip, ZipArchive::OVERWRITE | ZipArchive::CREATE) !== true) {
+            @unlink($tmpZip);
+            Response::error('Unable to initialize ZIP archive.', 500);
+        }
+        $allowedFiles = [
+            'hambak_android_node.py',
+            'install_android_termux.sh',
+            'start_hambak_android.sh',
+            'config.android.example.json',
+            'README_ANDROID_TERMUX.md',
+        ];
+        foreach ($allowedFiles as $fname) {
+            $path = $kitDir . '/' . $fname;
+            if (is_file($path)) {
+                $zip->addFile($path, 'hambak-android-ai-node/' . $fname);
+            }
+        }
+        $zip->close();
+
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="hambak-android-ai-node.zip"');
+        header('Content-Length: ' . (string)filesize($tmpZip));
+        header('Cache-Control: no-store');
+        readfile($tmpZip);
+        @unlink($tmpZip);
+        exit;
+    }
+
     // =========================================================================
     // Model Library Audit, Local Streaming Download, Integrity Verify & Helpers
     // =========================================================================
@@ -2166,14 +2224,8 @@ class PrivateAiStudioController
         }
 
         $length = ($end - $start) + 1;
-        $fh = @fopen($filePath, 'rb');
-        if ($fh === false) {
-            Response::error('Unable to open model file for reading.', 500, null, 'MODEL_FILE_UNREADABLE');
-        }
-        if ($start > 0 && @fseek($fh, $start) !== 0) {
-            fclose($fh);
-            Response::error('Unable to seek to requested byte range.', 500);
-        }
+        $isHead = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'HEAD';
+        $recommendedChunkBytes = 16 * 1024 * 1024; // 16 MiB — stays safely below LiteSpeed's ~500 MiB dynamic response cap
 
         http_response_code($isPartial ? 206 : 200);
         header('Content-Type: application/octet-stream');
@@ -2186,14 +2238,29 @@ class PrivateAiStudioController
         header('X-Content-Type-Options: nosniff');
         header('X-Model-Filename: ' . $downloadName);
         header('X-Model-Size-Bytes: ' . (string)$fileSize);
+        header('X-Max-Chunk-Bytes: ' . (string)$recommendedChunkBytes);
         if ($sha !== '') {
             header('X-Checksum-SHA256: ' . $sha);
         }
-        header('Access-Control-Expose-Headers: Content-Disposition, Content-Length, Content-Range, Accept-Ranges, X-Checksum-SHA256, X-Model-Filename, X-Model-Size-Bytes');
+        header('Access-Control-Expose-Headers: Content-Disposition, Content-Length, Content-Range, Accept-Ranges, X-Checksum-SHA256, X-Model-Filename, X-Model-Size-Bytes, X-Max-Chunk-Bytes');
         header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
         header('Pragma: no-cache');
+        header('X-LiteSpeed-Cache-Control: no-cache');
+        header('X-Accel-Buffering: no');
         if (function_exists('apache_setenv')) {
             @apache_setenv('no-gzip', '1');
+        }
+        if ($isHead) {
+            exit;
+        }
+
+        $fh = @fopen($filePath, 'rb');
+        if ($fh === false) {
+            Response::error('Unable to open model file for reading.', 500, null, 'MODEL_FILE_UNREADABLE');
+        }
+        if ($start > 0 && @fseek($fh, $start) !== 0) {
+            fclose($fh);
+            Response::error('Unable to seek to requested byte range.', 500);
         }
 
         $remaining = $length;
@@ -2230,12 +2297,16 @@ class PrivateAiStudioController
         if (empty($resolved['ok'])) {
             Response::error((string)($resolved['error'] ?? 'Model file is missing on server disk.'), 404, null, 'MODEL_FILE_MISSING');
         }
-        PrivateAiStudioService::audit($this->db, (string)$user['id'], 'model_file_downloaded', 'model', $id, null, [
-            'name' => $model['name'] ?? null,
-            'storage_key' => $model['storage_key'] ?? null,
-            'size_bytes' => $resolved['size_bytes'],
-            'range' => (string)($_SERVER['HTTP_RANGE'] ?? ''),
-        ], $request);
+        $rangeHeader = trim((string)($_SERVER['HTTP_RANGE'] ?? ''));
+        $isInitialChunk = ($rangeHeader === '' || preg_match('/^bytes=0-/i', $rangeHeader) === 1);
+        if ($isInitialChunk) {
+            PrivateAiStudioService::audit($this->db, (string)$user['id'], 'model_file_downloaded', 'model', $id, null, [
+                'name' => $model['name'] ?? null,
+                'storage_key' => $model['storage_key'] ?? null,
+                'size_bytes' => $resolved['size_bytes'],
+                'range' => $rangeHeader,
+            ], $request);
+        }
         self::streamModelFileResponse($this->db, $model);
     }
 
@@ -2664,6 +2735,7 @@ class PrivateAiStudioController
             $m['in_use_reasons'] = array_values(array_unique($inUseReasons));
             $m['node_locations'] = $nodeLocations;
             $m['windows_node_dir'] = 'hambak-private-ai-node\\models\\';
+            $m['android_node_dir'] = '~/hambak-ai/models/';
             $m['node_download_endpoint'] = '/api/node/v1/models/' . rawurlencode($mid) . '/download';
             $out[] = $m;
         }

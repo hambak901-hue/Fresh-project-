@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   Copy,
   Cpu,
+  Download,
   HardDrive,
   Laptop,
   Loader2,
@@ -72,9 +73,9 @@ const DEVICE_SLOTS: SlotSpec[] = [
   },
   {
     deviceClass: 'android_local',
-    title: 'Optional Android On-Device',
-    subtitle: 'Advanced Termux + llama.cpp ARM64 node (not required — Android uses the server by default).',
-    defaultName: 'Android Local Device (Termux)',
+    title: 'Android Local AI Device',
+    subtitle: 'Independent ARM64 phone running llama.cpp — works even when both laptops are switched off.',
+    defaultName: 'Android Local AI (Termux)',
     defaultMode: 'local_runtime',
     icon: Smartphone,
   },
@@ -109,6 +110,19 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
     token: string;
   } | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
+  const [downloadingAndroidKit, setDownloadingAndroidKit] = useState(false);
+
+  const handleDownloadAndroidKit = async () => {
+    setDownloadingAndroidKit(true);
+    setError(null);
+    try {
+      await privateAiStudioApi.downloadAndroidKit();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to download Android AI Runtime Kit.');
+    } finally {
+      setDownloadingAndroidKit(false);
+    }
+  };
 
   const loadDevices = useCallback(async (isManual = false) => {
     if (isManual) setRefreshing(true);
@@ -518,11 +532,22 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
 
           {data?.android_runtime_assessment && (
             <div className="rounded-2xl bg-[#1E1F20] border border-white/[0.08] p-4 sm:p-5 space-y-3">
-              <div className="flex items-center gap-2">
-                <Smartphone className="w-4 h-4 text-[#C4C7C5]" />
-                <h3 className="text-[14.5px] font-semibold text-white">
-                  Android Phone Access &amp; Optional On-Device AI
-                </h3>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <Smartphone className="w-4 h-4 text-[#C4C7C5]" />
+                  <h3 className="text-[14.5px] font-semibold text-white">
+                    Android On-Device AI Runtime
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDownloadAndroidKit}
+                  disabled={downloadingAndroidKit}
+                  className="h-8 px-3 rounded-lg bg-[#2F6FED] hover:bg-[#3B7BFA] text-white text-[11.5px] font-medium inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{downloadingAndroidKit ? 'Downloading…' : 'Download Android Kit (.zip)'}</span>
+                </button>
               </div>
               <div className="rounded-xl bg-[#131314] border border-white/[0.06] p-3 space-y-1.5 text-[12px]">
                 <p className="text-[#E3E3E3]">
@@ -530,12 +555,17 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
                   {data.android_runtime_assessment.recommended_mobile_mode}
                 </p>
                 <p className="text-amber-200/90 text-[11.5px]">
-                  Windows Node Kit (<code className="font-mono">setup_windows.ps1</code> / <code className="font-mono">.bat</code>) is NOT compatible with Android.
+                  Windows Node Kit (<code className="font-mono">setup_windows.ps1</code> / <code className="font-mono">.bat</code>) is NOT compatible with Android — use the dedicated Termux ARM64 kit above.
                 </p>
+                {data.android_runtime_assessment.ram_sizing_note && (
+                  <p className="text-[#C4C7C5] text-[11.5px]">
+                    {data.android_runtime_assessment.ram_sizing_note}
+                  </p>
+                )}
               </div>
               <div className="space-y-2">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-[#8E918F]">
-                  Optional on-device options
+                  Supported Android runtimes
                 </p>
                 <ul className="space-y-1.5 text-[12px] text-[#C4C7C5] list-disc pl-4">
                   {data.android_runtime_assessment.optional_local_options.map((opt) => (
@@ -639,6 +669,32 @@ const DeviceCardRow: React.FC<{
           </span>
         )}
       </div>
+
+      {device.device_class === 'android_local' && (
+        <div className="rounded-lg bg-[#1A1B1D] px-2.5 py-2 text-[11px] text-[#C4C7C5] space-y-1">
+          <p className="truncate">
+            <span className="text-[#7D8287]">Phone:</span>{' '}
+            {device.device_model || 'Android device'}
+            {device.android_version ? ` · Android ${device.android_version}` : ''}
+            {device.soc_model ? ` · ${device.soc_model}` : ''}
+            {device.abi ? ` (${device.abi})` : ''}
+          </p>
+          <p className="truncate">
+            <span className="text-[#7D8287]">Engine / ISA:</span>{' '}
+            {device.inference_engine || 'llama.cpp ARM64'}
+            {device.cpu_features?.length ? ` · ${device.cpu_features.join(', ')}` : ''}
+            {device.last_tok_per_sec ? ` · ${device.last_tok_per_sec} tok/s` : ''}
+          </p>
+          <p className="truncate">
+            <span className="text-[#7D8287]">Power / Swap:</span>{' '}
+            {device.battery_pct !== null && device.battery_pct !== undefined
+              ? `${device.battery_pct}%${device.charging ? ' charging' : ''}`
+              : 'Battery n/a'}
+            {device.thermal_c !== null && device.thermal_c !== undefined ? ` · ${device.thermal_c}°C` : ''}
+            {device.swap_total_gb ? ` · ${device.swap_total_gb.toFixed(1)} GB swap (ignored for sizing)` : ''}
+          </p>
+        </div>
+      )}
 
       {device.loaded_models.length > 0 && (
         <p className="text-[11px] font-mono text-[#9AA0A6] truncate">

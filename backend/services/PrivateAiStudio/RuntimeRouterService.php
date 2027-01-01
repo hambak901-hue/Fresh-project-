@@ -221,6 +221,24 @@ final class RuntimeRouterService
             'ram_free_gb' => isset($hw['ram_free_gb']) && is_numeric($hw['ram_free_gb']) ? round((float)$hw['ram_free_gb'], 2) : null,
             'disk_free_gb' => isset($hw['disk_free_gb']) && is_numeric($hw['disk_free_gb']) ? round((float)$hw['disk_free_gb'], 2) : null,
             'storage_total_gb' => isset($hw['storage_total_gb']) && is_numeric($hw['storage_total_gb']) ? round((float)$hw['storage_total_gb'], 2) : null,
+            'swap_total_gb' => isset($hw['swap_total_gb']) && is_numeric($hw['swap_total_gb']) ? round((float)$hw['swap_total_gb'], 2) : null,
+            'abi' => isset($hw['abi']) && $hw['abi'] !== '' ? (string)$hw['abi'] : null,
+            'device_model' => isset($hw['device_model']) && $hw['device_model'] !== '' ? (string)$hw['device_model'] : null,
+            'soc_model' => isset($hw['soc_model']) && $hw['soc_model'] !== '' ? (string)$hw['soc_model'] : null,
+            'android_version' => isset($hw['android_version']) && $hw['android_version'] !== '' ? (string)$hw['android_version'] : null,
+            'sdk_int' => isset($hw['sdk_int']) && is_numeric($hw['sdk_int']) ? (int)$hw['sdk_int'] : null,
+            'battery_pct' => isset($hw['battery_pct']) && is_numeric($hw['battery_pct']) ? (int)$hw['battery_pct'] : null,
+            'charging' => array_key_exists('charging', $hw) && $hw['charging'] !== null ? (bool)$hw['charging'] : null,
+            'thermal_c' => isset($hw['thermal_c']) && is_numeric($hw['thermal_c']) ? round((float)$hw['thermal_c'], 1) : null,
+            'thermal_status' => isset($hw['thermal_status']) && $hw['thermal_status'] !== '' ? (string)$hw['thermal_status'] : null,
+            'cpu_arch' => isset($hw['cpu_arch']) && $hw['cpu_arch'] !== '' ? (string)$hw['cpu_arch'] : null,
+            'form_factor' => isset($hw['form_factor']) && $hw['form_factor'] !== '' ? (string)$hw['form_factor'] : null,
+            'compatibility_status' => (isset($hw['compatibility']) && is_array($hw['compatibility']) && isset($hw['compatibility']['status'])) ? (string)$hw['compatibility']['status'] : null,
+            'inference_engine' => isset($hw['inference_engine']) && $hw['inference_engine'] !== '' ? (string)$hw['inference_engine'] : null,
+            'recommended_tier' => isset($hw['recommended_tier']) && $hw['recommended_tier'] !== '' ? (string)$hw['recommended_tier'] : null,
+            'recommended_models' => isset($hw['recommended_models']) && $hw['recommended_models'] !== '' ? (string)$hw['recommended_models'] : null,
+            'last_tok_per_sec' => isset($hw['last_tok_per_sec']) && is_numeric($hw['last_tok_per_sec']) ? round((float)$hw['last_tok_per_sec'], 2) : null,
+            'wake_lock_active' => array_key_exists('wake_lock_active', $hw) ? (bool)$hw['wake_lock_active'] : null,
             'gpu_name' => isset($hw['gpu_name']) && $hw['gpu_name'] !== '' ? (string)$hw['gpu_name'] : null,
             'gpu_vram_total_gb' => isset($hw['gpu_vram_total_gb']) && is_numeric($hw['gpu_vram_total_gb']) ? round((float)$hw['gpu_vram_total_gb'], 2) : null,
             'gpu_vram_free_gb' => isset($hw['gpu_vram_free_gb']) && is_numeric($hw['gpu_vram_free_gb']) ? round((float)$hw['gpu_vram_free_gb'], 2) : null,
@@ -453,7 +471,7 @@ final class RuntimeRouterService
                 'requested_node_status' => $preferredEnriched['status'] ?? null,
                 'explanation' => $fallbackUsed
                     ? $fallbackReason
-                    : "Auto-selected '{$best['enriched']['name']}' ({implode(', ', $best['reasons'])}).",
+                    : "Auto-selected '{$best['enriched']['name']}' (" . implode(', ', $best['reasons']) . ').',
                 'alternatives' => array_values(array_map(static fn(array $c): array => $c['enriched'], array_slice($scored, 1))),
             ];
         }
