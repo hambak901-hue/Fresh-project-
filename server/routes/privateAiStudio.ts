@@ -943,6 +943,88 @@ privateAiStudioRouter.post('/runtime/nodes/register', (req, res) => {
   });
 });
 
+privateAiStudioRouter.post('/runtime/nodes/:id/rotate-key', (req, res) => {
+  const user = (req as any).studioUser;
+  const state = loadState();
+  const node = state.nodes.find((n) => n.id === req.params.id);
+  if (!node) return res.status(404).json({ success: false, error: 'Node not found.' });
+  if (node.status === 'revoked') {
+    return res.status(422).json({
+      success: false,
+      error: 'Cannot rotate the API key of a revoked runtime node. Register a new node instead.',
+    });
+  }
+  const rawCredential = `hbk_node_${crypto.randomBytes(18).toString('hex')}`;
+  node.credential_hash = crypto.createHash('sha256').update(rawCredential).digest('hex');
+  node.credential_hint = `${rawCredential.slice(0, 12)}…`;
+  appendAudit(state, user.id, 'runtime_node_credential_rotated', 'runtime_node', node.id, {
+    name: node.name,
+    credential_hint: node.credential_hint,
+  });
+  saveState(state);
+  return res.json({
+    success: true,
+    node: sanitizeNode(node),
+    one_time_credential: rawCredential,
+  });
+});
+
+privateAiStudioRouter.post('/runtime/nodes/:id/command', (req, res) => {
+  const user = (req as any).studioUser;
+  const state = loadState();
+  const node = state.nodes.find((n) => n.id === req.params.id);
+  if (!node) return res.status(404).json({ success: false, error: 'Node not found.' });
+  if (node.status === 'revoked') {
+    return res.status(422).json({ success: false, error: 'Cannot send commands to a revoked runtime node.' });
+  }
+  const command = String(req.body?.command || '').trim().toLowerCase();
+  const allowed = ['load_model', 'unload_model', 'stop_runtime', 'verify_model', 'delete_model', 'download_model'];
+  if (!allowed.includes(command)) {
+    return res.status(422).json({ success: false, error: `Unsupported command. Allowed: ${allowed.join(', ')}` });
+  }
+  const filename = req.body?.filename ? path.basename(String(req.body.filename).replace(/\\/g, '/').trim()) : '';
+  const modelId = req.body?.model_id ? String(req.body.model_id).trim() : '';
+  const confirm = Boolean(req.body?.confirm);
+  if (['load_model', 'verify_model', 'delete_model'].includes(command) && !filename) {
+    return res.status(422).json({ success: false, error: `Command '${command}' requires a valid model filename.` });
+  }
+  if (command === 'delete_model' && !confirm) {
+    return res.status(422).json({ success: false, error: 'delete_model requires explicit confirm=true.' });
+  }
+  if (command === 'download_model' && !modelId) {
+    return res.status(422).json({ success: false, error: 'download_model requires a HAMBAK Library model_id.' });
+  }
+  const options: Record<string, unknown> = { kind: 'node_command', command };
+  if (filename) options.filename = filename;
+  if (modelId) options.model_id = modelId;
+  if (command === 'delete_model') options.confirm = true;
+  if (Number.isFinite(Number(req.body?.ctx_size))) {
+    options.ctx_size = Math.max(512, Math.min(8192, Math.round(Number(req.body.ctx_size))));
+  }
+  const now = new Date().toISOString();
+  const job: any = {
+    id: `job_${crypto.randomBytes(8).toString('hex')}`,
+    request_source: 'workspace_tool',
+    node_id: node.id,
+    model_id: modelId || null,
+    model_name: `cmd:${command}`,
+    runtime_type: 'llama_cpp_pull',
+    messages: [],
+    options,
+    status: 'queued',
+    prompt_tokens: 0,
+    completion_tokens: 0,
+    total_tokens: 0,
+    latency_ms: 0,
+    created_at: now,
+  };
+  state.inference_jobs = state.inference_jobs || [];
+  state.inference_jobs.unshift(job);
+  appendAudit(state, user.id, 'runtime_node_command_queued', 'runtime_node', node.id, { command, job_id: job.id, filename: filename || null, model_id: modelId || null });
+  saveState(state);
+  return res.json({ success: true, job, command, node_id: node.id, message: `Command '${command}' queued for device '${node.name}'.` });
+});
+
 privateAiStudioRouter.post('/runtime/nodes/:id/revoke', (req, res) => {
   const user = (req as any).studioUser;
   const state = loadState();
@@ -2275,7 +2357,7 @@ privateAiStudioRouter.get('/runtime/hardware-check', (req, res) => {
 
 const RUNTIME_BINARIES_ROOT = path.resolve(PROJECT_ROOT, 'public', 'downloads', 'runtimes');
 const ANDROID_KIT_DIR = path.resolve(PROJECT_ROOT, 'tools', 'hambak-android-ai-node');
-const ANDROID_KIT_ZIP = path.resolve(PROJECT_ROOT, 'public', 'downloads', 'hambak-android-ai-node-v1.2.0.zip');
+const ANDROID_KIT_ZIP = path.resolve(PROJECT_ROOT, 'public', 'downloads', 'hambak-android-ai-node-v1.2.1.zip');
 const NODE_ONLINE_TTL_SEC = 180;
 
 const DEVICE_CLASS_LABELS: Record<string, string> = {
@@ -2512,6 +2594,17 @@ function enrichPreviewNode(node: StudioNode) {
     recommended_models: (hw.recommended_models || null) as string | null,
     last_tok_per_sec: numOrNull(hw.last_tok_per_sec),
     wake_lock_active: typeof hw.wake_lock_active === 'boolean' ? hw.wake_lock_active : null,
+    runtime_phase: (hw.runtime_phase || null) as string | null,
+    llama_running: typeof hw.llama_running === 'boolean' ? hw.llama_running : null,
+    standby_ready: typeof hw.standby_ready === 'boolean' ? hw.standby_ready : freshlyOnline && loadedModels.length === 0,
+    active_model: (hw.active_model || null) as string | null,
+    last_error: typeof hw.last_error === 'string' ? hw.last_error.replace(/hbk_node_[A-Za-z0-9_-]+/g, 'hbk_node_[REDACTED]') : null,
+    last_exit_code: numOrNull(hw.last_exit_code),
+    last_exit_reason: typeof hw.last_exit_reason === 'string' ? hw.last_exit_reason.replace(/hbk_node_[A-Za-z0-9_-]+/g, 'hbk_node_[REDACTED]') : null,
+    last_stderr_tail: typeof hw.last_stderr_tail === 'string' ? hw.last_stderr_tail.replace(/hbk_node_[A-Za-z0-9_-]+/g, 'hbk_node_[REDACTED]') : null,
+    restart_count: numOrNull(hw.restart_count),
+    auto_restart_allowed: typeof hw.auto_restart_allowed === 'boolean' ? hw.auto_restart_allowed : null,
+    user_stopped: typeof hw.user_stopped === 'boolean' ? hw.user_stopped : null,
     gpu_name: (hw.gpu_name || null) as string | null,
     gpu_vram_total_gb: numOrNull(hw.gpu_vram_total_gb),
     gpu_vram_free_gb: numOrNull(hw.gpu_vram_free_gb),
@@ -2699,14 +2792,14 @@ privateAiStudioRouter.get('/devices', (_req, res) => {
     android_runtime_assessment: {
       windows_kit_supported_on_android: false,
       android_kit_available: fs.existsSync(ANDROID_KIT_ZIP) || fs.existsSync(ANDROID_KIT_DIR),
-      android_kit_version: '1.2.0',
+      android_kit_version: '1.2.2',
       android_kit_endpoint: '/api/admin/ai/android-kit/download',
       runtime_binaries_endpoint: '/api/admin/ai/runtime/binaries',
       recommended_mobile_mode:
-        'Dedicated HAMBAK Android Runtime v1.2.0 (Termux + ARM64 llama.cpp) for independent on-device AI, or Always-On HAMBAK Server when available.',
+        'Dedicated HAMBAK Android Runtime v1.2.2 (Termux + standalone ARM64 llama.cpp, bin/ + lib/ layout) controlled directly inside Private AI Studio, or Always-On HAMBAK Server when available.',
       optional_local_options: [
-        'HAMBAK Android Runtime Kit v1.2.0 (Termux + ARM64 llama.cpp + hambak_android_node.py): auto-detects $HOME/hambak-build/build-android/bin/llama-server, supports resumable HTTP Range downloads, thermal/battery safeguards, and offline chat at http://127.0.0.1:8090.',
-        'Native Kotlin + CMake + llama.cpp JNI project (android-ai-runtime/) ready for Android Studio / CI APK compilation (preserves existing android-app/ wrapper APK and signing keys).',
+        'HAMBAK Android Runtime Complete Bundle v1.2.2 (76.2 MB): bin/llama-server (7,192 B ELF64 ARM64 launcher) + lib/ (6 core .so libs & 7 ARM64 CPU backends = 292.63 MB) + remote Studio model Load/Unload/Download/Verify/Delete, crash diagnostics with no restart loops, secret redaction, and 127.0.0.1:8090 local diagnostics/offline mode.',
+        'Native Kotlin + CMake + llama.cpp JNI project (android-ai-runtime/) is currently a scaffold only — requires Android Studio / JDK 17 / NDK r26+ for APK compilation.',
         'Browser WebLLM (WebGPU) on compatible Chrome devices only (runs pre-converted MLC models, not raw .gguf).',
       ],
       ram_sizing_note:
@@ -2749,9 +2842,9 @@ privateAiStudioRouter.get('/android-kit/download', (req, res) => {
     });
   }
   const sha = fileSha256Hex(ANDROID_KIT_ZIP);
-  return streamFileWithRange(req, res, ANDROID_KIT_ZIP, 'hambak-android-ai-node-v1.2.0.zip', 'application/zip', {
+  return streamFileWithRange(req, res, ANDROID_KIT_ZIP, 'hambak-android-ai-node-v1.2.2.zip', 'application/zip', {
     'X-Hambak-SHA256': sha,
-    'X-Hambak-Kit-Version': '1.2.0',
+    'X-Hambak-Kit-Version': '1.2.2',
   });
 });
 
@@ -2829,6 +2922,28 @@ nodeQueueRouter.post('/heartbeat', (req, res) => {
     const existingHw = (node.hardware_json || {}) as Record<string, unknown>;
     node.hardware_json = { ...existingHw, ...req.body.hardware };
   }
+  if (Array.isArray(req.body?.local_models)) {
+    const existingHw = (node.hardware_json || {}) as Record<string, unknown>;
+    node.hardware_json = { ...existingHw, available_models: req.body.local_models };
+  }
+  if (req.body?.runtime_phase !== undefined || req.body?.llama_running !== undefined || req.body?.last_error !== undefined || req.body?.last_exit_code !== undefined || req.body?.last_exit_reason !== undefined || req.body?.last_stderr_tail !== undefined || req.body?.active_model !== undefined || req.body?.standby_ready !== undefined) {
+    const existingHw = (node.hardware_json || {}) as Record<string, unknown>;
+    const redact = (v: unknown) => (typeof v === 'string' ? v.replace(/hbk_node_[A-Za-z0-9_-]+/g, 'hbk_node_[REDACTED]') : v);
+    node.hardware_json = {
+      ...existingHw,
+      runtime_phase: req.body.runtime_phase ?? existingHw.runtime_phase,
+      llama_running: req.body.llama_running ?? existingHw.llama_running,
+      standby_ready: req.body.standby_ready ?? existingHw.standby_ready,
+      active_model: req.body.active_model ?? existingHw.active_model,
+      last_error: redact(req.body.last_error ?? existingHw.last_error),
+      last_exit_code: req.body.last_exit_code ?? existingHw.last_exit_code,
+      last_exit_reason: redact(req.body.last_exit_reason ?? existingHw.last_exit_reason),
+      last_stderr_tail: redact(req.body.last_stderr_tail ?? existingHw.last_stderr_tail),
+      restart_count: req.body.restart_count ?? existingHw.restart_count,
+      auto_restart_allowed: req.body.auto_restart_allowed ?? existingHw.auto_restart_allowed,
+      user_stopped: req.body.user_stopped ?? existingHw.user_stopped,
+    };
+  }
   if (Array.isArray(req.body?.loaded_models)) {
     node.loaded_models_json = req.body.loaded_models;
   }
@@ -2841,16 +2956,24 @@ nodeQueueRouter.post('/heartbeat', (req, res) => {
 
 nodeQueueRouter.post('/jobs/claim', (req, res) => {
   const nodeId = String((req as any).nodeId);
+  const commandsOnly = Boolean(req.body?.commands_only);
   const state = loadState();
   state.inference_jobs = state.inference_jobs || [];
-  const job = state.inference_jobs.find((j) => j.status === 'queued' && (!j.node_id || j.node_id === nodeId));
+  const job = state.inference_jobs.find((j: any) => {
+    if (j.status !== 'queued') return false;
+    const isCmd = j?.options?.kind === 'node_command';
+    if (commandsOnly) {
+      return isCmd && j.node_id === nodeId;
+    }
+    return j.node_id === nodeId || (!j.node_id && !isCmd);
+  });
   if (!job) {
-    return res.json({ success: true, job: null });
+    return res.json({ success: true, job: null, commands_only: commandsOnly });
   }
   job.status = 'claimed';
   job.node_id = nodeId;
   saveState(state);
-  return res.json({ success: true, job });
+  return res.json({ success: true, job, commands_only: commandsOnly });
 });
 
 nodeQueueRouter.post('/jobs/:id/chunk', (req, res) => {

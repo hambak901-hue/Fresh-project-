@@ -309,13 +309,13 @@ class PrivateAiStudioController
             'android_runtime_assessment' => [
                 'windows_kit_supported_on_android' => false,
                 'android_kit_available' => true,
-                'android_kit_version' => '1.2.0',
+                'android_kit_version' => '1.2.2',
                 'android_kit_endpoint' => '/api/admin/ai/android-kit/download',
                 'runtime_binaries_endpoint' => '/api/admin/ai/runtime/binaries',
-                'recommended_mobile_mode' => 'Dedicated HAMBAK Android Runtime v1.2.0 (Termux + ARM64 llama.cpp) for independent on-device AI, or Always-On HAMBAK Server when available.',
+                'recommended_mobile_mode' => 'Dedicated HAMBAK Android Runtime v1.2.2 (Termux + standalone ARM64 llama.cpp, bin/ + lib/ layout) controlled directly inside Private AI Studio, or Always-On HAMBAK Server when available.',
                 'optional_local_options' => [
-                    'HAMBAK Android Runtime Kit v1.2.0 (Termux + ARM64 llama.cpp + hambak_android_node.py): auto-detects $HOME/hambak-build/build-android/bin/llama-server, supports resumable HTTP Range downloads, thermal/battery safeguards, and offline chat at http://127.0.0.1:8090.',
-                    'Native Kotlin + CMake + llama.cpp JNI project (android-ai-runtime/) ready for Android Studio / CI APK compilation (preserves existing android-app/ wrapper APK and signing keys).',
+                    'HAMBAK Android Runtime Complete Bundle v1.2.2 (76.2 MB): bin/llama-server (7,192 B ELF64 ARM64 launcher) + lib/ (6 core .so libs & 7 ARM64 CPU backends = 292.63 MB) + remote Studio model Load/Unload/Download/Verify/Delete, crash diagnostics without restart loops, secret redaction, and 127.0.0.1:8090 local diagnostics/offline mode.',
+                    'Native Kotlin + CMake + llama.cpp JNI project (android-ai-runtime/) is currently a scaffold only — requires Android Studio / JDK 17 / NDK r26+ for APK compilation.',
                     'Browser WebLLM (WebGPU) on compatible Chrome devices only (runs pre-converted MLC models, not raw .gguf).',
                 ],
                 'ram_sizing_note' => 'Always size GGUF models using PHYSICAL RAM only — extended/virtual RAM (e.g. RAM Plus, MemFusion, Memory Extension, DRE) is flash swap and too slow for model weights.',
@@ -462,6 +462,110 @@ class PrivateAiStudioController
         $this->db->execute('UPDATE ai_runtime_nodes SET outbound_bearer_encrypted = :ob WHERE id = :id', ['ob' => $enc, 'id' => $id]);
         PrivateAiStudioService::audit($this->db, (string)$user['id'], $clear ? 'runtime_node_bearer_cleared' : 'runtime_node_bearer_updated', 'runtime_node', $id, null, ['has_outbound_bearer' => $enc !== null], $request);
         Response::success(['id' => $id, 'has_outbound_bearer' => $enc !== null], $clear ? 'Node bearer token cleared.' : 'Node bearer token encrypted and saved.');
+    }
+
+    public function rotateNodeCredential(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $existing = $this->db->fetchOne('SELECT id, name, status FROM ai_runtime_nodes WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$existing) {
+            Response::notFound('Runtime node not found.');
+        }
+        if (($existing['status'] ?? '') === 'revoked') {
+            Response::error('Cannot rotate the API key of a revoked runtime node. Register a new node instead.', 422, null, 'NODE_REVOKED');
+        }
+        $rawToken = 'hbk_node_' . bin2hex(random_bytes(18));
+        $hint = substr($rawToken, 0, 12) . '…';
+        $this->db->execute(
+            'UPDATE ai_runtime_nodes SET credential_hash = :ch, credential_hint = :hint WHERE id = :id',
+            ['ch' => hash('sha256', $rawToken), 'hint' => $hint, 'id' => $id]
+        );
+        PrivateAiStudioService::audit(
+            $this->db,
+            (string)$user['id'],
+            'runtime_node_credential_rotated',
+            'runtime_node',
+            $id,
+            null,
+            ['credential_hint' => $hint],
+            $request
+        );
+        $node = $this->db->fetchOne(
+            'SELECT id, name, mode, endpoint_url, credential_hint, (outbound_bearer_encrypted IS NOT NULL AND outbound_bearer_encrypted <> "") AS has_outbound_bearer, runtime_type, runtime_version, hardware_json, loaded_models_json, queue_depth, is_external_api, status, last_heartbeat_at, revoked_at, created_at FROM ai_runtime_nodes WHERE id = :id',
+            ['id' => $id]
+        );
+        Response::success(
+            [
+                'node' => $node ? array_merge($node, RuntimeRouterService::enrichNode($node)) : $node,
+                'one_time_credential' => $rawToken,
+            ],
+            'New node API key generated. Copy and store it now; it will not be shown again.'
+        );
+    }
+
+    public function sendNodeCommand(Request $request, array $params = []): void
+    {
+        $user = $this->requireSuperAdmin($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $existing = $this->db->fetchOne('SELECT id, name, status, runtime_type, last_heartbeat_at FROM ai_runtime_nodes WHERE id = :id LIMIT 1', ['id' => $id]);
+        if (!$existing) {
+            Response::notFound('Runtime node not found.');
+        }
+        if (($existing['status'] ?? '') === 'revoked') {
+            Response::error('Cannot send commands to a revoked runtime node.', 422, null, 'NODE_REVOKED');
+        }
+        $body = $request->getBody() ?: [];
+        $command = strtolower(trim((string)($body['command'] ?? '')));
+        $allowed = ['load_model', 'unload_model', 'stop_runtime', 'verify_model', 'delete_model', 'download_model'];
+        if (!in_array($command, $allowed, true)) {
+            Response::error('Unsupported node command. Allowed: ' . implode(', ', $allowed), 422, null, 'INVALID_COMMAND');
+        }
+        $filename = isset($body['filename']) ? basename(str_replace('\\', '/', trim((string)$body['filename']))) : '';
+        $modelId = isset($body['model_id']) ? trim((string)$body['model_id']) : '';
+        $confirm = !empty($body['confirm']);
+
+        if (in_array($command, ['load_model', 'verify_model', 'delete_model'], true) && $filename === '') {
+            Response::error("Command '{$command}' requires a valid model filename.", 422);
+        }
+        if ($command === 'delete_model' && !$confirm) {
+            Response::error('delete_model requires explicit confirm=true.', 422, null, 'CONFIRM_REQUIRED');
+        }
+        if ($command === 'download_model' && $modelId === '') {
+            Response::error('download_model requires a HAMBAK Library model_id.', 422);
+        }
+
+        $args = [];
+        if ($filename !== '') {
+            $args['filename'] = mb_substr($filename, 0, 180);
+        }
+        if ($modelId !== '') {
+            $args['model_id'] = mb_substr($modelId, 0, 64);
+        }
+        if ($command === 'delete_model') {
+            $args['confirm'] = true;
+        }
+        if (isset($body['ctx_size']) && is_numeric($body['ctx_size'])) {
+            $args['ctx_size'] = max(512, min(8192, (int)$body['ctx_size']));
+        }
+
+        $job = NodePullQueueService::enqueueNodeCommand($this->db, $id, $command, $args, (string)$user['id']);
+        PrivateAiStudioService::audit(
+            $this->db,
+            (string)$user['id'],
+            'runtime_node_command_queued',
+            'runtime_node',
+            $id,
+            null,
+            ['command' => $command, 'job_id' => $job['id'] ?? null, 'filename' => $filename ?: null, 'model_id' => $modelId ?: null],
+            $request
+        );
+        Response::success(
+            ['job' => $job, 'command' => $command, 'node_id' => $id],
+            NodePullQueueService::isNodeFreshlyOnline($existing)
+                ? "Command '{$command}' queued for device '{$existing['name']}'."
+                : "Command '{$command}' queued — device is currently offline and will pick it up when reconnected."
+        );
     }
 
     public function runtimeHealth(Request $request): void
@@ -2111,6 +2215,7 @@ class PrivateAiStudioController
             'uninstall_android.sh',
             'package_prebuilt_android.sh',
             'config.android.example.json',
+            'runtime_checksums.json',
             'runtime_manifest.json',
             'README_ANDROID_TERMUX.md',
             'UPGRADE_AND_ROLLBACK.md',

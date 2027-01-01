@@ -21,7 +21,7 @@ function sha256File(filePath) {
 const runtimeManifestPath = path.join(root, 'public/downloads/runtimes/manifest.json');
 assert.ok(fs.existsSync(runtimeManifestPath), 'Missing public/downloads/runtimes/manifest.json');
 const runtimeManifest = JSON.parse(fs.readFileSync(runtimeManifestPath, 'utf8'));
-assert.equal(runtimeManifest.kit_version, '1.2.0');
+assert.equal(runtimeManifest.kit_version, '1.2.2');
 assert.ok(Array.isArray(runtimeManifest.artifacts) && runtimeManifest.artifacts.length >= 4);
 const universalArt = runtimeManifest.artifacts.find((a) => a.id === 'android-arm64-universal-b13870');
 assert.ok(universalArt, 'Missing official universal b13870 Android ARM64 artifact');
@@ -34,16 +34,16 @@ assert.equal(fs.statSync(binTarPath).size, universalArt.size_bytes, 'Runtime tar
 assert.equal(sha256File(binTarPath), universalArt.sha256, 'Runtime tarball SHA-256 mismatch');
 
 // 2. Validate lightweight kit ZIP + complete all-in-one runtime archive + SHA-256 + RELEASE_MANIFEST
-const zipPath = path.join(root, 'public/downloads/hambak-android-ai-node-v1.2.0.zip');
-const shaPath = path.join(root, 'public/downloads/hambak-android-ai-node-v1.2.0.zip.sha256');
-const fullPath = path.join(root, 'public/downloads/hambak-android-ai-runtime-complete-v1.2.0-arm64.tar.gz');
-const fullShaPath = path.join(root, 'public/downloads/hambak-android-ai-runtime-complete-v1.2.0-arm64.tar.gz.sha256');
-const relManifestPath = path.join(root, 'public/downloads/RELEASE_MANIFEST_v1.2.0.json');
+const zipPath = path.join(root, 'public/downloads/hambak-android-ai-node-v1.2.2.zip');
+const shaPath = path.join(root, 'public/downloads/hambak-android-ai-node-v1.2.2.zip.sha256');
+const fullPath = path.join(root, 'public/downloads/hambak-android-ai-runtime-complete-v1.2.2-arm64.tar.gz');
+const fullShaPath = path.join(root, 'public/downloads/hambak-android-ai-runtime-complete-v1.2.2-arm64.tar.gz.sha256');
+const relManifestPath = path.join(root, 'public/downloads/RELEASE_MANIFEST_v1.2.2.json');
 assert.ok(fs.existsSync(zipPath), 'Missing kit ZIP');
 assert.ok(fs.existsSync(shaPath), 'Missing kit SHA-256 file');
 assert.ok(fs.existsSync(fullPath), 'Missing complete all-in-one runtime archive');
 assert.ok(fs.existsSync(fullShaPath), 'Missing complete archive SHA-256 file');
-assert.ok(fs.existsSync(relManifestPath), 'Missing RELEASE_MANIFEST_v1.2.0.json');
+assert.ok(fs.existsSync(relManifestPath), 'Missing RELEASE_MANIFEST_v1.2.2.json');
 
 const actualZipSha = sha256File(zipPath);
 assert.ok(fs.readFileSync(shaPath, 'utf8').trim().startsWith(actualZipSha), 'ZIP SHA-256 mismatch');
@@ -53,7 +53,9 @@ assert.ok(fs.readFileSync(fullShaPath, 'utf8').trim().startsWith(actualFullSha),
 const relManifest = JSON.parse(fs.readFileSync(relManifestPath, 'utf8'));
 assert.equal(relManifest.archive.sha256, actualZipSha, 'ZIP SHA-256 mismatch against RELEASE_MANIFEST');
 assert.equal(relManifest.complete_bundle.sha256, actualFullSha, 'Complete archive SHA-256 mismatch against RELEASE_MANIFEST');
-assert.equal(relManifest.files.length, 11, 'Expected 11 files in v1.2.0 Android kit');
+assert.equal(relManifest.complete_bundle.bin_files_count, 2, 'Expected 2 files in bin/');
+assert.equal(relManifest.complete_bundle.lib_files_count, 13, 'Expected 13 .so files in lib/');
+assert.equal(relManifest.files.length, 12, 'Expected 12 files in v1.2.2 Android kit');
 assert.equal(relManifest.gguf_inference_physically_verified, false);
 
 // 3. Check ZIP contents via unzip -l
@@ -86,7 +88,7 @@ try {
   assert.equal(manifestRes.status, 200, 'Expected 200 from /api/node/v1/runtime/manifest');
   const manifestJson = await manifestRes.json();
   assert.equal(manifestJson.success, true);
-  assert.equal(manifestJson.kit_version, '1.2.0');
+  assert.equal(manifestJson.kit_version, '1.2.2');
   const liveUniv = manifestJson.artifacts.find((a) => a.id === 'android-arm64-universal-b13870');
   assert.ok(liveUniv?.available && liveUniv?.file_exists_on_disk, 'Official universal binary should report available=true');
 

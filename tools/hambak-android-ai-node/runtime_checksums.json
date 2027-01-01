@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "artifact_id": "android-arm64-universal-b13870",
+  "kit_version": "1.2.2",
+  "engine_version": "1.3.0-dev (build 13870)",
+  "source": "Official ggml-org/llama.cpp CI release b13870 (Android NDK r29, Clang 21.0.0, API 28+, Bionic only)",
+  "generated_at_utc": "2027-01-01T04:06:11Z",
+  "binary_kind": "dynamic_launcher",
+  "total_engine_bytes": 306839928,
+  "min_total_engine_bytes": 104857600,
+  "required_core_libs": [
+    "libggml-base.so",
+    "libggml.so",
+    "libllama-common.so",
+    "libllama-server-impl.so",
+    "libllama.so",
+    "libmtmd.so"
+  ],
+  "files": [
+    {
+      "name": "LICENSE",
+      "role": "license",
+      "install_dir": "bin",
+      "size_bytes": 1078,
+      "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+      "elf_arch": null
+    },
+    {
+      "name": "libggml-base.so",
+      "role": "core_lib",
+      "install_dir": "lib",
+      "size_bytes": 8764760,
+      "sha256": "d3995cfabec3af1066bc1cc5245a350f221ad2b948669045b7a5f2c1ae5627d8",
+      "elf_arch": "arm64"
+    },
+    {
+      "name": "libggml-cpu-android_armv8.0_1.so",
+      "role": "cpu_backend",
+      "install_dir": "lib",
+      "size_bytes": 5822792,
+      "sha256": "de4005a58231665f30b01b014cd0602d00f34009c441126eeab3e5e9c86252cc",
+      "elf_arch": "arm64"
+    },
+    {
+      "name": "libggml-cpu-android_armv8.2_1.so",
+      "role": "cpu_backend",
+      "install_dir": "lib",
+      "size_bytes": 6091512,
+      "sha256": "280b67139a6bd1ecef759be2f05486770debfa5ae3153a695da5d34c90081009",
+      "elf_arch": "arm64"
+    },
+    {
+      "name": "libggml-cpu-android_armv8.2_2.so",
+      "role": "cpu_backend",
+      "install_dir": "lib",
+      "size_bytes": 6076168,
+      "sha256": "bd21461a167dad9334e09a969ed96207afa0b2b858e41502424d23a14c244584",
+      "elf_arch": "arm64"
+    },
+    {
+      "name": "libggml-cpu-android_armv8.6_1.so",
+      "role": "cpu_backend",
+      "install_dir": "lib",
+      "size_bytes": 6186416,
+      "sha256": "29d758cd5bba3828072eedb3ce56be2364c1ee6226df704e222b99966262be00",
+      "elf_arch": "arm64"
+    },
+    {
+      "name": "libggml-cpu-android_armv9.0_1.so",
+      "role": "cpu_backend",
+      "install_dir": "lib",
+      "size_bytes": 6330648,
+      "sha256": "991dc7f78083d24c1ddf8ca53664bc768413a54e40204018f813f4466cb15f89",
+      "elf_arch": "arm64"
+    },
+    {
+      "name": "libggml-cpu-android_armv9.2_1.so",
+      "role": "cpu_backend",
+      "install_dir": "lib",
+      "size_bytes": 6330648,
+      "sha256": "e1a425bb34f606942c35e10dc69300449e8852e5e4b32fa9e738dc65918bd2ff",
+      "elf_arch": "arm64"
+    },
+    {
+      "name": "libggml-cpu-android_armv9.2_2.so",
+      "role": "cpu_backend",
+      "install_dir": "lib",
+      "size_bytes": 6330648,
+      "sha256": "55ef1dce019de9255986038918ee38e8badc9aca43a378f90cd548b336fa976a",
+      "elf_arch": "arm64"
+    },
+    {
+      "name": "libggml.so",
+      "role": "core_lib",
+      "install_dir": "lib",
+      "size_bytes": 4930384,
+      "sha256": "9e6e4fd01ee2d104df5acac5384ac9f9ac38a99138b38b228f64eccceb769b7b",
+      "elf_arch": "arm64"
+    },
+    {
+      "name": "libllama-common.so",
+      "role": "core_lib",
+      "install_dir": "lib",
+      "size_bytes": 96582952,
+      "sha256": "15dd7f392ac8303a129fef42b056c89755da6b91dcec6ca85a9a9149737d7ea0",
+      "elf_arch": "arm64"
+    },
+    {
+      "name": "libllama-server-impl.so",
+      "role": "core_lib",
+      "install_dir": "lib",
+      "size_bytes": 79064392,
+      "sha256": "f4a51997dad88ef201d693b70f9786b25efe5e70b87a9492ff837d58c146affc",
+      "elf_arch": "arm64"
+    },
+    {
+      "name": "libllama.so",
+      "role": "core_lib",
+      "install_dir": "lib",
+      "size_bytes": 49274680,
+      "sha256": "2f8bcfbd2c5bf2a27b3462a8cbab406a49146118bd9d32c9b4633defb06673cd",
+      "elf_arch": "arm64"
+    },
+    {
+      "name": "libmtmd.so",
+      "role": "core_lib",
+      "install_dir": "lib",
+      "size_bytes": 25046736,
+      "sha256": "f7d4b02983c907a1bf870f3d4a7d2fc8c29f787da2a92ca9dc22815d9b201977",
+      "elf_arch": "arm64"
+    },
+    {
+      "name": "llama-server",
+      "role": "executable",
+      "install_dir": "bin",
+      "size_bytes": 7192,
+      "sha256": "db82377125f69e87c06b402bba1af072e2a4c4cc9945946e4d6378cc213a84d7",
+      "elf_arch": "arm64"
+    }
+  ]
+}

@@ -662,9 +662,15 @@ export interface UnifiedDeviceModel {
   size_mb: number | null;
   architecture?: string | null;
   quantization?: string | null;
+  context_length?: number | null;
   is_mmproj?: boolean;
   standalone_llm?: boolean;
   lifecycle_state?: string | null;
+  sha256_verified?: boolean | null;
+  sha256?: string | null;
+  inference_verified?: boolean | null;
+  error_message?: string | null;
+  fit?: Record<string, unknown> | null;
 }
 
 export interface UnifiedDevice {
@@ -706,6 +712,17 @@ export interface UnifiedDevice {
   thermal_c?: number | null;
   thermal_status?: string | null;
   paused_reason?: string | null;
+  runtime_phase?: string | null;
+  llama_running?: boolean | null;
+  standby_ready?: boolean | null;
+  active_model?: string | null;
+  last_error?: string | null;
+  last_exit_code?: number | null;
+  last_exit_reason?: string | null;
+  last_stderr_tail?: string | null;
+  restart_count?: number | null;
+  auto_restart_allowed?: boolean | null;
+  user_stopped?: boolean | null;
   compatibility_status?: string | null;
   build_profile?: string | null;
   inference_engine?: string | null;

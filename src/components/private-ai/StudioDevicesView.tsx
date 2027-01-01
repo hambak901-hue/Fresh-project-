@@ -4,15 +4,17 @@
  * Always-On HAMBAK Server, HP Laptop, Toshiba Laptop, and Optional Android Local Device.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Check,
   CheckCircle2,
   Copy,
   Cpu,
   Download,
   HardDrive,
+  KeyRound,
   Laptop,
   Loader2,
   RefreshCw,
@@ -22,15 +24,18 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react';
+import { copyToClipboard } from '../../lib/copyToClipboard';
 import { privateAiStudioApi } from '../../lib/privateAiStudioApi';
 import type {
   DeviceClass,
   DevicesOverviewResponse,
+  StudioModel,
   StudioNode,
   UnifiedDevice,
 } from './types';
 
 interface StudioDevicesViewProps {
+  models?: StudioModel[];
   onRefreshStudio: () => Promise<void>;
   onJumpToModels: () => void;
 }
@@ -103,6 +108,7 @@ function fmtGb(val: number | null | undefined): string {
 }
 
 export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
+  models = [],
   onRefreshStudio,
   onJumpToModels,
 }) => {
@@ -110,15 +116,33 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busySlot, setBusySlot] = useState<string | null>(null);
+  const [rotatingId, setRotatingId] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [cmdBusyKey, setCmdBusyKey] = useState<string | null>(null);
   const [newTokenInfo, setNewTokenInfo] = useState<{
     name: string;
+    nodeId: string;
     deviceClass: DeviceClass;
     token: string;
+    rotated?: boolean;
   } | null>(null);
-  const [copiedToken, setCopiedToken] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copyWarning, setCopyWarning] = useState<string | null>(null);
   const [downloadingAndroidKit, setDownloadingAndroidKit] = useState(false);
+  const tokenBannerRef = useRef<HTMLDivElement | null>(null);
+
+  const ANDROID_VERSION = '1.2.2';
+  const ANDROID_FILENAME = 'hambak-android-ai-runtime-complete-v1.2.2-arm64.tar.gz';
+  const ANDROID_SIZE_LABEL = '76.2 MB · 79,883,589 bytes';
+  const ANDROID_SHA256 = 'eb348622a89b7b41f04f8ae32c4b9ae9063cbbd01b256a8aa91b8d24db6a5638';
+  const ANDROID_TERMUX_CMD = [
+    `tar -xzf ~/storage/downloads/${ANDROID_FILENAME} -C ~`,
+    'cd ~/hambak-android-ai-runtime && bash install_android_termux.sh',
+    'python3 ~/hambak-ai/hambak_android_node.py set-token',
+    'bash ~/hambak-ai/start.sh',
+  ].join('\n');
 
   const handleDownloadAndroidKit = async () => {
     setDownloadingAndroidKit(true);
@@ -168,16 +192,44 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
       });
       setNewTokenInfo({
         name: res.node.name,
+        nodeId: res.node.id,
         deviceClass: slot.deviceClass,
         token: res.one_time_credential,
+        rotated: false,
       });
-      setCopiedToken(false);
+      setCopiedKey(null);
+      setCopyWarning(null);
+      window.setTimeout(() => tokenBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
       await loadDevices(false);
       await onRefreshStudio();
     } catch (err: any) {
       setError(err?.message || 'Failed to register runtime node.');
     } finally {
       setBusySlot(null);
+    }
+  };
+
+  const handleRotateKey = async (device: UnifiedDevice) => {
+    setRotatingId(device.id);
+    setError(null);
+    try {
+      const res = await privateAiStudioApi.rotateNodeCredential(device.id);
+      setNewTokenInfo({
+        name: res.node.name,
+        nodeId: res.node.id,
+        deviceClass: device.device_class,
+        token: res.one_time_credential,
+        rotated: true,
+      });
+      setCopiedKey(null);
+      setCopyWarning(null);
+      window.setTimeout(() => tokenBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+      await loadDevices(false);
+      await onRefreshStudio();
+    } catch (err: any) {
+      setError(err?.message || 'Failed to rotate node API key.');
+    } finally {
+      setRotatingId(null);
     }
   };
 
@@ -195,15 +247,61 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
     }
   };
 
-  const copyToken = async () => {
-    if (!newTokenInfo) return;
+  const handleNodeCommand = async (
+    device: UnifiedDevice,
+    payload: {
+      command: 'load_model' | 'unload_model' | 'stop_runtime' | 'verify_model' | 'delete_model' | 'download_model';
+      filename?: string;
+      model_id?: string;
+      confirm?: boolean;
+    },
+    busyKey: string
+  ) => {
+    setCmdBusyKey(busyKey);
+    setError(null);
+    setNotice(null);
     try {
-      await navigator.clipboard.writeText(newTokenInfo.token);
-      setCopiedToken(true);
-      window.setTimeout(() => setCopiedToken(false), 2000);
-    } catch {
-      // ignore clipboard restrictions
+      const res = await privateAiStudioApi.sendNodeCommand(device.id, payload);
+      setNotice(res.message || `Command '${payload.command}' queued for ${device.name}.`);
+      window.setTimeout(() => {
+        void loadDevices(false);
+      }, 1800);
+    } catch (err: any) {
+      setError(err?.message || `Failed to send '${payload.command}' command.`);
+    } finally {
+      setCmdBusyKey(null);
     }
+  };
+
+  const handleCopy = async (text: string, key: string) => {
+    setCopyWarning(null);
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopiedKey(key);
+      window.setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 2200);
+    } else {
+      setCopyWarning('Clipboard access was blocked by this browser. Long-press or select the text and copy manually.');
+    }
+  };
+
+  const buildConfigSnippet = (info: { name: string; nodeId: string; deviceClass: DeviceClass; token: string }) => {
+    const serverUrl =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://hambaktech.com.ng';
+    return JSON.stringify(
+      {
+        server_url: serverUrl,
+        node_id: info.nodeId,
+        node_name: info.name,
+        device_class: info.deviceClass,
+        node_token: info.token,
+      },
+      null,
+      2
+    );
   };
 
   if (loading) {
@@ -263,6 +361,32 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
           <div className="rounded-xl bg-red-500/10 border border-red-400/25 px-4 py-3 text-[13px] text-red-200 flex items-center gap-2">
             <XCircle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
+          </div>
+        )}
+
+        {notice && !error && (
+          <div className="rounded-xl bg-emerald-500/10 border border-emerald-400/25 px-4 py-2.5 text-[12.5px] text-emerald-200 flex items-center justify-between gap-2">
+            <span>{notice}</span>
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className="text-[11.5px] text-emerald-100 underline shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {copyWarning && (
+          <div className="rounded-xl bg-amber-500/10 border border-amber-400/25 px-4 py-2.5 text-[12.5px] text-amber-200 flex items-center justify-between gap-2">
+            <span>{copyWarning}</span>
+            <button
+              type="button"
+              onClick={() => setCopyWarning(null)}
+              className="text-[11.5px] text-amber-100 underline shrink-0"
+            >
+              Dismiss
+            </button>
           </div>
         )}
 
@@ -327,19 +451,27 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
           </div>
         )}
 
-        {/* One-time Token Modal Banner */}
+        {/* One-time API Key / Node Token Banner */}
         {newTokenInfo && (
-          <div className="rounded-2xl bg-[#182234] border border-[#3B7BFA]/40 p-4 space-y-3">
+          <div
+            ref={tokenBannerRef}
+            className="rounded-2xl bg-[#182234] border border-[#3B7BFA]/45 p-4 sm:p-5 space-y-3"
+          >
             <div className="flex items-start justify-between gap-2">
-              <div>
-                <p className="text-[13.5px] font-semibold text-white">
-                  One-time node token generated for {newTokenInfo.name}
+              <div className="min-w-0">
+                <p className="text-[14px] font-semibold text-white flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-emerald-300 shrink-0" />
+                  <span>
+                    {newTokenInfo.rotated ? 'New API key rotated' : 'API key / node token generated'} for {newTokenInfo.name}
+                  </span>
                 </p>
-                <p className="text-[12px] text-[#C4C7C5] mt-0.5">
-                  Copy and store this token securely right now — it will not be shown again. Paste it into{' '}
+                <p className="text-[12px] text-[#C4C7C5] mt-1">
+                  Copy and save this key right now — it is hashed on the server and will not be shown again. Paste it into{' '}
                   <code className="font-mono text-white">config.json</code>{' '}
                   {newTokenInfo.deviceClass === 'always_on_server'
                     ? 'at /etc/hambak-ai/config.json on your Ubuntu VPS.'
+                    : newTokenInfo.deviceClass === 'android_local'
+                    ? 'at ~/hambak-ai/config.json in Termux.'
                     : 'inside that device node folder.'}
                 </p>
               </div>
@@ -351,18 +483,33 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
                 Dismiss
               </button>
             </div>
-            <div className="flex items-center gap-2">
-              <code className="flex-1 min-w-0 truncate rounded-lg bg-[#0F131A] border border-white/[0.1] px-3 py-2 text-[12px] font-mono text-emerald-300">
-                {newTokenInfo.token}
-              </code>
-              <button
-                type="button"
-                onClick={copyToken}
-                className="h-9 px-3 rounded-lg bg-[#2F6FED] hover:bg-[#3B7BFA] text-white text-[12px] font-medium flex items-center gap-1.5 shrink-0"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                <span>{copiedToken ? 'Copied' : 'Copy'}</span>
-              </button>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={newTokenInfo.token}
+                onFocus={(e) => e.currentTarget.select()}
+                aria-label="One-time node API key"
+                className="flex-1 min-w-0 rounded-lg bg-[#0F131A] border border-white/[0.12] px-3 py-2 text-[12px] font-mono text-emerald-300 select-all"
+              />
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleCopy(newTokenInfo.token, 'new_token')}
+                  className="h-9 px-3.5 rounded-lg bg-[#2F6FED] hover:bg-[#3B7BFA] text-white text-[12px] font-medium inline-flex items-center gap-1.5"
+                >
+                  {copiedKey === 'new_token' ? <Check className="w-3.5 h-3.5 text-emerald-200" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedKey === 'new_token' ? 'Copied Key' : 'Copy API Key'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCopy(buildConfigSnippet(newTokenInfo), 'new_config')}
+                  className="h-9 px-3 rounded-lg bg-[#2A2B2E] hover:bg-[#35373A] border border-white/[0.1] text-[#E3E3E3] text-[12px] font-medium inline-flex items-center gap-1.5"
+                >
+                  {copiedKey === 'new_config' ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedKey === 'new_config' ? 'Copied JSON' : 'Copy config.json'}</span>
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -416,8 +563,15 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
                       <DeviceCardRow
                         key={dev.id}
                         device={dev}
+                        libraryModels={models}
+                        onCopy={handleCopy}
+                        copiedKey={copiedKey}
+                        onRotateKey={handleRotateKey}
+                        rotating={rotatingId === dev.id}
                         onRevoke={handleRevoke}
                         revoking={revokingId === dev.id}
+                        onCommand={handleNodeCommand}
+                        cmdBusyKey={cmdBusyKey}
                       />
                     ))}
                   </div>
@@ -438,8 +592,15 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
                 <DeviceCardRow
                   key={dev.id}
                   device={dev}
+                  libraryModels={models}
+                  onCopy={handleCopy}
+                  copiedKey={copiedKey}
+                  onRotateKey={handleRotateKey}
+                  rotating={rotatingId === dev.id}
                   onRevoke={handleRevoke}
                   revoking={revokingId === dev.id}
+                  onCommand={handleNodeCommand}
+                  cmdBusyKey={cmdBusyKey}
                 />
               ))}
             </div>
@@ -549,12 +710,12 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <a
-                    href="/downloads/hambak-android-ai-runtime-complete-v1.2.0-arm64.tar.gz"
-                    download="hambak-android-ai-runtime-complete-v1.2.0-arm64.tar.gz"
+                    href={`/downloads/${ANDROID_FILENAME}`}
+                    download={ANDROID_FILENAME}
                     className="h-8 px-3 rounded-lg bg-[#2F6FED] hover:bg-[#3B7BFA] text-white text-[11.5px] font-medium inline-flex items-center gap-1.5 shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>Complete Runtime + Engine (76 MB)</span>
+                    <span>Complete Runtime + Engine v{ANDROID_VERSION} (76 MB)</span>
                   </a>
                   <button
                     type="button"
@@ -569,6 +730,43 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
               </div>
               <div className="rounded-xl bg-[#131314] border border-white/[0.06] p-3 space-y-1.5 text-[12px]">
                 <p className="text-[#E3E3E3]">
+                  <strong>Recommended download:</strong>{' '}
+                  <code className="font-mono text-[11px] text-emerald-300">{ANDROID_FILENAME}</code>{' '}
+                  <span className="text-[#9AA0A6]">({ANDROID_SIZE_LABEL})</span>
+                </p>
+                <p className="text-[#C4C7C5] text-[11.5px]">
+                  Canonical layout: <code className="font-mono">bin/llama-server</code> (7,192 B ELF64 ARM64 launcher) + <code className="font-mono">lib/</code> (all 6 core engine <code className="font-mono">.so</code> libs &amp; 7 runtime-dispatched ARM64 CPU backends = 292.63 MB uncompressed, official <code className="font-mono">ggml-org/llama.cpp b13870</code>, Android 9.0+ / API 28+) + 12 v{ANDROID_VERSION} kit files with remote Studio control, crash diagnostics, and secret redaction.
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <p className="text-[#9AA0A6] text-[11px] font-mono break-all min-w-0">
+                    SHA-256: {ANDROID_SHA256}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleCopy(ANDROID_SHA256, 'android_sha256')}
+                    className="h-7 px-2.5 rounded-md bg-[#1E1F20] hover:bg-[#2A2B2E] border border-white/[0.1] text-[#E3E3E3] text-[11px] inline-flex items-center gap-1 shrink-0"
+                  >
+                    {copiedKey === 'android_sha256' ? <Check className="w-3 h-3 text-emerald-300" /> : <Copy className="w-3 h-3" />}
+                    <span>{copiedKey === 'android_sha256' ? 'Copied' : 'Copy SHA-256'}</span>
+                  </button>
+                </div>
+                <div className="rounded-lg bg-[#0F131A] border border-white/[0.08] p-2.5 space-y-1.5 mt-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[#9AA0A6]">
+                      Termux install &amp; start
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy(ANDROID_TERMUX_CMD, 'android_termux_cmd')}
+                      className="h-6 px-2 rounded bg-[#2A2B2E] hover:bg-[#35373A] text-[#E3E3E3] text-[10.5px] inline-flex items-center gap-1 shrink-0"
+                    >
+                      {copiedKey === 'android_termux_cmd' ? <Check className="w-3 h-3 text-emerald-300" /> : <Copy className="w-3 h-3" />}
+                      <span>{copiedKey === 'android_termux_cmd' ? 'Copied' : 'Copy commands'}</span>
+                    </button>
+                  </div>
+                  <pre className="text-[10.5px] font-mono text-emerald-300/95 overflow-x-auto whitespace-pre-wrap break-all leading-relaxed">{ANDROID_TERMUX_CMD}</pre>
+                </div>
+                <p className="text-[#E3E3E3] pt-1">
                   <strong>Recommended mode:</strong>{' '}
                   {data.android_runtime_assessment.recommended_mobile_mode}
                 </p>
@@ -697,11 +895,51 @@ export const StudioDevicesView: React.FC<StudioDevicesViewProps> = ({
 
 const DeviceCardRow: React.FC<{
   device: UnifiedDevice;
+  libraryModels: StudioModel[];
+  onCopy: (text: string, key: string) => void;
+  copiedKey: string | null;
+  onRotateKey: (dev: UnifiedDevice) => void;
+  rotating: boolean;
   onRevoke: (dev: UnifiedDevice) => void;
   revoking: boolean;
-}> = ({ device, onRevoke, revoking }) => {
+  onCommand: (
+    dev: UnifiedDevice,
+    payload: {
+      command: 'load_model' | 'unload_model' | 'stop_runtime' | 'verify_model' | 'delete_model' | 'download_model';
+      filename?: string;
+      model_id?: string;
+      confirm?: boolean;
+    },
+    busyKey: string
+  ) => Promise<void>;
+  cmdBusyKey: string | null;
+}> = ({ device, libraryModels, onCopy, copiedKey, onRotateKey, rotating, onRevoke, revoking, onCommand, cmdBusyKey }) => {
+  const [confirmDeleteFile, setConfirmDeleteFile] = useState<string | null>(null);
+  const [selectedLibraryModelId, setSelectedLibraryModelId] = useState<string>('');
   const online = device.freshly_online;
   const standaloneCount = device.available_models.filter((m) => !m.is_mmproj).length;
+  const idCopyKey = `node_id_${device.id}`;
+  const keyHintCopyKey = `node_hint_${device.id}`;
+  const diagCopyKey = `node_diag_${device.id}`;
+  const supportsRemoteControl = device.runtime_type === 'llama_cpp_pull' && device.status !== 'revoked';
+  const downloadableLibraryModels = libraryModels.filter(
+    (m) =>
+      m.download_ready &&
+      m.is_standalone_llm !== false &&
+      String(m.format || '').toLowerCase() === 'gguf'
+  );
+  const hasCrashDiag = Boolean(device.last_error || device.last_exit_reason || device.last_stderr_tail);
+  const diagText = hasCrashDiag
+    ? [
+        `Device: ${device.name} (${device.id})`,
+        `Runtime phase: ${device.runtime_phase || 'unknown'}`,
+        `Exit code: ${device.last_exit_code ?? 'n/a'}`,
+        `Reason: ${device.last_exit_reason || device.last_error || 'n/a'}`,
+        device.last_stderr_tail ? `Stderr tail:\n${device.last_stderr_tail}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : '';
 
   return (
     <div className="rounded-xl bg-[#131314] border border-white/[0.08] p-3.5 space-y-2.5">
@@ -726,16 +964,62 @@ const DeviceCardRow: React.FC<{
             {device.runtime_version || device.runtime_type} · Last heartbeat: {fmtAge(device.heartbeat_age_sec)}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => onRevoke(device)}
-          disabled={revoking}
-          className="p-1.5 rounded-lg text-[#7D8287] hover:text-red-400 hover:bg-red-500/10 transition shrink-0 disabled:opacity-40"
-          aria-label={`Revoke ${device.name}`}
-          title="Revoke node credential"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => onRotateKey(device)}
+            disabled={rotating || device.status === 'revoked'}
+            className="h-7 px-2 rounded-lg bg-[#1E1F20] hover:bg-[#2A2B2E] border border-white/[0.08] text-[10.5px] text-[#E3E3E3] inline-flex items-center gap-1 transition disabled:opacity-40"
+            aria-label={`Rotate API key for ${device.name}`}
+            title="Generate a new one-time API key / node token"
+          >
+            <KeyRound className={`w-3 h-3 text-amber-300 ${rotating ? 'animate-pulse' : ''}`} />
+            <span>{rotating ? 'Rotating…' : 'New Key'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onRevoke(device)}
+            disabled={revoking}
+            className="p-1.5 rounded-lg text-[#7D8287] hover:text-red-400 hover:bg-red-500/10 transition shrink-0 disabled:opacity-40"
+            aria-label={`Revoke ${device.name}`}
+            title="Revoke node credential"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* API Key / Node ID & Copy Controls */}
+      <div className="rounded-lg bg-[#1A1B1D] border border-white/[0.06] px-2.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <KeyRound className="w-3 h-3 text-emerald-300 shrink-0" />
+          <span className="text-[#8E918F] shrink-0">API key:</span>
+          <code className="font-mono text-[#E3E3E3] truncate">
+            {device.credential_hint || (device.status === 'revoked' ? 'revoked' : 'not set')}
+          </code>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {device.credential_hint && (
+            <button
+              type="button"
+              onClick={() => onCopy(device.credential_hint || '', keyHintCopyKey)}
+              className="h-6 px-2 rounded bg-[#252629] hover:bg-[#313337] text-[#C4C7C5] text-[10.5px] inline-flex items-center gap-1"
+              title="Copy masked key prefix"
+            >
+              {copiedKey === keyHintCopyKey ? <Check className="w-2.5 h-2.5 text-emerald-300" /> : <Copy className="w-2.5 h-2.5" />}
+              <span>{copiedKey === keyHintCopyKey ? 'Copied' : 'Copy Prefix'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onCopy(device.id, idCopyKey)}
+            className="h-6 px-2 rounded bg-[#252629] hover:bg-[#313337] text-[#C4C7C5] text-[10.5px] inline-flex items-center gap-1"
+            title="Copy Node ID"
+          >
+            {copiedKey === idCopyKey ? <Check className="w-2.5 h-2.5 text-emerald-300" /> : <Copy className="w-2.5 h-2.5" />}
+            <span>{copiedKey === idCopyKey ? 'Copied ID' : 'Copy ID'}</span>
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
@@ -819,22 +1103,226 @@ const DeviceCardRow: React.FC<{
               Paused: {device.paused_reason}
             </p>
           )}
-          {device.available_models.length > 0 && (
-            <p className="truncate text-[#9AA0A6]">
-              <span className="text-[#7D8287]">Inventory:</span>{' '}
-              {device.available_models
-                .slice(0, 3)
-                .map((m) => `${m.filename}${m.lifecycle_state ? ` [${m.lifecycle_state}]` : ''}`)
-                .join(', ')}
-              {device.available_models.length > 3 ? ` +${device.available_models.length - 3} more` : ''}
+        </div>
+      )}
+
+      {/* Runtime / Crash Diagnostics Panel */}
+      {hasCrashDiag && (
+        <div className="rounded-lg bg-red-500/[0.08] border border-red-400/25 p-2.5 space-y-1.5 text-[11px]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-red-200">
+              Runtime diagnostic{device.last_exit_code !== null && device.last_exit_code !== undefined ? ` (exit ${device.last_exit_code})` : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => onCopy(diagText, diagCopyKey)}
+              className="h-6 px-2 rounded bg-[#2A2B2E] hover:bg-[#35373A] text-[#E3E3E3] text-[10.5px] inline-flex items-center gap-1 shrink-0"
+            >
+              {copiedKey === diagCopyKey ? <Check className="w-2.5 h-2.5 text-emerald-300" /> : <Copy className="w-2.5 h-2.5" />}
+              <span>{copiedKey === diagCopyKey ? 'Copied' : 'Copy Diagnostics'}</span>
+            </button>
+          </div>
+          <p className="text-red-100/95 break-words">{device.last_exit_reason || device.last_error}</p>
+          {device.last_stderr_tail && (
+            <pre className="text-[10px] font-mono text-red-200/80 bg-[#0F1114] rounded p-2 overflow-x-auto whitespace-pre-wrap max-h-28">
+              {device.last_stderr_tail}
+            </pre>
+          )}
+          {device.auto_restart_allowed === false && (
+            <p className="text-[10.5px] text-amber-200/90">
+              Auto-restart halted to prevent crash loops. Fix the cause above or choose another model.
             </p>
           )}
         </div>
       )}
 
+      {/* Interactive Models on Device & Remote Controls */}
+      {supportsRemoteControl && (
+        <div className="rounded-lg bg-[#1A1B1D] border border-white/[0.06] p-2.5 space-y-2 text-[11px]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[#C4C7C5] font-medium">
+              Models on device ({device.available_models.length})
+              {device.runtime_phase ? (
+                <span className="ml-1.5 font-mono text-[10px] text-[#8AB4F8]">
+                  [{device.runtime_phase}]
+                </span>
+              ) : null}
+            </span>
+            {device.llama_running && (
+              <button
+                type="button"
+                disabled={cmdBusyKey === `${device.id}:stop`}
+                onClick={() => onCommand(device, { command: 'stop_runtime' }, `${device.id}:stop`)}
+                className="h-6 px-2 rounded bg-red-500/15 hover:bg-red-500/25 border border-red-400/25 text-red-200 text-[10.5px] disabled:opacity-40"
+              >
+                {cmdBusyKey === `${device.id}:stop` ? 'Stopping…' : 'Stop Runtime'}
+              </button>
+            )}
+          </div>
+
+          {device.available_models.length === 0 ? (
+            <p className="text-[#8E918F] text-[10.5px]">
+              No .gguf models detected on this device yet. Send one from the HAMBAK Library below.
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              {device.available_models.map((m) => {
+                const isLoaded =
+                  m.lifecycle_state === 'loaded' ||
+                  m.lifecycle_state === 'generating' ||
+                  device.loaded_models.includes(m.filename);
+                const stateLabel = m.lifecycle_state || (isLoaded ? 'loaded' : 'ready_to_load');
+                const busyLoad = cmdBusyKey === `${device.id}:load:${m.filename}`;
+                const busyUnload = cmdBusyKey === `${device.id}:unload:${m.filename}`;
+                const busyVerify = cmdBusyKey === `${device.id}:verify:${m.filename}`;
+                const busyDel = cmdBusyKey === `${device.id}:del:${m.filename}`;
+                const confirming = confirmDeleteFile === m.filename;
+
+                return (
+                  <div
+                    key={m.filename}
+                    className="rounded-md bg-[#131314] border border-white/[0.06] px-2.5 py-2 space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="font-mono text-[11px] text-white truncate max-w-[260px]" title={m.filename}>
+                        {m.filename}
+                      </span>
+                      <span
+                        className={`font-mono text-[10px] ${
+                          stateLabel === 'loaded' || stateLabel === 'generating'
+                            ? 'text-emerald-300'
+                            : stateLabel === 'failed' || stateLabel === 'unsupported'
+                            ? 'text-red-300'
+                            : 'text-[#8AB4F8]'
+                        }`}
+                      >
+                        {stateLabel}
+                        {m.sha256_verified ? ' · sha256✓' : ''}
+                        {m.inference_verified ? ' · inf✓' : ''}
+                      </span>
+                    </div>
+                    <p className="text-[10.5px] text-[#8E918F]">
+                      {m.size_mb ? `${m.size_mb} MB` : 'Size n/a'}
+                      {m.architecture ? ` · ${m.architecture}` : ''}
+                      {m.quantization ? ` · ${m.quantization}` : ''}
+                      {m.error_message ? ` · ${m.error_message}` : ''}
+                    </p>
+                    {!m.is_mmproj && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        {isLoaded ? (
+                          <button
+                            type="button"
+                            disabled={busyUnload}
+                            onClick={() =>
+                              onCommand(device, { command: 'unload_model', filename: m.filename }, `${device.id}:unload:${m.filename}`)
+                            }
+                            className="h-6 px-2 rounded bg-[#2A2B2E] hover:bg-[#35373A] text-amber-200 text-[10.5px] disabled:opacity-40"
+                          >
+                            {busyUnload ? 'Unloading…' : 'Unload'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyLoad}
+                            onClick={() =>
+                              onCommand(device, { command: 'load_model', filename: m.filename }, `${device.id}:load:${m.filename}`)
+                            }
+                            className="h-6 px-2 rounded bg-[#2F6FED] hover:bg-[#3B7BFA] text-white text-[10.5px] disabled:opacity-40"
+                          >
+                            {busyLoad ? 'Loading…' : 'Load'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busyVerify}
+                          onClick={() =>
+                            onCommand(device, { command: 'verify_model', filename: m.filename }, `${device.id}:verify:${m.filename}`)
+                          }
+                          className="h-6 px-2 rounded bg-[#252629] hover:bg-[#313337] text-[#C4C7C5] text-[10.5px] disabled:opacity-40"
+                        >
+                          {busyVerify ? 'Verifying…' : 'Verify SHA-256'}
+                        </button>
+                        {confirming ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={busyDel}
+                              onClick={async () => {
+                                await onCommand(
+                                  device,
+                                  { command: 'delete_model', filename: m.filename, confirm: true },
+                                  `${device.id}:del:${m.filename}`
+                                );
+                                setConfirmDeleteFile(null);
+                              }}
+                              className="h-6 px-2 rounded bg-red-600 hover:bg-red-500 text-white text-[10.5px] disabled:opacity-40"
+                            >
+                              {busyDel ? 'Deleting…' : 'Confirm Delete'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteFile(null)}
+                              className="h-6 px-2 rounded bg-[#252629] text-[#C4C7C5] text-[10.5px]"
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteFile(m.filename)}
+                            className="h-6 px-2 rounded bg-[#252629] hover:bg-red-500/20 text-[#9AA0A6] hover:text-red-300 text-[10.5px]"
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {downloadableLibraryModels.length > 0 && (
+            <div className="pt-1.5 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center gap-1.5">
+              <select
+                value={selectedLibraryModelId}
+                onChange={(e) => setSelectedLibraryModelId(e.target.value)}
+                aria-label={`Select HAMBAK Library model to download to ${device.name}`}
+                className="flex-1 min-w-0 h-7 rounded-md bg-[#131314] border border-white/[0.1] px-2 text-[11px] text-[#E3E3E3]"
+              >
+                <option value="">Send model from HAMBAK Library…</option>
+                {downloadableLibraryModels.map((lm) => (
+                  <option key={lm.id} value={lm.id}>
+                    {lm.name} ({((lm.actual_size_bytes || lm.size_bytes || 0) / (1024 * 1024)).toFixed(0)} MB)
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!selectedLibraryModelId || cmdBusyKey === `${device.id}:dl`}
+                onClick={async () => {
+                  if (!selectedLibraryModelId) return;
+                  await onCommand(
+                    device,
+                    { command: 'download_model', model_id: selectedLibraryModelId },
+                    `${device.id}:dl`
+                  );
+                  setSelectedLibraryModelId('');
+                }}
+                className="h-7 px-2.5 rounded-md bg-[#2A2B2E] hover:bg-[#35373A] border border-white/[0.1] text-[#E3E3E3] text-[10.5px] shrink-0 disabled:opacity-40"
+              >
+                {cmdBusyKey === `${device.id}:dl` ? 'Sending…' : 'Download to Device'}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {device.loaded_models.length > 0 && (
-        <p className="text-[11px] font-mono text-[#9AA0A6] truncate">
-          Active: {device.loaded_models.join(', ')}
+        <p className="text-[11px] font-mono text-emerald-300 truncate">
+          Active in RAM: {device.loaded_models.join(', ')}
         </p>
       )}
     </div>

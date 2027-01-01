@@ -59,6 +59,7 @@ export function PrivateAiStudioPage() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [useLocalBrowser, setUseLocalBrowser] = useState(false);
   const [streamingText, setStreamingText] = useState<string | null>(null);
+  const [streamingTps, setStreamingTps] = useState<number | null>(null);
   const [engineSnap, setEngineSnap] = useState<BrowserEngineSnapshot>(() => browserLlmEngine.getSnapshot());
   const stoppedRef = useRef(false);
   const activeJobIdRef = useRef<string | null>(null);
@@ -233,6 +234,9 @@ export function PrivateAiStudioPage() {
               const jRes = await privateAiStudioApi.getInferenceJob(jobId);
               const job = jRes.job;
               const liveText = job.streamed_content || job.result_content || '';
+              if (job.tokens_per_sec && Number(job.tokens_per_sec) > 0) {
+                setStreamingTps(Number(job.tokens_per_sec));
+              }
               if (liveText) {
                 setStreamingText(liveText);
                 setMessages((prev) =>
@@ -247,6 +251,7 @@ export function PrivateAiStudioPage() {
                 window.clearInterval(timer);
                 pollTimerRef.current = null;
                 activeJobIdRef.current = null;
+                setStreamingTps(null);
                 const finalText =
                   job.status === 'failed'
                     ? `Local runtime error: ${job.error_message || 'Unknown error'}`
@@ -287,6 +292,7 @@ export function PrivateAiStudioPage() {
     } finally {
       activeJobIdRef.current = null;
       setStreamingText(null);
+      setStreamingTps(null);
       setSending(false);
     }
   };
@@ -305,6 +311,7 @@ export function PrivateAiStudioPage() {
       browserLlmEngine.stopGeneration();
     }
     setStreamingText(null);
+    setStreamingTps(null);
     setSending(false);
   };
 
@@ -454,6 +461,7 @@ export function PrivateAiStudioPage() {
             localModelId={engineSnap.loadedModelId}
             localDeviceLabel={engineSnap.deviceLabel}
             streamingText={streamingText}
+            streamingTps={streamingTps}
             routingNotice={routingNotice}
             onToggleLocalBrowser={setUseLocalBrowser}
             onSelectModel={setSelectedModelId}
@@ -481,6 +489,7 @@ export function PrivateAiStudioPage() {
 
         {activeSection === 'devices' && (
           <StudioDevicesView
+            models={models}
             onRefreshStudio={refreshOverview}
             onJumpToModels={() => setActiveSection('models')}
           />

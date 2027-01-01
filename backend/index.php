@@ -1493,6 +1493,8 @@ $router->post('/api/admin/ai/runtime/nodes/register', [PrivateAiStudioController
 $router->get('/api/admin/ai/runtime/health', [PrivateAiStudioController::class, 'runtimeHealth']);
 $router->get('/api/admin/ai/runtime/hardware-check', [PrivateAiStudioController::class, 'hardwareCheck']);
 $router->post('/api/admin/ai/runtime/nodes/:id/token', [PrivateAiStudioController::class, 'updateNodeBearer']);
+$router->post('/api/admin/ai/runtime/nodes/:id/rotate-key', [PrivateAiStudioController::class, 'rotateNodeCredential']);
+$router->post('/api/admin/ai/runtime/nodes/:id/command', [PrivateAiStudioController::class, 'sendNodeCommand']);
 $router->post('/api/admin/ai/runtime/nodes/:id/revoke', [PrivateAiStudioController::class, 'revokeNode']);
 $router->get('/api/admin/ceo-action-register', [CeoActionRegisterController::class, 'index']);
 $router->post('/api/admin/ai/chat', [PrivateAiStudioController::class, 'chat']);

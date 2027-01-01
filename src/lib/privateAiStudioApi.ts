@@ -272,6 +272,33 @@ export const privateAiStudioApi = {
       { method: 'POST', body: JSON.stringify(body) }
     ),
 
+  rotateNodeCredential: (id: string) =>
+    requestJson<{ success: boolean; node: StudioNode; one_time_credential: string }>(
+      `/runtime/nodes/${encodeURIComponent(id)}/rotate-key`,
+      { method: 'POST' }
+    ),
+
+  sendNodeCommand: (
+    id: string,
+    payload: {
+      command: 'load_model' | 'unload_model' | 'stop_runtime' | 'verify_model' | 'delete_model' | 'download_model';
+      filename?: string;
+      model_id?: string;
+      confirm?: boolean;
+      ctx_size?: number;
+    }
+  ) =>
+    requestJson<{
+      success: boolean;
+      job: StudioInferenceJob;
+      command: string;
+      node_id: string;
+      message?: string;
+    }>(`/runtime/nodes/${encodeURIComponent(id)}/command`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   revokeNode: (id: string) =>
     requestJson<{ success: boolean; revoked: boolean; id: string }>(
       `/runtime/nodes/${encodeURIComponent(id)}/revoke`,
@@ -1064,7 +1091,7 @@ export const privateAiStudioApi = {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'hambak-android-ai-node-v1.2.0.zip';
+    a.download = 'hambak-android-ai-node-v1.2.2.zip';
     document.body.appendChild(a);
     a.click();
     a.remove();

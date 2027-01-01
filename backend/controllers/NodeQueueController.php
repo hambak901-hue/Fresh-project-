@@ -63,7 +63,13 @@ class NodeQueueController
 
         // Never store unexpected secrets sent in heartbeat telemetry
         if ($hardware !== null) {
-            unset($hardware['env'], $hardware['token'], $hardware['credential']);
+            unset($hardware['env'], $hardware['token'], $hardware['credential'], $hardware['node_token']);
+            foreach (['last_error', 'last_exit_reason', 'last_stderr_tail', 'paused_reason'] as $diagKey) {
+                if (isset($hardware[$diagKey]) && is_string($hardware[$diagKey])) {
+                    $limit = $diagKey === 'last_stderr_tail' ? 2000 : 500;
+                    $hardware[$diagKey] = mb_substr(NodePullQueueService::redactSecrets($hardware[$diagKey]), 0, $limit);
+                }
+            }
         }
         $deviceClassRaw = strtolower(trim((string)($body['device_class'] ?? '')));
         $hasDeviceMeta = $deviceClassRaw !== ''
@@ -73,7 +79,18 @@ class NodeQueueController
             || array_key_exists('gpu_name', $body)
             || array_key_exists('storage_total_gb', $body)
             || array_key_exists('cpu_load_pct', $body)
-            || array_key_exists('os_platform', $body);
+            || array_key_exists('os_platform', $body)
+            || array_key_exists('runtime_phase', $body)
+            || array_key_exists('llama_running', $body)
+            || array_key_exists('active_model', $body)
+            || array_key_exists('last_error', $body)
+            || array_key_exists('last_exit_code', $body)
+            || array_key_exists('last_exit_reason', $body)
+            || array_key_exists('last_stderr_tail', $body)
+            || array_key_exists('restart_count', $body)
+            || array_key_exists('auto_restart_allowed', $body)
+            || array_key_exists('user_stopped', $body)
+            || array_key_exists('standby_ready', $body);
         if ($hasDeviceMeta || $localModelsRaw !== null) {
             if ($hardware === null) {
                 $existingHw = json_decode((string)($node['hardware_json'] ?? '{}'), true);
@@ -109,9 +126,43 @@ class NodeQueueController
             if (isset($body['os_platform'])) {
                 $hardware['os_platform'] = mb_substr(trim((string)$body['os_platform']), 0, 120);
             }
+            if (isset($body['runtime_phase'])) {
+                $hardware['runtime_phase'] = mb_substr(trim((string)$body['runtime_phase']), 0, 48);
+            }
+            if (array_key_exists('llama_running', $body)) {
+                $hardware['llama_running'] = !empty($body['llama_running']);
+            }
+            if (array_key_exists('standby_ready', $body)) {
+                $hardware['standby_ready'] = !empty($body['standby_ready']);
+            }
+            if (array_key_exists('auto_restart_allowed', $body)) {
+                $hardware['auto_restart_allowed'] = !empty($body['auto_restart_allowed']);
+            }
+            if (array_key_exists('user_stopped', $body)) {
+                $hardware['user_stopped'] = !empty($body['user_stopped']);
+            }
+            if (array_key_exists('active_model', $body)) {
+                $hardware['active_model'] = $body['active_model'] !== null ? mb_substr(basename(str_replace('\\', '/', trim((string)$body['active_model']))), 0, 180) : null;
+            }
+            if (array_key_exists('last_exit_code', $body)) {
+                $hardware['last_exit_code'] = is_numeric($body['last_exit_code']) ? (int)$body['last_exit_code'] : null;
+            }
+            if (isset($body['restart_count']) && is_numeric($body['restart_count'])) {
+                $hardware['restart_count'] = max(0, (int)$body['restart_count']);
+            }
+            if (array_key_exists('last_error', $body)) {
+                $hardware['last_error'] = $body['last_error'] !== null ? mb_substr(NodePullQueueService::redactSecrets(trim((string)$body['last_error'])), 0, 500) : null;
+            }
+            if (array_key_exists('last_exit_reason', $body)) {
+                $hardware['last_exit_reason'] = $body['last_exit_reason'] !== null ? mb_substr(NodePullQueueService::redactSecrets(trim((string)$body['last_exit_reason'])), 0, 500) : null;
+            }
+            if (array_key_exists('last_stderr_tail', $body)) {
+                $hardware['last_stderr_tail'] = $body['last_stderr_tail'] !== null ? mb_substr(NodePullQueueService::redactSecrets(trim((string)$body['last_stderr_tail'])), 0, 2000) : null;
+            }
         }
         if ($localModelsRaw !== null) {
             $sanitizedLocal = [];
+            $validLifecycle = ['downloaded', 'ready_to_load', 'loading', 'loaded', 'generating', 'unloaded', 'failed', 'unsupported'];
             foreach (array_slice($localModelsRaw, 0, 50) as $lm) {
                 if (!is_array($lm)) {
                     continue;
@@ -120,13 +171,21 @@ class NodeQueueController
                 if ($fn === '') {
                     continue;
                 }
+                $lcRaw = strtolower(trim((string)($lm['lifecycle_state'] ?? '')));
                 $sanitizedLocal[] = [
                     'filename' => mb_substr($fn, 0, 180),
                     'size_mb' => isset($lm['size_mb']) && is_numeric($lm['size_mb']) ? round((float)$lm['size_mb'], 2) : null,
                     'architecture' => isset($lm['architecture']) ? mb_substr(trim((string)$lm['architecture']), 0, 48) : null,
                     'quantization' => isset($lm['quantization']) ? mb_substr(trim((string)$lm['quantization']), 0, 32) : null,
+                    'context_length' => isset($lm['context_length']) && is_numeric($lm['context_length']) ? (int)$lm['context_length'] : null,
                     'is_mmproj' => !empty($lm['is_mmproj']),
                     'standalone_llm' => !empty($lm['standalone_llm']),
+                    'lifecycle_state' => in_array($lcRaw, $validLifecycle, true) ? $lcRaw : null,
+                    'sha256_verified' => array_key_exists('sha256_verified', $lm) ? (bool)$lm['sha256_verified'] : null,
+                    'sha256' => isset($lm['sha256']) && preg_match('/^[a-fA-F0-9]{64}$/', (string)$lm['sha256']) ? strtolower((string)$lm['sha256']) : null,
+                    'inference_verified' => array_key_exists('inference_verified', $lm) ? (bool)$lm['inference_verified'] : null,
+                    'error_message' => isset($lm['error_message']) && $lm['error_message'] !== null ? mb_substr(NodePullQueueService::redactSecrets(trim((string)$lm['error_message'])), 0, 400) : null,
+                    'fit' => isset($lm['fit']) && is_array($lm['fit']) ? $lm['fit'] : null,
                 ];
             }
             $hardware['local_models'] = $sanitizedLocal;
@@ -175,10 +234,12 @@ class NodeQueueController
     {
         $node = $this->requireNode($request);
         $nodeId = (string)$node['id'];
+        $body = $request->getBody() ?: [];
+        $commandsOnly = !empty($body['commands_only']);
         // Refresh heartbeat on active poll
         $this->db->execute('UPDATE ai_runtime_nodes SET status = "online", last_heartbeat_at = NOW() WHERE id = :id', ['id' => $nodeId]);
-        $job = NodePullQueueService::claimNextJob($this->db, $nodeId);
-        Response::success(['job' => $job]);
+        $job = NodePullQueueService::claimNextJob($this->db, $nodeId, $commandsOnly);
+        Response::success(['job' => $job, 'commands_only' => $commandsOnly]);
     }
 
     /**

@@ -234,22 +234,78 @@ final class NodePullQueueService
     }
 
     /**
+     * Mask any accidental node Bearer token occurrences before persisting or returning diagnostics.
+     */
+    public static function redactSecrets(string $text): string
+    {
+        if ($text === '') {
+            return '';
+        }
+        return (string)preg_replace('/hbk_node_[A-Za-z0-9_-]+/', 'hbk_node_[REDACTED]', $text);
+    }
+
+    /**
+     * Queue a remote control command for a specific online/standby node using the existing pull queue.
+     * @param array<string, mixed> $args
+     * @return array<string, mixed>
+     */
+    public static function enqueueNodeCommand(
+        Database $db,
+        string $nodeId,
+        string $command,
+        array $args = [],
+        ?string $createdByUserId = null
+    ): array {
+        $options = array_merge($args, [
+            'kind' => 'node_command',
+            'command' => $command,
+        ]);
+        return self::enqueueJob($db, [
+            'request_source' => 'workspace_tool',
+            'node_id' => $nodeId,
+            'model_id' => isset($args['model_id']) ? (string)$args['model_id'] : null,
+            'model_name' => 'cmd:' . $command,
+            'messages' => [],
+            'options' => $options,
+            'created_by_user_id' => $createdByUserId,
+        ]);
+    }
+
+    /**
      * Atomically claim the oldest queued job assigned to this node (or unassigned).
-     * Prevents two polling workers from executing the same job.
+     * When $commandsOnly is true (e.g. phone is in standby or llama-server failed),
+     * only node_command control jobs assigned to this node are claimed so chat jobs
+     * are never stolen by an idle/unloaded device.
      * @return array<string, mixed>|null
      */
-    public static function claimNextJob(Database $db, string $nodeId): ?array
+    public static function claimNextJob(Database $db, string $nodeId, bool $commandsOnly = false): ?array
     {
         self::markStaleNodesOffline($db);
-        $candidate = $db->fetchOne(
-            "SELECT id FROM ai_inference_jobs
-             WHERE status = 'queued'
-               AND cancel_requested = 0
-               AND (node_id IS NULL OR node_id = '' OR node_id = :nid)
-             ORDER BY created_at ASC
-             LIMIT 1",
-            ['nid' => $nodeId]
-        );
+        if ($commandsOnly) {
+            $candidate = $db->fetchOne(
+                "SELECT id FROM ai_inference_jobs
+                 WHERE status = 'queued'
+                   AND cancel_requested = 0
+                   AND node_id = :nid
+                   AND JSON_UNQUOTE(JSON_EXTRACT(options_json, '$.kind')) = 'node_command'
+                 ORDER BY created_at ASC
+                 LIMIT 1",
+                ['nid' => $nodeId]
+            );
+        } else {
+            $candidate = $db->fetchOne(
+                "SELECT id FROM ai_inference_jobs
+                 WHERE status = 'queued'
+                   AND cancel_requested = 0
+                   AND (
+                     node_id = :nid
+                     OR ((node_id IS NULL OR node_id = '') AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(options_json, '$.kind')), '') <> 'node_command')
+                   )
+                 ORDER BY created_at ASC
+                 LIMIT 1",
+                ['nid' => $nodeId]
+            );
+        }
         if (!$candidate || empty($candidate['id'])) {
             return null;
         }
@@ -437,7 +493,7 @@ final class NodePullQueueService
         if (!$job || (string)($job['node_id'] ?? '') !== $nodeId) {
             return ['ok' => false, 'error' => 'Job not assigned to this node.'];
         }
-        $safeErr = mb_substr(trim($errorMessage) ?: 'Local node reported an unspecified inference error.', 0, 1000);
+        $safeErr = mb_substr(self::redactSecrets(trim($errorMessage)) ?: 'Local node reported an unspecified inference error.', 0, 1000);
         $db->execute(
             "UPDATE ai_inference_jobs
              SET status = 'failed',

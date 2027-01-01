@@ -5,6 +5,8 @@ Options -Indexes +FollowSymLinks
 <IfModule mod_mime.c>
     AddType application/vnd.android.package-archive .apk
     AddType application/manifest+json .webmanifest
+    AddType application/gzip .gz .tgz
+    AddType text/plain .sha256
 </IfModule>
 
 <IfModule mod_rewrite.c>
@@ -52,6 +54,7 @@ Options -Indexes +FollowSymLinks
     RewriteRule ^(database|backend|logs|config|storage|storage_staging|\.env) - [F,L]
     RewriteRule ^assets/aistudio/(Paste_.*|.*\.(pdf|txt|md|log|json|tar|gz|zip))$ - [F,L,NC]
     RewriteRule ^uploads/.*\.(php|phtml|php[3-8]|phps|pht|phar|cgi|pl|sh|py)$ - [F,L,NC]
+    RewriteCond %{REQUEST_URI} !^/downloads/(hambak-android-ai-runtime-complete-v1\.2\.(0|1|2)-arm64\.tar\.gz|hambak-android-ai-node-v1\.2\.(0|1|2)\.zip|runtimes/[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+\.tar\.gz)$ [NC]
     RewriteRule \.(zip|tar|tar\.gz|tgz|gz|sql|sql\.enc|enc|lock|md|log|sh|bak|prev_backup|tmp|temp|old|orig|py|ts|tsx|jks|keystore)$ - [F,L,NC]
 
     # 1. API Route Handling (PHP Backend)

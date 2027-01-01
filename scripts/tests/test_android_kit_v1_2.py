@@ -83,18 +83,26 @@ class TestAndroidKitV12(unittest.TestCase):
     def setUpClass(cls):
         cls.mod = load_kit_module()
 
-    def test_km6_llama_server_auto_discovery(self):
+    def test_no_silent_fallback_to_termux_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             fake_home = Path(tmp)
-            exe = fake_home / "hambak-build" / "build-android" / "bin" / "llama-server"
-            exe.parent.mkdir(parents=True, exist_ok=True)
-            exe.write_bytes(b"\x7fELF" + b"\x00" * 64)
-            exe.chmod(0o755)
+            termux_exe = fake_home / "hambak-build" / "build-android" / "bin" / "llama-server"
+            termux_exe.parent.mkdir(parents=True, exist_ok=True)
+            termux_exe.write_bytes(b"\x7fELF" + b"\x00" * 64)
+            termux_exe.chmod(0o755)
             with mock.patch.dict(os.environ, {"HOME": str(fake_home)}), mock.patch.object(
                 Path, "home", return_value=fake_home
-            ):
+            ), mock.patch.object(self.mod, "BASE_DIR", fake_home / "hambak-ai"):
                 found = self.mod.find_llama_server({"llama_server_path": ""})
-                self.assertEqual(found, exe)
+                self.assertIsNone(found, "Must NOT silently fall back to Termux-linked custom build")
+
+                # Standalone bin/llama-server IS discovered
+                standalone = fake_home / "hambak-ai" / "bin" / "llama-server"
+                standalone.parent.mkdir(parents=True, exist_ok=True)
+                standalone.write_bytes(b"\x7fELF" + b"\x00" * 64)
+                standalone.chmod(0o755)
+                found2 = self.mod.find_llama_server({"llama_server_path": ""})
+                self.assertEqual(found2, standalone)
 
     def test_build_llama_env_includes_lib_and_extra_dirs(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -293,6 +301,65 @@ class TestAndroidKitV12(unittest.TestCase):
             finally:
                 httpd.shutdown()
                 httpd.server_close()
+
+
+    def test_secret_redaction_masks_node_tokens(self):
+        raw = "Failed calling API with Bearer hbk_node_abc123def4567890 in headers"
+        redacted = self.mod._redact_secrets(raw)
+        self.assertNotIn("abc123def4567890", redacted)
+        self.assertIn("hbk_node_[REDACTED]", redacted)
+
+    def test_classify_llama_failure_permanent_vs_transient(self):
+        r_sigill, rec_sigill = self.mod.classify_llama_failure(-4, "")
+        self.assertFalse(rec_sigill)
+        self.assertIn("SIGILL", r_sigill)
+
+        r_oom, rec_oom = self.mod.classify_llama_failure(-9, "")
+        self.assertFalse(rec_oom)
+        self.assertIn("OOM", r_oom)
+
+        r_so, rec_so = self.mod.classify_llama_failure(127, "CANNOT LINK EXECUTABLE: library libllama.so not found")
+        self.assertFalse(rec_so)
+        self.assertIn("library", r_so.lower())
+
+        r_port, rec_port = self.mod.classify_llama_failure(1, "Address already in use")
+        self.assertFalse(rec_port)
+        self.assertIn("port", r_port.lower())
+
+        r_arg, rec_arg = self.mod.classify_llama_failure(1, "error: invalid argument: --bad-flag")
+        self.assertFalse(rec_arg)
+        self.assertIn("argument", r_arg.lower())
+
+        r_segv, rec_segv = self.mod.classify_llama_failure(-11, "Segmentation fault")
+        self.assertTrue(rec_segv)
+        self.assertIn("SIGSEGV", r_segv)
+
+    def test_execute_node_command_delete_requires_confirm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            m = Path(tmp) / "tiny.gguf"
+            m.write_bytes(b"GGUF\x03\x00\x00\x00" + b"\x00" * 64)
+            cfg = {"models_dir": tmp, "server_url": "", "node_token": ""}
+            job = {"id": "job_test_del", "options": {"kind": "node_command", "command": "delete_model", "filename": "tiny.gguf", "confirm": False}}
+            with mock.patch.object(self.mod, "api_post") as post_mock:
+                self.mod.execute_node_command(cfg, job)
+                self.assertTrue(m.exists(), "delete_model without confirm=true must NOT delete file")
+                self.assertTrue(any("/fail" in str(c.args[1]) for c in post_mock.call_args_list))
+
+    def test_execute_node_command_verify_model_marks_sha256(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            m = Path(tmp) / "sample.gguf"
+            m.write_bytes(b"GGUF\x03\x00\x00\x00" + b"\x01" * 128)
+            sha_file = Path(tmp) / "sha256_verified_models.json"
+            cfg = {"models_dir": tmp, "server_url": "", "node_token": ""}
+            job = {"id": "job_test_ver", "options": {"kind": "node_command", "command": "verify_model", "filename": "sample.gguf"}}
+            with mock.patch.object(self.mod, "SHA256_MODELS_PATH", sha_file), mock.patch.object(
+                self.mod, "api_post"
+            ) as post_mock, mock.patch.object(self.mod, "send_heartbeat_now"):
+                self.mod.execute_node_command(cfg, job)
+                self.assertTrue(any("/complete" in str(c.args[1]) for c in post_mock.call_args_list))
+                saved = json.loads(sha_file.read_text(encoding="utf-8"))
+                self.assertIn("sample.gguf", saved)
+                self.assertEqual(saved["sample.gguf"]["sha256"], hashlib.sha256(m.read_bytes()).hexdigest())
 
 
 if __name__ == "__main__":

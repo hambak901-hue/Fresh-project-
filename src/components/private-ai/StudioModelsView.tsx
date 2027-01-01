@@ -28,6 +28,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { copyToClipboard } from '../../lib/copyToClipboard';
 import { privateAiStudioApi } from '../../lib/privateAiStudioApi';
 import type {
   CompatibilityReport,
@@ -682,10 +683,14 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
     }
   };
 
-  const copyText = (text: string, key: string) => {
-    navigator.clipboard?.writeText(text).catch(() => {});
-    setCopiedPathKey(key);
-    window.setTimeout(() => setCopiedPathKey((prev) => (prev === key ? null : prev)), 1800);
+  const copyText = async (text: string, key: string) => {
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopiedPathKey(key);
+      window.setTimeout(() => setCopiedPathKey((prev) => (prev === key ? null : prev)), 1800);
+    } else {
+      setActionErr('Clipboard copy was blocked by this browser. Select the text and copy manually.');
+    }
   };
 
   const handleInspectGguf = async (model: StudioModel) => {
@@ -766,6 +771,20 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
       await onRefresh();
     } catch (err: any) {
       setActionErr(err?.message || 'Revoke failed.');
+    }
+  };
+
+  const handleRotateNodeKey = async (node: StudioNode) => {
+    setActionErr(null);
+    setActionMsg(null);
+    try {
+      const res = await privateAiStudioApi.rotateNodeCredential(node.id);
+      setOneTimeCred(res.one_time_credential);
+      setCopiedCred(false);
+      setActionMsg(`Generated a new API key for '${node.name}'. Copy it from the yellow box above — it will not be shown again.`);
+      await onRefresh();
+    } catch (err: any) {
+      setActionErr(err?.message || 'Failed to rotate node API key.');
     }
   };
 
@@ -2058,17 +2077,26 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                     One-time node credential — shown once only:
                   </p>
                   <div className="flex items-center gap-2">
-                    <code className="flex-1 px-3 py-2 rounded-lg bg-[#131314] text-[12px] font-mono text-white break-all">
-                      {oneTimeCred}
-                    </code>
+                    <input
+                      type="text"
+                      readOnly
+                      value={oneTimeCred}
+                      onFocus={(e) => e.currentTarget.select()}
+                      aria-label="One-time node credential"
+                      className="flex-1 min-w-0 px-3 py-2 rounded-lg bg-[#131314] border border-white/[0.1] text-[12px] font-mono text-white select-all"
+                    />
                     <button
                       type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(oneTimeCred).catch(() => {});
-                        setCopiedCred(true);
-                        setTimeout(() => setCopiedCred(false), 1800);
+                      onClick={async () => {
+                        const ok = await copyToClipboard(oneTimeCred);
+                        if (ok) {
+                          setCopiedCred(true);
+                          window.setTimeout(() => setCopiedCred(false), 1800);
+                        } else {
+                          setActionErr('Clipboard copy was blocked by this browser. Select the API key and copy manually.');
+                        }
                       }}
-                      className="h-9 px-3 rounded-lg bg-[#2E3033] text-white text-[12px] flex items-center gap-1.5"
+                      className="h-9 px-3 rounded-lg bg-[#2E3033] hover:bg-[#3A3D41] text-white text-[12px] flex items-center gap-1.5 shrink-0"
                     >
                       {copiedCred ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                       <span>{copiedCred ? 'Copied' : 'Copy'}</span>
@@ -2134,6 +2162,16 @@ export const StudioModelsView: React.FC<StudioModelsViewProps> = ({
                               >
                                 <KeyRound className="w-3.5 h-3.5" />
                                 <span>Token</span>
+                              </button>
+                            )}
+                            {node.status !== 'revoked' && (
+                              <button
+                                type="button"
+                                onClick={() => handleRotateNodeKey(node)}
+                                className="h-8 px-3 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-[12px] text-amber-200 inline-flex items-center gap-1.5"
+                              >
+                                <KeyRound className="w-3.5 h-3.5" />
+                                <span>New Key</span>
                               </button>
                             )}
                             <button

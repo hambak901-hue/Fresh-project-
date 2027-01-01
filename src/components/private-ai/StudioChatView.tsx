@@ -59,6 +59,7 @@ interface StudioChatViewProps {
   localModelId: string | null;
   localDeviceLabel: string;
   streamingText?: string | null;
+  streamingTps?: number | null;
   routingNotice?: string | null;
   onToggleLocalBrowser: (enable: boolean) => void;
   onSelectModel: (modelId: string | null) => void;
@@ -172,6 +173,7 @@ export const StudioChatView: React.FC<StudioChatViewProps> = ({
   localModelId,
   localDeviceLabel,
   streamingText,
+  streamingTps,
   routingNotice,
   onToggleLocalBrowser,
   onSelectModel,
@@ -611,8 +613,16 @@ export const StudioChatView: React.FC<StudioChatViewProps> = ({
                   <span>
                     {useLocalBrowser
                       ? `Streaming locally on ${localDeviceLabel} (Zero Cloud)`
+                      : activeNode?.device_class === 'android_local'
+                      ? 'On-Device Android Inference · Zero Cloud Compute'
                       : 'Streaming from local CPU pull queue (Zero Cloud API)'}
                   </span>
+                  {streamingTps && streamingTps > 0 ? (
+                    <>
+                      <span>·</span>
+                      <span className="font-mono tabular-nums text-emerald-200">{streamingTps.toFixed(1)} tok/s</span>
+                    </>
+                  ) : null}
                 </div>
                 <div className="text-[#E3E3E3]">
                   {renderMessageBlocks(streamingText || 'Thinking locally...', handleCopy, copiedId)}
@@ -632,6 +642,24 @@ export const StudioChatView: React.FC<StudioChatViewProps> = ({
               {error}
             </div>
           )}
+          {explicitNode &&
+            explicitNode.status === 'online' &&
+            explicitNode.runtime_type === 'llama_cpp_pull' &&
+            (explicitNode.loaded_models?.length || 0) === 0 &&
+            !error && (
+              <div className="mb-2.5 px-3.5 py-2 rounded-xl bg-amber-500/10 border border-amber-400/25 text-amber-200 text-[12px] flex items-center justify-between gap-2">
+                <span>
+                  {explicitNode.name} is online in <strong>standby</strong> — no model is loaded in RAM yet. Open Devices to click <strong>Load</strong> on a model before chatting.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onNavigateSection('devices')}
+                  className="shrink-0 underline text-white font-medium"
+                >
+                  Load Model
+                </button>
+              </div>
+            )}
           {routingNotice && !error && (
             <div className="mb-2.5 px-3.5 py-2 rounded-xl bg-[#1E242E] border border-[#3B7BFA]/30 text-[#C8DCFF] text-[12px] flex items-center justify-between gap-2">
               <span>{routingNotice}</span>

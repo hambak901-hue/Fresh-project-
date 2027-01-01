@@ -21,6 +21,7 @@ const getArg = (prefix) => {
 };
 
 const TARGET = getArg('--target=').trim().toLowerCase();
+const ONLY_SCOPE = getArg('--only=').trim().toLowerCase();
 const ROLLBACK_ID = getArg('--rollback=').trim();
 const CONFIRM_PROD_FLAG = args.includes('--confirm-production');
 const DRY_RUN = args.includes('--dry-run');
@@ -251,6 +252,21 @@ function verifyHealth() {
   console.log(`Health check (${baseUrl}/api/health): ${res.stdout?.trim() || '(no response)'}`);
   const hdr = spawnSync('curl', ['-sI', '-m', '15', `${baseUrl}/`], { encoding: 'utf-8' });
   console.log('HTTP headers:\n' + (hdr.stdout || '').split('\n').slice(0, 6).join('\n'));
+  if (ONLY_SCOPE === 'android-runtime-v1.2.1' || ONLY_SCOPE === 'android-runtime-v1.2.2') {
+    const ver = ONLY_SCOPE.replace('android-runtime-v', '');
+    const checks = [
+      ['manifest_json', ['-sS', '-m', '15', '-o', '/dev/null', '-w', '%{http_code}', `${baseUrl}/downloads/RELEASE_MANIFEST_v${ver}.json`]],
+      ['complete_bundle_range', ['-sS', '-m', '15', '-o', '/dev/null', '-H', 'Range: bytes=0-1023', '-w', '%{http_code}', `${baseUrl}/downloads/hambak-android-ai-runtime-complete-v${ver}-arm64.tar.gz`]],
+      ['kit_zip_head', ['-sS', '-m', '15', '-I', '-o', '/dev/null', '-w', '%{http_code}', `${baseUrl}/downloads/hambak-android-ai-node-v${ver}.zip`]],
+      ['admin_binaries_auth', ['-sS', '-m', '15', '-o', '/dev/null', '-w', '%{http_code}', `${baseUrl}/api/admin/ai/runtime/binaries`]],
+      ['node_manifest_api', ['-sS', '-m', '15', '-o', '/dev/null', '-w', '%{http_code}', `${baseUrl}/api/node/v1/runtime/manifest`]],
+      ['node_command_auth', ['-sS', '-m', '15', '-X', 'POST', '-H', 'Content-Type: application/json', '-d', '{}', '-o', '/dev/null', '-w', '%{http_code}', `${baseUrl}/api/admin/ai/runtime/nodes/test/command`]],
+    ];
+    for (const [label, cargs] of checks) {
+      const r = spawnSync('curl', cargs, { encoding: 'utf-8' });
+      console.log(`Verify ${label}: HTTP ${String(r.stdout || '').trim() || 'ERR'}`);
+    }
+  }
 }
 
 if (ROLLBACK_ID) {
@@ -320,22 +336,84 @@ const androidKitFiles = [...androidKitApiFiles, ...androidKitMirrorFiles];
 const runtimeBinaryFiles = fs.existsSync('public/downloads/runtimes')
   ? collectFiles('public/downloads/runtimes', `${remoteRoot}/downloads/runtimes`)
   : [];
-const rawUploads = [...distFiles, ...apiFiles, ...backendMirrorFiles, ...nodeKitFiles, ...androidKitFiles, ...runtimeBinaryFiles];
-const seenRemote = new Set();
-const allUploads = rawUploads.filter((item) => {
-  if (seenRemote.has(item.remotePath)) return false;
-  seenRemote.add(item.remotePath);
-  return true;
-});
+if (ONLY_SCOPE && ONLY_SCOPE !== 'android-runtime-v1.2.1' && ONLY_SCOPE !== 'android-runtime-v1.2.2') {
+  fail(`Unknown --only scope "${ONLY_SCOPE}". Supported: android-runtime-v1.2.1, android-runtime-v1.2.2`);
+}
+
+let allUploads;
+let summaryLabel;
+if (ONLY_SCOPE === 'android-runtime-v1.2.1' || ONLY_SCOPE === 'android-runtime-v1.2.2') {
+  const ver = ONLY_SCOPE.replace('android-runtime-v', '');
+  const phpRelPaths = [
+    'services/PrivateAiStudio/RuntimeBinaryCatalogService.php',
+    'services/PrivateAiStudio/RuntimeRouterService.php',
+    'services/PrivateAiStudio/NodePullQueueService.php',
+    'controllers/NodeQueueController.php',
+    'controllers/PrivateAiStudioController.php',
+    'index.php',
+  ];
+  const targetedPhp = [];
+  for (const rel of phpRelPaths) {
+    const localPath = path.join('backend', rel);
+    if (!fs.existsSync(localPath)) fail(`Missing required PHP file: ${localPath}`);
+    targetedPhp.push({ localPath, remotePath: `${remoteRoot}/api/${rel}` });
+    targetedPhp.push({ localPath, remotePath: `${remoteRoot}/backend/${rel}` });
+  }
+  const targetedDist = [
+    ...(fs.existsSync('dist/index.html') ? [{ localPath: 'dist/index.html', remotePath: `${remoteRoot}/index.html` }] : []),
+    ...(fs.existsSync('dist/sw.js') ? [{ localPath: 'dist/sw.js', remotePath: `${remoteRoot}/sw.js` }] : []),
+    ...(fs.existsSync('dist/manifest.webmanifest') ? [{ localPath: 'dist/manifest.webmanifest', remotePath: `${remoteRoot}/manifest.webmanifest` }] : []),
+    ...collectFiles('dist/assets', `${remoteRoot}/assets`),
+  ];
+  const targetedDownloads = [
+    `hambak-android-ai-runtime-complete-v${ver}-arm64.tar.gz`,
+    `hambak-android-ai-runtime-complete-v${ver}-arm64.tar.gz.sha256`,
+    `hambak-android-ai-node-v${ver}.zip`,
+    `hambak-android-ai-node-v${ver}.zip.sha256`,
+    `RELEASE_MANIFEST_v${ver}.json`,
+  ]
+    .map((f) => path.join('dist/downloads', f))
+    .filter((lp) => fs.existsSync(lp))
+    .map((lp) => ({ localPath: lp, remotePath: `${remoteRoot}/downloads/${path.basename(lp)}` }));
+  const targetedHtaccess = fs.existsSync('.htaccess')
+    ? [{ localPath: '.htaccess', remotePath: `${remoteRoot}/.htaccess` }]
+    : [];
+  if (targetedDist.length === 0) {
+    fail('dist/ is missing or empty. Run `npm run build` first.');
+  }
+  if (targetedDownloads.length < 5) {
+    fail(`One or more required Android v${ver} download artifacts are missing in dist/downloads/. Run \`npm run build\` first.`);
+  }
+  const rawTargeted = [...targetedHtaccess, ...targetedDist, ...targetedPhp, ...androidKitFiles, ...runtimeBinaryFiles, ...targetedDownloads];
+  const seenT = new Set();
+  allUploads = rawTargeted.filter((item) => {
+    if (seenT.has(item.remotePath)) return false;
+    seenT.add(item.remotePath);
+    return true;
+  });
+  summaryLabel = `scope=${ONLY_SCOPE} htaccess=${targetedHtaccess.length} dist=${targetedDist.length} php=${targetedPhp.length} androidKit=${androidKitFiles.length} runtimes=${runtimeBinaryFiles.length} downloads=${targetedDownloads.length}`;
+} else {
+  const rawUploads = [...distFiles, ...apiFiles, ...backendMirrorFiles, ...nodeKitFiles, ...androidKitFiles, ...runtimeBinaryFiles];
+  const seenRemote = new Set();
+  allUploads = rawUploads.filter((item) => {
+    if (seenRemote.has(item.remotePath)) return false;
+    seenRemote.add(item.remotePath);
+    return true;
+  });
+  summaryLabel = `scope=full dist=${distFiles.length} api=${apiFiles.length} backend=${backendMirrorFiles.length} nodeKit=${nodeKitFiles.length} androidKit=${androidKitFiles.length} runtimes=${runtimeBinaryFiles.length}`;
+}
 
 if (distFiles.length === 0) {
   fail('dist/ is missing or empty. Run `npm run build` first.');
 }
 
 if (DRY_RUN) {
-  console.log(
-    `[DRY RUN] Target=${TARGET} Remote=${remoteRoot} Port=${SFTP_PORT} Files=${allUploads.length} (dist=${distFiles.length}, api=${apiFiles.length}, backend=${backendMirrorFiles.length}, nodeKit=${nodeKitFiles.length}, androidKit=${androidKitFiles.length}, runtimes=${runtimeBinaryFiles.length})`
-  );
+  console.log(`[DRY RUN] Target=${TARGET} Remote=${remoteRoot} Port=${SFTP_PORT} Files=${allUploads.length} (${summaryLabel})`);
+  if (ONLY_SCOPE === 'android-runtime-v1.2.1' || ONLY_SCOPE === 'android-runtime-v1.2.2') {
+    for (const u of allUploads) {
+      if (!u.remotePath.includes('/assets/')) console.log(`  - ${u.remotePath}`);
+    }
+  }
   process.exit(0);
 }
 
