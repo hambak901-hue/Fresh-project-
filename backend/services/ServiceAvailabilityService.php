@@ -469,7 +469,7 @@ class ServiceAvailabilityService
         if (str_contains($m, 'unsupported') || str_contains($m, 'not supported')) {
             return ['code' => 'UNSUPPORTED_SERVICE', 'provider_status' => 'UNSUPPORTED', 'threshold' => 1, 'permanent' => true];
         }
-        if (str_contains($m, 'maintenance') || str_contains($m, 'suspended')) {
+        if (str_contains($m, 'maintenance') || str_contains($m, 'suspended') || str_contains($m, 'not available at the moment') || str_contains($m, 'data service not available') || str_contains($m, 'service is not available') || str_contains($m, 'currently unavailable') || str_contains($m, 'temporarily unavailable')) {
             return ['code' => 'PROVIDER_MAINTENANCE', 'provider_status' => 'MAINTENANCE', 'threshold' => 1, 'permanent' => false];
         }
         if (str_contains($m, 'timed out') || str_contains($m, 'timeout') || str_contains($m, 'could not resolve') || str_contains($m, 'connection reset')) {
@@ -479,7 +479,6 @@ class ServiceAvailabilityService
         if (str_contains($m, 'api route failed') || str_contains($m, 'route failed') || str_contains($m, 'service unavailable') || $httpStatus >= 500) {
             return ['code' => 'UPSTREAM_ROUTE_FAILED', 'provider_status' => 'PROVIDER_ERROR', 'threshold' => 2, 'permanent' => false];
         }
-
         return ['code' => 'PROVIDER_FAILURE', 'provider_status' => 'PROVIDER_ERROR', 'threshold' => 3, 'permanent' => false];
     }
 
@@ -1531,6 +1530,7 @@ class ServiceAvailabilityService
             'total_filtered' => count($filtered),
             'items' => array_slice($filtered, 0, 250),
             'recent_events' => $recentEvents,
+            'monitor_status' => $this->getUlamadataMonitorStatus(),
             'priority_watch' => [
                 'locked_loss_plans' => ['plan_ud_181', 'plan_ud_245', 'plan_ud_221', 'plan_ud_222'],
                 'monitored_route_errors' => ['plan_ud_247'],
@@ -1662,5 +1662,245 @@ class ServiceAvailabilityService
             );
         } catch (Throwable) {
         }
+    }
+
+    /**
+     * Reads persisted automated Ulamadata monitoring telemetry plus pending reconciliation count.
+     */
+    public function getUlamadataMonitorStatus(): array
+    {
+        $status = [
+            'provider_id' => 'ulamadata',
+            'provider_health' => 'UNKNOWN',
+            'last_synced_at' => null,
+            'last_attempt_at' => null,
+            'next_scheduled_at' => null,
+            'cron_stale' => true,
+            'newly_discovered' => 0,
+            'updated_prices' => 0,
+            'auto_disabled' => 0,
+            'auto_reactivated' => 0,
+            'below_cost_paused' => 0,
+            'missing_upstream' => 0,
+            'pending_reconciliation' => 0,
+            'wallet_balance' => null,
+            'last_error' => null,
+            'categories' => [],
+        ];
+        try {
+            $row = $this->db->fetchOne("SELECT setting_value FROM system_settings WHERE setting_key = 'ulamadata_monitor_status' LIMIT 1");
+            if ($row && !empty($row['setting_value'])) {
+                $decoded = json_decode((string)$row['setting_value'], true);
+                if (is_array($decoded)) {
+                    $status = array_merge($status, $decoded);
+                }
+            }
+        } catch (Throwable) {
+        }
+        try {
+            $pend = $this->db->fetchOne("SELECT COUNT(*) AS c FROM telecom_orders WHERE status = 'pending'");
+            $status['pending_reconciliation'] = (int)($pend['c'] ?? 0);
+        } catch (Throwable) {
+        }
+        $lastSyncTs = !empty($status['last_synced_at']) ? (int)strtotime((string)$status['last_synced_at']) : 0;
+        $status['cron_stale'] = ($lastSyncTs <= 0) || ((time() - $lastSyncTs) > 1800);
+        return $status;
+    }
+
+    /**
+     * Automated Ulamadata catalogue monitor & availability reconciler.
+     * - Checks provider reachability FIRST so outages/timeouts NEVER wipe the catalogue.
+     * - Runs idempotent catalogue syncs preserving admin prices & admin_disabled restrictions.
+     * - Auto-disables confirmed missing/below-cost/anomalous packages and logs events.
+     * - Auto-reactivates eligible sync_disabled packages once confirmed back & profitable.
+     */
+    public function syncUlamadataAvailability(?array $actor = null): array
+    {
+        $startedAt = gmdate('c');
+        $nextAt = gmdate('c', time() + 600);
+        $actorId = $actor ? (string)($actor['id'] ?? '') : null;
+        $actorName = $actor ? (string)($actor['full_name'] ?? ($actor['email'] ?? 'Admin')) : 'AutoMonitor';
+
+        $adapter = new \HambakTech\Adapters\Telecom\UlamaDataAdapter();
+        if (!$adapter->hasCredentials()) {
+            return $this->persistMonitorStatus([
+                'provider_health' => 'UNCONFIGURED',
+                'last_attempt_at' => $startedAt,
+                'next_scheduled_at' => $nextAt,
+                'last_error' => 'Ulamadata API credentials are not configured.',
+            ]);
+        }
+
+        // 1. Pre-flight provider reachability check (guards against wiping catalogue during outage)
+        $ping = $adapter->ping();
+        $walletBalance = null;
+        try {
+            $bal = $adapter->checkBalance();
+            $walletBalance = isset($bal['balance']) ? (float)$bal['balance'] : null;
+        } catch (Throwable $e) {
+            $errMsg = $e->getMessage();
+            $isAuthErr = str_contains(strtolower($errMsg), '401') || str_contains(strtolower($errMsg), 'unauthenticated') || str_contains(strtolower($errMsg), 'auth');
+            $health = $isAuthErr ? 'PROVIDER_OUTAGE' : 'TEMPORARILY_UNVERIFIED';
+            $this->logEvent('system', 'ulamadata_monitor', 'MONITOR_OUTAGE_GUARD', null, $health, 'ulamadata', $health, "Catalogue sync skipped to prevent false deactivation: {$errMsg}", $actorId, $actorName);
+            return $this->persistMonitorStatus([
+                'provider_health' => $health,
+                'last_attempt_at' => $startedAt,
+                'next_scheduled_at' => $nextAt,
+                'last_error' => substr($errMsg, 0, 300),
+                'skipped_due_to_outage' => true,
+            ]);
+        }
+
+        if (($ping['status'] ?? '') !== 'operational' && $walletBalance === null) {
+            return $this->persistMonitorStatus([
+                'provider_health' => 'PROVIDER_OUTAGE',
+                'last_attempt_at' => $startedAt,
+                'next_scheduled_at' => $nextAt,
+                'last_error' => 'Ulamadata reachability check did not confirm operational status.',
+                'skipped_due_to_outage' => true,
+            ]);
+        }
+
+        // 2. Snapshot current data plan states to detect transitions & protect admin overrides
+        $beforePlans = [];
+        try {
+            foreach ($this->db->fetchAll("SELECT id, is_active, wholesale_cost, price, disabled_reason FROM telecom_plans WHERE id LIKE 'plan_ud_%' OR provider_id = 'ulamadata'") as $r) {
+                $beforePlans[(string)$r['id']] = $r;
+            }
+        } catch (Throwable) {
+        }
+
+        $categories = [];
+        $newlyDiscovered = 0;
+        $updatedPrices = 0;
+        $autoDisabled = 0;
+        $autoReactivated = 0;
+        $belowCostPaused = 0;
+        $missingUpstream = 0;
+        $errors = [];
+
+        // 3. Idempotent sync across all officially supported read endpoints
+        try {
+            $dataRes = $adapter->syncLivePlans(false);
+            $categories['data'] = $dataRes;
+            $newlyDiscovered += (int)($dataRes['inserted_count'] ?? 0);
+            $belowCostPaused += (int)($dataRes['below_cost_locked_disabled'] ?? 0);
+            $missingUpstream += (int)($dataRes['missing_upstream_count'] ?? 0);
+        } catch (Throwable $e) {
+            $errors['data'] = substr($e->getMessage(), 0, 240);
+        }
+
+        try {
+            $cabRes = $adapter->syncCablePackages(false);
+            $categories['cable'] = $cabRes;
+            $newlyDiscovered += (int)($cabRes['inserted_count'] ?? 0);
+        } catch (Throwable $e) {
+            $errors['cable'] = substr($e->getMessage(), 0, 240);
+        }
+
+        try {
+            $eleRes = $adapter->syncElectricityDiscos();
+            $categories['electricity'] = $eleRes;
+            $newlyDiscovered += (int)($eleRes['inserted_count'] ?? 0);
+        } catch (Throwable $e) {
+            $errors['electricity'] = substr($e->getMessage(), 0, 240);
+        }
+
+        try {
+            $examRes = $adapter->syncExamPackages(false);
+            $categories['exam'] = $examRes;
+            $newlyDiscovered += (int)($examRes['inserted_count'] ?? 0);
+        } catch (Throwable $e) {
+            $errors['exam'] = substr($e->getMessage(), 0, 240);
+        }
+
+        try {
+            $pinRes = $adapter->syncAirtimePinCatalogue(false);
+            $categories['airtime_pin'] = $pinRes;
+        } catch (Throwable $e) {
+            $errors['airtime_pin'] = substr($e->getMessage(), 0, 240);
+        }
+
+        // 4. Detect exact per-plan transitions (price drift, auto-disable, auto-reactivate)
+        try {
+            $afterPlans = $this->db->fetchAll("SELECT id, name, is_active, wholesale_cost, price, disabled_reason FROM telecom_plans WHERE id LIKE 'plan_ud_%' OR provider_id = 'ulamadata'");
+            foreach ($afterPlans as $ap) {
+                $id = (string)$ap['id'];
+                $prev = $beforePlans[$id] ?? null;
+                $wasActive = $prev ? ((int)$prev['is_active'] === 1) : false;
+                $isActive = ((int)$ap['is_active'] === 1);
+                $prevCost = $prev ? round((float)$prev['wholesale_cost'], 2) : null;
+                $newCost = round((float)$ap['wholesale_cost'], 2);
+                $sell = round((float)$ap['price'], 2);
+                $disReason = (string)($ap['disabled_reason'] ?? '');
+
+                if ($prev !== null && $prevCost !== null && abs($newCost - $prevCost) >= 0.01) {
+                    $updatedPrices++;
+                    $this->logEvent('telecom_plan', $id, 'PRICE_UPDATED', $wasActive ? 'ACTIVE' : 'UNAVAILABLE', $isActive ? 'ACTIVE' : 'PRICE_REVIEW', 'ulamadata', null, sprintf('Provider cost changed ₦%.2f → ₦%.2f (sell ₦%.2f)', $prevCost, $newCost, $sell), $actorId, $actorName);
+                }
+                if ($prev !== null && $wasActive && !$isActive && $disReason !== 'admin_disabled') {
+                    $autoDisabled++;
+                    $this->logEvent('telecom_plan', $id, 'AUTO_DISABLED', 'ACTIVE', 'UNAVAILABLE', 'ulamadata', $disReason ?: 'MISSING_UPSTREAM', "Automatically disabled: {$disReason}", $actorId, $actorName);
+                } elseif ($prev !== null && !$wasActive && $isActive && $prev['disabled_reason'] !== 'admin_disabled' && $sell >= $newCost && $sell > 0) {
+                    $autoReactivated++;
+                    $this->logEvent('telecom_plan', $id, 'AUTO_REACTIVATED', 'UNAVAILABLE', 'ACTIVE', 'ulamadata', null, 'Verified back upstream with valid mapping and positive margin; automatically reactivated.', $actorId, $actorName);
+                }
+            }
+        } catch (Throwable) {
+        }
+
+        if ($autoDisabled > 0 || $autoReactivated > 0 || $newlyDiscovered > 0) {
+            $this->bumpCatalogVersion();
+        }
+
+        // Update cached provider wallet balance
+        if ($walletBalance !== null) {
+            try {
+                $this->db->execute("UPDATE providers SET balance = ?, updated_at = NOW() WHERE id = 'ulamadata'", [$walletBalance]);
+            } catch (Throwable) {
+            }
+        }
+
+        $summary = [
+            'provider_health' => empty($errors) ? 'AVAILABLE' : 'DEGRADED',
+            'last_synced_at' => gmdate('c'),
+            'last_attempt_at' => $startedAt,
+            'next_scheduled_at' => $nextAt,
+            'newly_discovered' => $newlyDiscovered,
+            'updated_prices' => $updatedPrices,
+            'auto_disabled' => $autoDisabled,
+            'auto_reactivated' => $autoReactivated,
+            'below_cost_paused' => $belowCostPaused,
+            'missing_upstream' => $missingUpstream,
+            'wallet_balance' => $walletBalance,
+            'last_error' => empty($errors) ? null : json_encode($errors),
+            'categories' => array_map(static fn($v) => is_array($v) ? [
+                'synced_count' => $v['synced_count'] ?? null,
+                'inserted_count' => $v['inserted_count'] ?? null,
+                'updated_count' => $v['updated_count'] ?? null,
+                'missing_upstream_count' => $v['missing_upstream_count'] ?? null,
+                'below_cost_locked_disabled' => $v['below_cost_locked_disabled'] ?? null,
+            ] : $v, $categories),
+        ];
+
+        $this->logEvent('system', 'ulamadata_monitor', 'AUTO_MONITOR_SYNC', null, $summary['provider_health'], 'ulamadata', null, "Automated sync completed: +{$newlyDiscovered} new, {$updatedPrices} price changes, {$autoDisabled} disabled, {$autoReactivated} reactivated.", $actorId, $actorName, $summary);
+
+        return $this->persistMonitorStatus($summary);
+    }
+
+    private function persistMonitorStatus(array $data): array
+    {
+        $merged = array_merge($this->getUlamadataMonitorStatus(), $data);
+        $json = json_encode($merged, JSON_UNESCAPED_SLASHES);
+        try {
+            $this->db->execute(
+                "INSERT INTO system_settings (id, setting_key, setting_value, category, description, updated_at)
+                 VALUES ('set_ulamadata_monitor_status', 'ulamadata_monitor_status', ?, 'telecom', 'Automated Ulamadata availability monitor telemetry', NOW())
+                 ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = NOW()",
+                [$json]
+            );
+        } catch (Throwable) {
+        }
+        return $merged;
     }
 }

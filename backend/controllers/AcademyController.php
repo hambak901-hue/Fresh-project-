@@ -1636,6 +1636,12 @@ class AcademyController
         }
 
         $reason = trim((string)($body['reason'] ?? ''));
+        $targetStatus = isset($body['status']) ? trim((string)$body['status']) : ($existing ? (string)$existing['status'] : 'draft');
+        $effectivePrice = $priceProvided ? $priceVal : $existingPriceNorm;
+        $prevStatus = $existing ? (string)($existing['status'] ?? '') : '';
+        if ($targetStatus === 'enrolling' && $effectivePrice === null && (!$existing || $prevStatus !== 'enrolling')) {
+            Response::error('Cannot open enrollment for a course without a configured tuition price. Save as draft until priced.', 422);
+        }
 
         $deliveryModes = array_key_exists('delivery_modes', $body)
             ? (trim((string)$body['delivery_modes']) ?: 'physical,online,hybrid')

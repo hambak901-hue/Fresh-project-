@@ -227,41 +227,56 @@ class UlamaDataAdapter implements TelecomAdapterInterface
         $reference = $payload['request-id'] ?? ($payload['ident'] ?? ($payload['reference'] ?? ($parsed['ident'] ?? null)));
         $this->logProviderCall($endpoint, $method, $statusCode, $payload, $parsed ?: $rawResponse, $latencyMs, $reference);
 
-        if ($rawResponse === false) {
-            $reqId = isset($payload['request-id']) ? trim((string)$payload['request-id']) : '';
-            if ($curlErrno === CURLE_OPERATION_TIMEDOUT && strtoupper($method) === 'POST' && $reqId !== '' && !str_starts_with($endpoint, '/api/transaction/')) {
-                try {
-                    $recheck = $this->queryTransaction($reqId);
-                    $reStatus = strtolower(trim((string)($recheck['status'] ?? ($recheck['Status'] ?? ''))));
-                    if (in_array($reStatus, ['success', 'successful', 'delivered', 'completed'], true)) {
-                        return [
-                            'status_code' => 200,
-                            'latency_ms' => $latencyMs,
-                            'data' => $recheck,
-                            'raw' => json_encode($recheck),
-                        ];
-                    }
-                    if (in_array($reStatus, ['failed', 'fail', 'error', 'reversed'], true)) {
-                        $errMsg = (string)($recheck['message'] ?? ($recheck['api_response'] ?? 'Transaction failed upstream after timeout'));
-                        throw new RuntimeException($errMsg);
-                    }
-                } catch (RuntimeException $re) {
-                    if (!str_contains($re->getMessage(), 'network communication error') && !str_contains($re->getMessage(), 'HTTP 404')) {
-                        throw $re;
-                    }
-                } catch (\Throwable) {
+        $reqId = isset($payload['request-id']) ? trim((string)$payload['request-id']) : '';
+        $isMutatingPost = strtoupper($method) === 'POST' && $reqId !== '' && !str_starts_with($endpoint, '/api/transaction/');
+        $isAmbiguousCurlErr = ($rawResponse === false) && in_array($curlErrno, [CURLE_OPERATION_TIMEDOUT, CURLE_RECV_ERROR, CURLE_GOT_NOTHING, CURLE_SEND_ERROR], true);
+        $hasExplicitJsonFailure = is_array($parsed) && in_array(strtolower(trim((string)($parsed['status'] ?? ($parsed['Status'] ?? '')))), ['fail', 'failed', 'error', 'declined', 'rejected'], true);
+        $isAmbiguousGatewayHttp = ($rawResponse !== false) && in_array($statusCode, [408, 500, 502, 503, 504, 520, 521, 522, 523, 524], true) && !$hasExplicitJsonFailure;
+        $isAmbiguousSuccessBody = ($rawResponse !== false) && $statusCode >= 200 && $statusCode < 300 && !is_array($parsed);
+
+        if ($isMutatingPost && ($isAmbiguousCurlErr || $isAmbiguousGatewayHttp || $isAmbiguousSuccessBody)) {
+            try {
+                $recheck = $this->queryTransaction($reqId);
+                $reStatus = strtolower(trim((string)($recheck['status'] ?? ($recheck['Status'] ?? ''))));
+                if (in_array($reStatus, ['success', 'successful', 'delivered', 'completed'], true)) {
+                    return [
+                        'status_code' => 200,
+                        'latency_ms' => $latencyMs,
+                        'data' => $recheck,
+                        'raw' => json_encode($recheck),
+                    ];
                 }
-                return [
-                    'status_code' => 202,
-                    'latency_ms' => $latencyMs,
-                    'data' => [
-                        'status' => 'pending',
-                        'request-id' => $reqId,
-                        'message' => 'Carrier request timed out and is awaiting delivery confirmation. Use Check Status to verify.',
-                    ],
-                    'raw' => '',
-                ];
+                if (in_array($reStatus, ['failed', 'fail', 'error', 'reversed', 'refunded'], true)) {
+                    $errMsg = (string)($recheck['message'] ?? ($recheck['api_response'] ?? 'Transaction failed upstream after ambiguous response'));
+                    throw new RuntimeException($errMsg);
+                }
+            } catch (RuntimeException $re) {
+                $reLow = strtolower($re->getMessage());
+                if (
+                    !str_contains($reLow, 'network communication error')
+                    && !str_contains($reLow, 'timed out')
+                    && !str_contains($reLow, 'http 404')
+                    && !str_contains($reLow, 'http 5')
+                    && !str_contains($reLow, 'transaction_not_found')
+                ) {
+                    throw $re;
+                }
+            } catch (\Throwable) {
             }
+            return [
+                'status_code' => 202,
+                'latency_ms' => $latencyMs,
+                'data' => [
+                    'status' => 'pending',
+                    'request-id' => $reqId,
+                    'ambiguous_timeout' => true,
+                    'message' => 'Provider response was interrupted and is queued for status verification. Please do not retry yet.',
+                ],
+                'raw' => '',
+            ];
+        }
+
+        if ($rawResponse === false) {
             throw new RuntimeException("UlamaData network communication error: {$curlError} ({$url})");
         }
 
@@ -1258,30 +1273,45 @@ class UlamaDataAdapter implements TelecomAdapterInterface
                 $rawList = $rows;
             }
         } else {
+            $seenPlanIds = [];
             try {
                 $res = $this->executeHttp('/api/get-cable', 'GET');
                 $data = $res['data'];
                 $rows = isset($data['data']) && is_array($data['data']) ? $data['data'] : $data;
                 if (is_array($rows) && !empty($rows)) {
-                    $rawList = $rows;
+                    foreach ($rows as $r) {
+                        if (is_array($r)) {
+                            $pid = (int)($r['id'] ?? 0);
+                            if ($pid > 0) {
+                                $seenPlanIds[$pid] = true;
+                            }
+                            $rawList[] = $r;
+                        }
+                    }
                 }
             } catch (\Throwable) {
             }
-            if (empty($rawList)) {
-                foreach (['GOTV', 'DSTV', 'STARTIMES', 'SHOWMAX'] as $prov) {
-                    try {
-                        $res = $this->executeHttp('/api/get-cable-plan?cable=' . $prov, 'GET');
-                        $data = $res['data'];
-                        $rows = isset($data['data']) && is_array($data['data']) ? $data['data'] : $data;
-                        if (is_array($rows)) {
-                            foreach ($rows as $r) {
-                                if (is_array($r)) {
-                                    $rawList[] = $r;
+            // Supplement /api/get-cable with per-provider endpoints so valid bouquets omitted from summary are preserved
+            foreach (['GOTV', 'DSTV', 'STARTIMES', 'SHOWMAX'] as $prov) {
+                try {
+                    $res = $this->executeHttp('/api/get-cable-plan?cable=' . $prov, 'GET');
+                    $data = $res['data'];
+                    $rows = isset($data['data']) && is_array($data['data']) ? $data['data'] : $data;
+                    if (is_array($rows)) {
+                        foreach ($rows as $r) {
+                            if (is_array($r)) {
+                                $pid = (int)($r['id'] ?? 0);
+                                if ($pid > 0 && isset($seenPlanIds[$pid])) {
+                                    continue;
                                 }
+                                if ($pid > 0) {
+                                    $seenPlanIds[$pid] = true;
+                                }
+                                $rawList[] = $r;
                             }
                         }
-                    } catch (\Throwable) {
                     }
+                } catch (\Throwable) {
                 }
             }
         }
@@ -1421,7 +1451,7 @@ class UlamaDataAdapter implements TelecomAdapterInterface
         if (!empty($syncedIds)) {
             $placeholders = implode(',', array_fill(0, count($syncedIds), '?'));
             $this->db->execute(
-                "UPDATE cable_packages SET is_active = 0, updated_at = NOW() WHERE id NOT IN ({$placeholders})",
+                "UPDATE cable_packages SET is_active = 0, updated_at = NOW() WHERE provider_id = 'ulamadata' AND id NOT IN ({$placeholders})",
                 $syncedIds
             );
         }
@@ -1436,16 +1466,16 @@ class UlamaDataAdapter implements TelecomAdapterInterface
     }
 
     /**
-     * 7. Smartcard Validation (GET /api/cable/cable-validation?iuc=...&cable=1|2|3|4)
+     * 7. Smartcard Validation (POST /api/cable/cable-validation)
      */
     public function validateSmartcard(string $provider, string $smartcard): array
     {
         $cableId = is_numeric($provider) && (int)$provider > 0 ? (int)$provider : $this->getCableId($provider);
-        $query = http_build_query([
-            'iuc' => trim($smartcard),
+        $payload = [
             'cable' => $cableId,
-        ]);
-        $res = $this->executeHttp('/api/cable/cable-validation?' . $query, 'GET');
+            'iuc' => trim($smartcard),
+        ];
+        $res = $this->executeHttp('/api/cable/cable-validation', 'POST', $payload);
         $data = $res['data'];
 
         $statusRaw = strtolower(trim((string)($data['status'] ?? '')));
@@ -1652,7 +1682,7 @@ class UlamaDataAdapter implements TelecomAdapterInterface
         if (!empty($syncedIds)) {
             $placeholders = implode(',', array_fill(0, count($syncedIds), '?'));
             $this->db->execute(
-                "UPDATE electricity_discos SET is_active = 0, updated_at = NOW() WHERE id NOT IN ({$placeholders})",
+                "UPDATE electricity_discos SET is_active = 0, updated_at = NOW() WHERE provider_id = 'ulamadata' AND id NOT IN ({$placeholders})",
                 $syncedIds
             );
         }
@@ -1690,13 +1720,13 @@ class UlamaDataAdapter implements TelecomAdapterInterface
         }
 
         $mType = (strtolower(trim($meterType)) === 'postpaid') ? 'postpaid' : 'prepaid';
-        $query = http_build_query([
+        $payload = [
+            'disco' => $discoId,
             'meter_number' => trim($meterNumber),
             'meter_type' => $mType,
-            'disco' => $discoId,
-        ]);
+        ];
 
-        $res = $this->executeHttp('/api/bill/bill-validation?' . $query, 'GET');
+        $res = $this->executeHttp('/api/bill/bill-validation', 'POST', $payload);
         $data = $res['data'];
 
         $statusRaw = strtolower(trim((string)($data['status'] ?? '')));
@@ -1941,7 +1971,7 @@ class UlamaDataAdapter implements TelecomAdapterInterface
         if (!empty($syncedIds)) {
             $placeholders = implode(',', array_fill(0, count($syncedIds), '?'));
             $this->db->execute(
-                "UPDATE exam_packages SET is_active = 0, updated_at = NOW() WHERE id NOT IN ({$placeholders})",
+                "UPDATE exam_packages SET is_active = 0, updated_at = NOW() WHERE provider_id = 'ulamadata' AND id NOT IN ({$placeholders})",
                 $syncedIds
             );
         }
@@ -2154,6 +2184,7 @@ class UlamaDataAdapter implements TelecomAdapterInterface
         $updated = 0;
         $reactivated = 0;
         $anomaliesDisabled = 0;
+        $belowCostLockedDisabled = 0;
         $preservedOverrides = 0;
         $syncedIds = [];
 
@@ -2255,6 +2286,12 @@ class UlamaDataAdapter implements TelecomAdapterInterface
                     $nextActive = 0;
                     $nextSyncDis = 1;
                     $nextReason = 'price_anomaly';
+                } elseif ($isLocked && $prevReason !== 'admin_override' && $prevReason !== 'admin_disabled' && (float)($existing['price'] ?? 0) < $wholesale) {
+                    // Protect locked prices from silent overwrite while pausing below-cost plans from customer purchase
+                    $belowCostLockedDisabled++;
+                    $nextActive = 0;
+                    $nextSyncDis = 1;
+                    $nextReason = 'below_cost_locked';
                 } else {
                     $nextActive = $wasActive ? 1 : ($prevReason === 'admin_disabled' ? 0 : 1);
                     $nextSyncDis = 0;
@@ -2350,7 +2387,7 @@ class UlamaDataAdapter implements TelecomAdapterInterface
                      sync_disabled = 1,
                      disabled_reason = CASE WHEN id NOT LIKE 'plan_ud_%' THEN 'legacy_placeholder' ELSE 'missing_upstream' END,
                      updated_at = NOW()
-                 WHERE provider_id = 'ulamadata'
+                 WHERE (provider_id = 'ulamadata' OR id LIKE 'plan_ud_%')
                    AND (disabled_reason IS NULL OR disabled_reason NOT IN ('admin_disabled', 'admin_override'))
                    AND id NOT IN ({$placeholders})",
                 $syncedIds
@@ -2369,6 +2406,7 @@ class UlamaDataAdapter implements TelecomAdapterInterface
             'updated_count' => $updated,
             'reactivated_count' => $reactivated,
             'anomalies_disabled' => $anomaliesDisabled,
+            'below_cost_locked_disabled' => $belowCostLockedDisabled,
             'missing_upstream_count' => $missingUpstreamCount,
             'total_fetched' => count($livePlans),
         ]);
@@ -2379,6 +2417,7 @@ class UlamaDataAdapter implements TelecomAdapterInterface
             'updated_count' => $updated,
             'reactivated_count' => $reactivated,
             'anomalies_disabled' => $anomaliesDisabled,
+            'below_cost_locked_disabled' => $belowCostLockedDisabled,
             'missing_upstream_count' => $missingUpstreamCount,
             'preserved_overrides' => $preservedOverrides,
             'networks_cached' => count($networkMap),

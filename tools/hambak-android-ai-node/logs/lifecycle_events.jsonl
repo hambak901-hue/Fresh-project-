@@ -1,5 +1,0 @@
-{"ts": "2027-01-01T20:00:12Z", "event": "auth_failed", "pid": 1118, "path": "/api/node/v1/heartbeat", "reason": "contains a masked ellipsis ('\u2026') prefix hint instead of the full API key"}
-{"ts": "2027-01-01T20:00:16Z", "event": "auth_failed", "pid": 1118, "path": "/api/node/v1/heartbeat", "http": 401}
-{"ts": "2027-01-01T20:00:16Z", "event": "auth_token_reloaded", "pid": 1118}
-{"ts": "2027-01-01T20:00:16Z", "event": "cloud_recovered", "pid": 1118, "model": null}
-{"ts": "2027-01-01T20:00:17Z", "event": "auth_token_reloaded", "pid": 1118}

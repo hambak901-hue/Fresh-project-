@@ -686,7 +686,7 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
         setSwapEndpointEnabled(false);
         setSwapStatus({ status: 'invalid', message: 'Invalid Airtime-to-Cash configuration.' });
       } else {
-        const enabledFlag = Boolean((res as any).enabled ?? true);
+        const enabledFlag = Boolean((res as any).enabled ?? false);
         const activeConfigs = res.configs.filter((c) => c.enabled !== false);
         setSwapConfigs(res.configs);
         setSwapEndpointEnabled(enabledFlag);
@@ -815,7 +815,7 @@ export const TelecomPage: React.FC<TelecomPageProps> = ({
         : { available: true, status: 'available' as const, label: 'In stock' };
 
     const activeSwapConfigs = swapConfigs.filter((c) => c.enabled !== false);
-    const swapFlagEnabled = (configSwapEnabled ?? true) && swapEndpointEnabled;
+    const swapFlagEnabled = (configSwapEnabled ?? false) && swapEndpointEnabled;
     const swapOmittedFromPlans = catLoaded && !availableCategories.has('airtime_swap');
     const swapAvail =
       swapStatus.status === 'loading'

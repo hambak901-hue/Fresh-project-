@@ -4388,6 +4388,29 @@ export const api = {
     });
   },
 
+  async syncAdminUlamadataMonitor(): Promise<{
+    success: boolean;
+    message?: string;
+    provider_health?: string;
+    last_synced_at?: string | null;
+    next_scheduled_at?: string | null;
+    newly_discovered?: number;
+    updated_prices?: number;
+    auto_disabled?: number;
+    auto_reactivated?: number;
+    below_cost_paused?: number;
+    missing_upstream?: number;
+    pending_reconciliation?: number;
+    wallet_balance?: number | null;
+    cron_stale?: boolean;
+    last_error?: string | null;
+  }> {
+    return request('/api/admin/availability/ulamadata-sync', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  },
+
   async runAdminAvailabilityHealthCheck(): Promise<{
     success: boolean;
     checked_at: string;

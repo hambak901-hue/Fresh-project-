@@ -2484,7 +2484,14 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
           {(() => {
             const LOW_BALANCE_THRESHOLD = 5000;
             const lowBalanceProviders = providerConfigs
-              .filter(p => p.id !== 'hambak_manual' && typeof p.balance === 'number' && Number.isFinite(p.balance) && p.balance < LOW_BALANCE_THRESHOLD)
+              .filter(
+                p =>
+                  p.id !== 'hambak_manual' &&
+                  String(p.provider_type || '').toLowerCase() !== 'payment' &&
+                  typeof p.balance === 'number' &&
+                  Number.isFinite(p.balance) &&
+                  p.balance < LOW_BALANCE_THRESHOLD
+              )
               .sort((a, b) => Number(a.balance ?? 0) - Number(b.balance ?? 0));
             if (lowBalanceProviders.length === 0) return null;
             return (

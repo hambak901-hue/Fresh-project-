@@ -143,12 +143,53 @@ class VtpassAdapter implements TelecomAdapterInterface
         $raw = curl_exec($ch);
         $latencyMs = (int)round((microtime(true) - $startTime) * 1000);
         $statusCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curlErrno = curl_errno($ch);
         $curlError = curl_error($ch);
         curl_close($ch);
 
         $parsed = ($raw !== false && $raw !== '') ? json_decode((string)$raw, true) : null;
         $ref = $payload['request_id'] ?? null;
         $this->logProviderCall($endpoint, $method, $statusCode, $payload, $parsed ?: ($raw === false ? $curlError : $raw), $latencyMs, $ref);
+
+        $reqId = isset($payload['request_id']) ? trim((string)$payload['request_id']) : '';
+        $isMutatingPayPost = strtoupper($method) === 'POST' && $reqId !== '' && str_contains($endpoint, '/pay');
+        $isAmbiguousCurlErr = ($raw === false) && in_array($curlErrno, [CURLE_OPERATION_TIMEDOUT, CURLE_RECV_ERROR, CURLE_GOT_NOTHING], true);
+        $isAmbiguousGatewayHttp = ($raw !== false) && in_array($statusCode, [502, 504], true);
+
+        if ($isMutatingPayPost && ($isAmbiguousCurlErr || $isAmbiguousGatewayHttp)) {
+            try {
+                $recheck = $this->queryTransaction($reqId);
+                $reStatus = strtolower(trim((string)($recheck['status'] ?? ($recheck['content']['transactions']['status'] ?? ''))));
+                if (in_array($reStatus, ['delivered', 'success', 'successful', 'completed'], true)) {
+                    return [
+                        'status_code' => 200,
+                        'latency_ms' => $latencyMs,
+                        'data' => $recheck,
+                        'raw' => json_encode($recheck),
+                    ];
+                }
+                if (in_array($reStatus, ['failed', 'reversed'], true)) {
+                    $errMsg = (string)($recheck['response_description'] ?? ($recheck['message'] ?? 'Transaction failed upstream after ambiguous response'));
+                    throw new RuntimeException("VTpass Error: {$errMsg}");
+                }
+            } catch (RuntimeException $re) {
+                if (!str_contains($re->getMessage(), 'network error') && !str_contains($re->getMessage(), 'HTTP 404')) {
+                    throw $re;
+                }
+            } catch (\Throwable) {
+            }
+            return [
+                'status_code' => 202,
+                'latency_ms' => $latencyMs,
+                'data' => [
+                    'code' => '099',
+                    'response_description' => 'TRANSACTION IS PROCESSING',
+                    'requestId' => $reqId,
+                    'status' => 'pending',
+                ],
+                'raw' => '',
+            ];
+        }
 
         if ($raw === false) {
             throw new RuntimeException("VTpass network error: {$curlError}");

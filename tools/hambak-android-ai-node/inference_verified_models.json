@@ -1,8 +1,0 @@
-{
-  "test.gguf": {
-    "verified_at_utc": "2027-01-01T19:39:51Z",
-    "tok_per_sec": 45.4,
-    "latency_ms": 881,
-    "runtime_version": "hambak-android-node-1.2.2"
-  }
-}

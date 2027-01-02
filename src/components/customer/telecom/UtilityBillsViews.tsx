@@ -164,6 +164,10 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
       setFormError('Please select a Cable TV bouquet.');
       return;
     }
+    if (Number(selectedPkg.price ?? 0) <= 0) {
+      setFormError('Selected bouquet price is not configured. Please choose another package.');
+      return;
+    }
     if (!verifiedSub) {
       setFormError('Please click "Verify Smartcard" to confirm the subscriber account before proceeding.');
       return;
@@ -494,12 +498,13 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[300px] overflow-y-auto pr-1">
                 {packages.map((pkg) => {
+                  const priceValid = Number(pkg.price ?? 0) > 0;
                   const isSelected = selectedPkg?.id === pkg.id;
                   return (
                     <button
                       key={pkg.id}
                       type="button"
-                      disabled={blocked}
+                      disabled={blocked || !priceValid}
                       onClick={() => {
                         onDraftChange({ selectedPkgId: pkg.id });
                         setFormError(null);
@@ -512,7 +517,7 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
                     >
                       <span className="text-xs font-bold text-slate-900 dark:text-white">{pkg.name}</span>
                       <span className="text-sm font-black font-mono text-blue-700 dark:text-emerald-400 tabular-nums">
-                        {formatNaira(pkg.price)}
+                        {priceValid ? formatNaira(pkg.price) : 'Price Not Configured'}
                       </span>
                     </button>
                   );
@@ -530,7 +535,7 @@ export const CableTvServiceView: React.FC<CableTvServiceViewProps> = ({
             </div>
             <button
               type="submit"
-              disabled={blocked || !selectedPkg || !verifiedSub}
+              disabled={blocked || !selectedPkg || Number(selectedPkg.price ?? 0) <= 0 || !verifiedSub}
               className="min-h-[48px] px-6 py-3 rounded-xl bg-blue-700 hover:bg-blue-600 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition disabled:opacity-50"
             >
               <span>{blocked ? 'Service Unavailable' : 'Review Cable Renewal'}</span>
@@ -1080,7 +1085,7 @@ export const ElectricityServiceView: React.FC<ElectricityServiceViewProps> = ({
             </div>
             <button
               type="submit"
-              disabled={blocked || !verifiedMeter || safeAmount < minAmount}
+              disabled={blocked || !verifiedMeter || safeAmount < minAmount || (hasMaxLimit && safeAmount > maxAmountRaw)}
               className="min-h-[48px] px-6 py-3 rounded-xl bg-blue-700 hover:bg-blue-600 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition disabled:opacity-50"
             >
               <span>{blocked ? 'Service Unavailable' : 'Review Electricity Payment'}</span>
@@ -1194,6 +1199,10 @@ export const ExamCardsServiceView: React.FC<ExamCardsServiceViewProps> = ({
     setFormError(null);
     if (blocked || !selectedPkg) {
       setFormError(unavailableReason || 'No examination package is currently available.');
+      return;
+    }
+    if (Number(selectedPkg.price ?? 0) <= 0) {
+      setFormError('Selected examination package price is not configured.');
       return;
     }
     if (safeQty < 1 || safeQty > 10) {
@@ -1453,12 +1462,13 @@ export const ExamCardsServiceView: React.FC<ExamCardsServiceViewProps> = ({
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               {packages.map((pkg) => {
+                const priceValid = Number(pkg.price ?? 0) > 0;
                 const isSelected = selectedPkg?.id === pkg.id;
                 return (
                   <button
                     key={pkg.id}
                     type="button"
-                    disabled={blocked}
+                    disabled={blocked || !priceValid}
                     onClick={() => {
                       onDraftChange({ examId: pkg.id });
                       setFormError(null);
@@ -1471,7 +1481,7 @@ export const ExamCardsServiceView: React.FC<ExamCardsServiceViewProps> = ({
                   >
                     <div className="text-sm font-extrabold text-slate-900 dark:text-white">{pkg.name}</div>
                     <div className="text-base font-black font-mono text-blue-700 dark:text-emerald-400 tabular-nums">
-                      {formatNaira(pkg.price)}
+                      {priceValid ? formatNaira(pkg.price) : 'Price Not Configured'}
                     </div>
                     <div className="text-[11px] text-slate-500 dark:text-slate-400">{pkg.description}</div>
                   </button>
@@ -1511,7 +1521,7 @@ export const ExamCardsServiceView: React.FC<ExamCardsServiceViewProps> = ({
             </div>
             <button
               type="submit"
-              disabled={blocked || !selectedPkg}
+              disabled={blocked || !selectedPkg || Number(selectedPkg.price ?? 0) <= 0}
               className="min-h-[48px] px-6 py-3 rounded-xl bg-blue-700 hover:bg-blue-600 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition disabled:opacity-50"
             >
               <span>{blocked ? 'Service Unavailable' : `Review ${safeQty} Exam Card(s)`}</span>

@@ -87,6 +87,42 @@ class TelecomController
         return 'ulamadata';
     }
 
+    /**
+     * Pre-debit routing & balance readiness guard ensuring the active telecom adapter
+     * is online, live (not sandbox), and funded before debiting customer wallets.
+     */
+    private function enforcePreDebitTelecomRoute(string $serviceType, float $wholesaleCost, float $customerPrice): void
+    {
+        $telecomRoute = \HambakTech\Services\IntelligentRoutingService::resolveTelecomEligibleChain(
+            $this->db,
+            $this->activeProviderId,
+            $serviceType,
+            $wholesaleCost,
+            $customerPrice
+        );
+        $selectedProvider = strtolower(trim((string)($telecomRoute['selected_provider'] ?? '')));
+        if (empty($telecomRoute['ok']) || $selectedProvider !== $this->activeProviderId) {
+            \HambakTech\Services\IntelligentRoutingService::recordDecision(
+                $this->db,
+                $telecomRoute,
+                null,
+                'blocked_pre_debit',
+                (string)($telecomRoute['error_code'] ?? 'ACTIVE_TELECOM_PROVIDER_UNAVAILABLE'),
+                "Active telecom provider {$this->activeProviderId} is unavailable, sandboxed, or insufficiently funded before wallet debit."
+            );
+            \HambakTech\Services\IntelligentRoutingService::notifyAdminRoutingIssue(
+                $this->db,
+                $telecomRoute,
+                "Telecom {$serviceType} routing blocked",
+                (string)($telecomRoute['error_code'] ?? 'ACTIVE_TELECOM_PROVIDER_UNAVAILABLE')
+            );
+            Response::error(
+                (string)($telecomRoute['customer_message'] ?? \HambakTech\Services\IntelligentRoutingService::SAFE_MSG_NOT_CHARGED),
+                503
+            );
+        }
+    }
+
     private function logFootprint(array $user, string $serviceType, string $action, string $ref, float $amount, string $status, ?string $provider = 'ulamadata', ?string $error = null, ?array $meta = []): void
     {
         try {
@@ -424,7 +460,7 @@ class TelecomController
                 } elseif ($k === 'bulksms_wholesale_unit_price' && is_numeric($v) && (float)$v >= 0) {
                     $defaults['wholesale_unit_price'] = round((float)$v, 2);
                 } elseif ($k === 'bulksms_max_recipients' && is_numeric($v) && (int)$v > 0) {
-                    $defaults['max_recipients'] = min(5000, max(1, (int)$v));
+                    $defaults['max_recipients'] = min(100000, max(1, (int)$v));
                 } elseif ($k === 'bulksms_default_sender') {
                     $clean = preg_replace('/[^A-Za-z0-9._ -]/', '', trim((string)$v)) ?? '';
                     if ($clean !== '') {
@@ -446,7 +482,7 @@ class TelecomController
             }
         } catch (Throwable) {
         }
-        return true;
+        return false;
     }
 
     private function readSettingFloat(string $key, float $default, float $min = 0.0, float $max = 100.0): float
@@ -1064,13 +1100,27 @@ class TelecomController
             return ['configured' => false, 'authenticated' => false];
         }
 
-        $sigHeader = trim((string)(
-            $request->header('x-ulamadata-signature')
-            ?? $request->header('x-vtpass-signature')
-            ?? $request->header('x-webhook-signature')
-            ?? $request->header('x-signature')
-            ?? $request->header('x-webhook-secret')
+        $vicomSig = trim((string)(
+            $request->header('vicom_ulamadata_signature')
+            ?? $request->header('vicom-ulamadata-signature')
             ?? ''
+        ));
+        $vicomTsRaw = trim((string)($request->header('vicom-webhook-timestamp') ?? $request->header('vicom_webhook_timestamp') ?? ''));
+        if ($vicomSig !== '' && $vicomTsRaw !== '') {
+            if (!ctype_digit($vicomTsRaw) || abs(time() - (int)$vicomTsRaw) > 300) {
+                return ['configured' => true, 'authenticated' => false];
+            }
+        }
+
+        $sigHeader = trim((string)(
+            $vicomSig !== '' ? $vicomSig : (
+                $request->header('x-ulamadata-signature')
+                ?? $request->header('x-vtpass-signature')
+                ?? $request->header('x-webhook-signature')
+                ?? $request->header('x-signature')
+                ?? $request->header('x-webhook-secret')
+                ?? ''
+            )
         ));
         $authHeader = trim((string)($request->header('authorization') ?? ''));
         $bearer = str_starts_with(strtolower($authHeader), 'bearer ') ? trim(substr($authHeader, 7)) : '';
@@ -1349,11 +1399,19 @@ class TelecomController
             $cablePackages = $this->db->fetchAll('SELECT * FROM cable_packages WHERE is_active = 1 ORDER BY provider ASC, price ASC');
             $electricityDiscos = $this->db->fetchAll('SELECT * FROM electricity_discos WHERE is_active = 1 ORDER BY name ASC');
         } else {
-            $cablePackages = $this->db->fetchAll('SELECT id, provider as provider_type, name, price, is_active FROM cable_packages WHERE is_active = 1 ORDER BY provider ASC, price ASC');
+            $cablePackages = $this->db->fetchAll(
+                'SELECT id, provider as provider_type, name, price, is_active
+                 FROM cable_packages
+                 WHERE is_active = 1 AND price > 0 AND (wholesale_cost <= 0 OR price >= wholesale_cost)
+                 ORDER BY provider ASC, price ASC'
+            );
             $electricityDiscos = $this->db->fetchAll('SELECT id, name, code, is_active FROM electricity_discos WHERE is_active = 1 ORDER BY name ASC');
         }
         try {
-            $examPackages = $this->db->fetchAll('SELECT id, name, price, is_active FROM exam_packages WHERE is_active = 1 ORDER BY price ASC');
+            $examSql = $isAdmin
+                ? 'SELECT id, name, price, is_active FROM exam_packages WHERE is_active = 1 ORDER BY price ASC'
+                : 'SELECT id, name, price, is_active FROM exam_packages WHERE is_active = 1 AND price > 0 AND (wholesale_cost <= 0 OR price >= wholesale_cost) ORDER BY price ASC';
+            $examPackages = $this->db->fetchAll($examSql);
         } catch (\Throwable) {
             $examPackages = [];
         }
@@ -1504,12 +1562,21 @@ class TelecomController
             }
         }
 
-        $plan = $this->db->fetchOne('SELECT * FROM telecom_plans WHERE (id = :id OR provider_plan_id = :ppid) AND is_active = 1', [
-            'id' => $planId,
-            'ppid' => $planId,
-        ]);
+        $plan = $this->db->fetchOne(
+            'SELECT * FROM telecom_plans WHERE (id = :id OR provider_plan_id = :ppid) AND is_active = 1 ORDER BY (provider_id = :aprov) DESC, id ASC LIMIT 1',
+            [
+                'id' => $planId,
+                'ppid' => $planId,
+                'aprov' => $this->activeProviderId,
+            ]
+        );
         if (!$plan) {
             Response::error('Selected data plan is currently not available.', 404);
+            return;
+        }
+        $planProviderId = strtolower(trim((string)($plan['provider_id'] ?? '')));
+        if ($planProviderId !== '' && $planProviderId !== $this->activeProviderId) {
+            Response::error('Selected data plan is not available on the currently active telecom provider. Please refresh plans and try again.', 409);
             return;
         }
         if ((float)($plan['wholesale_cost'] ?? 0) >= 100000.0 && (float)($plan['price'] ?? 0) < (float)($plan['wholesale_cost'] ?? 0) && (string)($plan['disabled_reason'] ?? '') !== 'admin_override') {
@@ -1568,33 +1635,7 @@ class TelecomController
         $this->verifyTransactionPinOrFail($user, $request, 'telecom_data', 'data');
 
         // Pre-debit intelligent telecom readiness check (live balance + active status + blocks VTpass sandbox)
-        $telecomRoute = \HambakTech\Services\IntelligentRoutingService::resolveTelecomEligibleChain(
-            $this->db,
-            $this->activeProviderId,
-            'data',
-            (float)$wholesaleCost,
-            (float)$price
-        );
-        if (empty($telecomRoute['ok'])) {
-            \HambakTech\Services\IntelligentRoutingService::recordDecision(
-                $this->db,
-                $telecomRoute,
-                null,
-                'blocked_pre_debit',
-                (string)($telecomRoute['error_code'] ?? 'NO_ELIGIBLE_TELECOM_PROVIDER'),
-                'No live funded telecom provider available before wallet debit.'
-            );
-            \HambakTech\Services\IntelligentRoutingService::notifyAdminRoutingIssue(
-                $this->db,
-                $telecomRoute,
-                'Telecom data routing blocked',
-                (string)($telecomRoute['error_code'] ?? 'NO_ELIGIBLE_TELECOM_PROVIDER')
-            );
-            Response::error(
-                (string)($telecomRoute['customer_message'] ?? \HambakTech\Services\IntelligentRoutingService::SAFE_MSG_NOT_CHARGED),
-                503
-            );
-        }
+        $this->enforcePreDebitTelecomRoute('data', (float)$wholesaleCost, (float)$price);
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'data', $idempotencyKey !== '' ? $idempotencyKey : ($phone . '|' . $plan['id']));
 
@@ -1727,6 +1768,10 @@ class TelecomController
                 'provider' => $this->activeProviderId,
             ]);
             $this->availability()->recordProviderFailure('telecom_plan', (string)$plan['id'], $planLabel, $this->activeProviderId, $e->getMessage());
+            if ($this->isAmbiguousUpstreamException($e)) {
+                $this->holdOrderPendingForReconciliation($user, $orderId, $reference, 'data', $planLabel, $phone, (float)$price, $lockKey, $e, ['network' => $plan['network'], 'phone' => $phone]);
+                return;
+            }
             $refundCheck = $this->issueOrderRefund(
                 [
                     'id' => $orderId,
@@ -1765,10 +1810,11 @@ class TelecomController
             ]);
 
             try {
+                $customerSafeFailRef = 'HT-' . strtoupper(substr(str_replace('-', '', $orderId), 0, 10));
                 (new \HambakTech\Services\AvailabilityNotificationService($this->db))->notifyTelecomTransaction([
                     'user_id' => (string)$user['id'],
                     'order_id' => (string)$orderId,
-                    'reference' => (string)$reference,
+                    'reference' => (string)$customerSafeFailRef,
                     'service_type' => 'data',
                     'service_name' => "{$plan['network']} {$planLabel}",
                     'recipient' => (string)$phone,
@@ -1856,6 +1902,9 @@ class TelecomController
 
         // Enforce compulsory Transaction PIN before locking or debiting wallet
         $this->verifyTransactionPinOrFail($user, $request, 'telecom_airtime', 'airtime');
+
+        // Pre-debit intelligent telecom readiness check (live balance + active status + blocks VTpass sandbox)
+        $this->enforcePreDebitTelecomRoute('airtime', (float)$wholesaleCost, (float)$discountedPrice);
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'airtime', $idempotencyKey !== '' ? $idempotencyKey : ($phone . '|' . round($discountedPrice, 2)));
         $reserved = $this->reserveOrderWithDebit(
@@ -1977,6 +2026,10 @@ class TelecomController
                 'provider' => $this->activeProviderId,
             ]);
             $this->availability()->recordProviderFailure('airtime', 'airtime:' . $network, "{$network} VTU Airtime", $this->activeProviderId, $e->getMessage());
+            if ($this->isAmbiguousUpstreamException($e)) {
+                $this->holdOrderPendingForReconciliation($user, $orderId, $reference, 'airtime', "{$network} ₦{$amount} Airtime", $phone, (float)$discountedPrice, $lockKey, $e, ['network' => $network, 'phone' => $phone]);
+                return;
+            }
             $refundCheck = $this->issueOrderRefund(
                 [
                     'id' => $orderId,
@@ -2015,10 +2068,11 @@ class TelecomController
             ]);
 
             try {
+                $customerSafeFailRef = 'HT-' . strtoupper(substr(str_replace('-', '', $orderId), 0, 10));
                 (new \HambakTech\Services\AvailabilityNotificationService($this->db))->notifyTelecomTransaction([
                     'user_id' => (string)$user['id'],
                     'order_id' => (string)$orderId,
-                    'reference' => (string)$reference,
+                    'reference' => (string)$customerSafeFailRef,
                     'service_type' => 'airtime',
                     'service_name' => "{$network} ₦{$amount} Airtime",
                     'recipient' => (string)$phone,
@@ -2329,6 +2383,8 @@ class TelecomController
             'user_id' => (string)$user['id'],
             'include_referral_commission' => true,
         ]);
+
+        $this->enforcePreDebitTelecomRoute('airtime_pin', (float)$totalCost, (float)$totalPrice);
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'airtime_pin', $idempotencyKey !== '' ? $idempotencyKey : ($denom['id'] . '|' . $quantity));
         $reserved = $this->reserveOrderWithDebit(
@@ -2725,6 +2781,8 @@ class TelecomController
             'include_referral_commission' => true,
         ]);
 
+        $this->enforcePreDebitTelecomRoute('data_pin', (float)$totalCost, (float)$totalPrice);
+
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'data_pin', $idempotencyKey !== '' ? $idempotencyKey : ($plan['id'] . '|' . $quantity));
         $reserved = $this->reserveOrderWithDebit(
             $user,
@@ -3045,12 +3103,21 @@ class TelecomController
             $swapConfig = $this->db->fetchOne('SELECT * FROM airtime_swap_configs WHERE network = :net LIMIT 1', ['net' => $network]);
         } catch (Throwable) {
         }
-        if ($swapConfig && empty($swapConfig['is_active'])) {
+        if (!$swapConfig) {
+            Response::error("Airtime swap is not configured for {$network}.", 404);
+            return;
+        }
+        if (empty($swapConfig['is_active'])) {
             Response::error("Airtime swap for {$network} is currently inactive.", 403);
             return;
         }
+        $configuredMerchantPhone = trim((string)($swapConfig['merchant_phone'] ?? ''));
+        if (($configuredMerchantPhone === '' || str_contains($configuredMerchantPhone, '*')) && $this->activeProviderId !== 'vtpass') {
+            Response::error("Airtime swap merchant line is not configured for {$network}. Please contact support.", 503);
+            return;
+        }
 
-        $conversionRate = $swapConfig && is_numeric($swapConfig['conversion_rate_percent'] ?? null)
+        $conversionRate = is_numeric($swapConfig['conversion_rate_percent'] ?? null)
             ? (float)$swapConfig['conversion_rate_percent']
             : 80.0;
         $wholesaleRate = $this->readSettingFloat('airtime_swap_wholesale_rate_percent', min(100.0, $conversionRate + 5.0), 0.0, 100.0);
@@ -3274,6 +3341,11 @@ class TelecomController
             Response::error('Selected cable TV package is unavailable or inactive.', 404);
             return;
         }
+        $pkgProviderId = strtolower(trim((string)($pkg['provider_id'] ?? '')));
+        if ($pkgProviderId !== '' && $pkgProviderId !== $this->activeProviderId) {
+            Response::error('Selected cable TV package is not available on the currently active provider. Please refresh packages.', 409);
+            return;
+        }
 
         $amount = (float)$pkg['price'];
         if ($amount <= 0) {
@@ -3308,6 +3380,8 @@ class TelecomController
 
         // Enforce compulsory Transaction PIN before lock & debit
         $this->verifyTransactionPinOrFail($user, $request, 'telecom_bills', 'cable');
+
+        $this->enforcePreDebitTelecomRoute('cable', (float)$wholesaleCost, (float)$amount);
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'cable', $idempotencyKey !== '' ? $idempotencyKey : ($smartcard . '|' . $pkg['id']));
         $reserved = $this->reserveOrderWithDebit(
@@ -3413,6 +3487,11 @@ class TelecomController
                 'reference' => $reference,
                 'provider' => $this->activeProviderId,
             ]);
+            $this->availability()->recordProviderFailure('cable', (string)($pkg['id'] ?? $packageCode), "{$cableNetwork} {$planLabel}", $this->activeProviderId, $e->getMessage());
+            if ($this->isAmbiguousUpstreamException($e)) {
+                $this->holdOrderPendingForReconciliation($user, $orderId, $reference, 'cable', "{$cableNetwork} {$planLabel}", (string)$smartcard, (float)$amount, $lockKey, $e, ['smartcard' => $smartcard]);
+                return;
+            }
             $refundCheck = $this->issueOrderRefund(
                 [
                     'id' => $orderId,
@@ -3522,14 +3601,21 @@ class TelecomController
         $discoRow = null;
         try {
             $discoRow = $this->db->fetchOne(
-                'SELECT id, code, name, minimum_amount, api_discount FROM electricity_discos WHERE (id = :id OR code = :code) AND is_active = 1 LIMIT 1',
+                'SELECT id, code, name, minimum_amount, max_amount, api_discount, is_active FROM electricity_discos WHERE (id = :id OR code = :code) AND is_active = 1 LIMIT 1',
                 ['id' => $discoCode, 'code' => $discoCode]
             );
         } catch (Throwable) {
         }
         $minElectricityAmount = max(500.0, (float)($discoRow['minimum_amount'] ?? 500.0));
+        $maxElectricityAmount = isset($discoRow['max_amount']) && is_numeric($discoRow['max_amount']) && (float)$discoRow['max_amount'] > 0
+            ? (float)$discoRow['max_amount']
+            : null;
         if ($meterNumber === '' || $amount < $minElectricityAmount) {
             Response::error('Meter number and minimum ₦' . number_format($minElectricityAmount, 0) . ' amount are required.', 422);
+            return;
+        }
+        if ($maxElectricityAmount !== null && $amount > $maxElectricityAmount) {
+            Response::error('Maximum electricity payment for ' . ($discoRow['name'] ?? strtoupper($discoCode)) . ' is ₦' . number_format($maxElectricityAmount, 0) . '.', 422);
             return;
         }
 
@@ -3569,6 +3655,8 @@ class TelecomController
             'user_id' => (string)$user['id'],
             'include_referral_commission' => true,
         ]);
+
+        $this->enforcePreDebitTelecomRoute('electricity', (float)$wholesaleCost, (float)$amount);
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'electricity', $idempotencyKey !== '' ? $idempotencyKey : ($meterNumber . '|' . round($amount, 2)));
         $reserved = $this->reserveOrderWithDebit(
@@ -3693,6 +3781,11 @@ class TelecomController
                 'reference' => $reference,
                 'provider' => $this->activeProviderId,
             ]);
+            $this->availability()->recordProviderFailure('electricity', (string)($discoRow['id'] ?? $discoCode), (string)($discoRow['name'] ?? $discoCode), $this->activeProviderId, $e->getMessage());
+            if ($this->isAmbiguousUpstreamException($e)) {
+                $this->holdOrderPendingForReconciliation($user, $orderId, $reference, 'electricity', (string)($discoRow['name'] ?? $discoCode), (string)$meterNumber, (float)$amount, $lockKey, $e, ['meter' => $meterNumber]);
+                return;
+            }
             $refundCheck = $this->issueOrderRefund(
                 [
                     'id' => $orderId,
@@ -3772,10 +3865,21 @@ class TelecomController
             Response::error('Selected examination package is unavailable.', 404);
             return;
         }
+        $examProviderId = strtolower(trim((string)($exam['provider_id'] ?? '')));
+        if ($examProviderId !== '' && $examProviderId !== $this->activeProviderId) {
+            Response::error('Selected examination package is not available on the currently active provider. Please refresh packages.', 409);
+            return;
+        }
+
+        $unitExamPrice = round((float)($exam['price'] ?? 0), 2);
+        if ($unitExamPrice <= 0) {
+            Response::error('Examination package price is not configured. Contact support.', 422);
+            return;
+        }
 
         $this->verifyTransactionPinOrFail($user, $request, 'telecom_bills', 'exam_pin');
 
-        $totalPrice = round((float)$exam['price'] * $quantity, 2);
+        $totalPrice = round($unitExamPrice * $quantity, 2);
         $wholesaleCost = round((float)$exam['wholesale_cost'] * $quantity, 2);
         $profit = round($totalPrice - $wholesaleCost, 2);
         $planLabel = "{$quantity}x {$exam['exam_name']} PINs";
@@ -3800,6 +3904,8 @@ class TelecomController
             'user_id' => (string)$user['id'],
             'include_referral_commission' => true,
         ]);
+
+        $this->enforcePreDebitTelecomRoute('exam', (float)$wholesaleCost, (float)$totalPrice);
 
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'exam', $idempotencyKey !== '' ? $idempotencyKey : ($exam['exam_name'] . '|' . $quantity));
         $reserved = $this->reserveOrderWithDebit(
@@ -3910,6 +4016,11 @@ class TelecomController
                 'reference' => $reference,
                 'provider' => $this->activeProviderId,
             ]);
+            $this->availability()->recordProviderFailure('exam', (string)($exam['id'] ?? $exam['exam_name']), (string)($exam['exam_name'] ?? 'Exam PIN'), $this->activeProviderId, $e->getMessage());
+            if ($this->isAmbiguousUpstreamException($e)) {
+                $this->holdOrderPendingForReconciliation($user, $orderId, $reference, 'exam', (string)($exam['exam_name'] ?? 'Exam PIN'), (string)$user['email'], (float)$totalPrice, $lockKey, $e, ['quantity' => $quantity]);
+                return;
+            }
             $refundCheck = $this->issueOrderRefund(
                 [
                     'id' => $orderId,
@@ -4029,6 +4140,8 @@ class TelecomController
             'include_referral_commission' => true,
         ]);
 
+        $this->enforcePreDebitTelecomRoute('bulksms', (float)$wholesaleTotal, (float)$totalCost);
+
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'bulksms', $idempotencyKey !== '' ? $idempotencyKey : hash('sha256', $recipientPreview . '|' . $message));
         $reserved = $this->reserveOrderWithDebit(
             $user,
@@ -4143,6 +4256,10 @@ class TelecomController
                 'reference' => $reference,
                 'provider' => $this->activeProviderId,
             ]);
+            if ($this->isAmbiguousUpstreamException($e)) {
+                $this->holdOrderPendingForReconciliation($user, $orderId, $reference, 'bulksms', $planLabel, $senderId, (float)$totalCost, $lockKey, $e, ['recipients_count' => count($recipients)]);
+                return;
+            }
             $refundCheck = $this->issueOrderRefund(
                 [
                     'id' => $orderId,
@@ -4665,7 +4782,9 @@ class TelecomController
             \HambakTech\Services\ServiceAvailabilityService::sendNoCacheHeaders();
         }
 
-        $rows = $this->db->fetchAll('SELECT * FROM cable_packages WHERE is_active = 1 ORDER BY provider ASC, price ASC');
+        $rows = $isAdmin
+            ? $this->db->fetchAll('SELECT * FROM cable_packages WHERE is_active = 1 ORDER BY provider ASC, price ASC')
+            : $this->db->fetchAll('SELECT * FROM cable_packages WHERE is_active = 1 AND price > 0 AND (wholesale_cost <= 0 OR price >= wholesale_cost) ORDER BY provider ASC, price ASC');
         $availSvc = $isAdmin ? null : $this->availability();
         $filtered = [];
         $grouped = [];
@@ -4771,7 +4890,9 @@ class TelecomController
             \HambakTech\Services\ServiceAvailabilityService::sendNoCacheHeaders();
         }
 
-        $rows = $this->db->fetchAll('SELECT * FROM exam_packages WHERE is_active = 1 ORDER BY price ASC');
+        $rows = $isAdmin
+            ? $this->db->fetchAll('SELECT * FROM exam_packages WHERE is_active = 1 ORDER BY price ASC')
+            : $this->db->fetchAll('SELECT * FROM exam_packages WHERE is_active = 1 AND price > 0 AND (wholesale_cost <= 0 OR price >= wholesale_cost) ORDER BY price ASC');
         $availSvc = $isAdmin ? null : $this->availability();
         $filtered = [];
         foreach ($rows as $r) {
@@ -4829,7 +4950,7 @@ class TelecomController
         return [];
     }
 
-    private function refreshAirtimePinsIfStale(bool $force = false): void
+    private function refreshAirtimePinsIfStale(bool $force = false, bool $allowBackgroundSync = false): void
     {
         if (!($this->adapter instanceof UlamaDataAdapter)) {
             return;
@@ -4837,10 +4958,13 @@ class TelecomController
         try {
             $liveRow = $this->db->fetchOne('SELECT COUNT(*) AS cnt, MAX(updated_at) AS latest_upd FROM airtime_pin_denominations WHERE id LIKE "apin_ud_%"');
             $cnt = (int)($liveRow['cnt'] ?? 0);
+            if ($cnt > 0 && !$force && !$allowBackgroundSync) {
+                return;
+            }
             $meta = $this->readSyncMeta('airtime_pins');
             $lastAttemptStr = (string)($meta['last_attempt_at'] ?? ($meta['last_synced_at'] ?? ($liveRow['latest_upd'] ?? '')));
             $elapsed = $lastAttemptStr !== '' ? (time() - (int)strtotime($lastAttemptStr)) : 99999;
-            $shouldSync = $cnt === 0 || ($force && $elapsed >= 45) || $elapsed >= 300;
+            $shouldSync = $cnt === 0 || ($force && $elapsed >= 45);
             if ($shouldSync) {
                 $this->adapter->syncAirtimePinCatalogue(false);
             }
@@ -4856,9 +4980,9 @@ class TelecomController
         $this->ensureDataSchema();
         $user = Auth::user($request);
         $isAdmin = $user && in_array($user['role'] ?? '', ['admin', 'superadmin'], true);
-        $forceRefresh = filter_var($request->query('refresh', false), FILTER_VALIDATE_BOOLEAN);
+        $forceRefresh = $isAdmin && filter_var($request->query('refresh', false), FILTER_VALIDATE_BOOLEAN);
 
-        $this->refreshAirtimePinsIfStale($forceRefresh);
+        $this->refreshAirtimePinsIfStale($forceRefresh, $isAdmin);
 
         $rows = $this->db->fetchAll(
             'SELECT * FROM airtime_pin_denominations
@@ -5037,8 +5161,18 @@ class TelecomController
      */
     public function airtimeSwapConfig(Request $request): void
     {
+        $enabled = self::readAirtimeSwapEnabled($this->db);
+        $publicAvail = $this->availability()->getPublicSummary();
+        if (empty($publicAvail['telecom_categories']['airtime_swap'])) {
+            $enabled = false;
+        }
         $rows = $this->db->fetchAll('SELECT * FROM airtime_swap_configs WHERE is_active = 1');
-        foreach ($rows as &$r) {
+        $validRows = [];
+        foreach ($rows as $r) {
+            $phone = trim((string)($r['merchant_phone'] ?? ($r['phone_number'] ?? ($r['recipient_phone'] ?? ($r['transfer_phone'] ?? '')))));
+            if ($phone !== '' && str_contains($phone, '*')) {
+                continue;
+            }
             $ratePct = (float)$r['conversion_rate_percent'];
             $r['conversion_rate_percent'] = $ratePct;
             $r['conversion_rate'] = $ratePct;
@@ -5047,8 +5181,15 @@ class TelecomController
             $r['max_amount'] = isset($r['max_amount']) ? (float)$r['max_amount'] : 50000.0;
             $r['ussd_template'] = (string)($r['ussd_code'] ?? '');
             $r['enabled'] = (bool)($r['is_active'] ?? 1);
+            $validRows[] = $r;
         }
-        Response::success(['configs' => $rows, 'enabled' => self::readAirtimeSwapEnabled($this->db)]);
+        if (empty($validRows)) {
+            $enabled = false;
+        }
+        Response::success([
+            'configs' => $enabled ? $validRows : [],
+            'enabled' => $enabled,
+        ]);
     }
 
     /**
@@ -5113,7 +5254,15 @@ class TelecomController
         $queryRef = $order['provider_ref'] ?? $ref;
 
         try {
-            $res = $this->adapter->queryTransaction($queryRef);
+            $orderProviderId = strtolower(trim((string)($order['provider_id'] ?? $this->activeProviderId)));
+            if ($orderProviderId === 'vtpass') {
+                $queryAdapter = ($this->adapter instanceof VtpassAdapter) ? $this->adapter : new VtpassAdapter();
+            } elseif ($orderProviderId === 'ulamadata') {
+                $queryAdapter = ($this->adapter instanceof UlamaDataAdapter) ? $this->adapter : new UlamaDataAdapter();
+            } else {
+                $queryAdapter = $this->adapter;
+            }
+            $res = $queryAdapter->queryTransaction($queryRef);
             $upStatus = strtolower((string)($res['status'] ?? ($res['Status'] ?? ($res['content']['transactions']['status'] ?? ''))));
             if ($order && $order['status'] === 'pending') {
                 $extracted = $this->extractTelecomCostAndSanitize(
@@ -6047,6 +6196,24 @@ class TelecomController
         }
 
         $computedPrice = $this->computeSellingPrice($wholesale, $mode, $fixedPrice, $markupPercent, $discountPercent, $defaultMarkup);
+        $allowBelowCost = filter_var($request->input('allow_below_cost', false), FILTER_VALIDATE_BOOLEAN);
+        $reason = trim((string)$request->input('reason', ''));
+        if ($isActive === 1 && $computedPrice <= 0) {
+            Response::error('Cannot activate an Airtime PIN denomination with selling price ₦0.00.', 422);
+            return;
+        }
+        if ($isActive === 1 && $wholesale > 0 && $computedPrice < $wholesale) {
+            $loss = round($wholesale - $computedPrice, 2);
+            if ($this->safeguard()->findActiveException('airtime_pin', $id, $computedPrice, $loss) === null) {
+                if (($admin['role'] ?? '') !== 'superadmin' || !$allowBelowCost || mb_strlen($reason) < 5) {
+                    Response::error(
+                        'Selling price (₦' . number_format($computedPrice, 2) . ') is below wholesale cost (₦' . number_format($wholesale, 2) . '). Super Admin override requires allow_below_cost=true and a reason (min 5 chars).',
+                        422
+                    );
+                    return;
+                }
+            }
+        }
         $locked = ($mode !== 'default_markup') ? 1 : 0;
         $denomVal = (float)$row['value'];
         $hasAnomaly = $denomVal > 0 && $wholesale > 0 && $wholesale < ($denomVal * 0.70);
@@ -6917,7 +7084,7 @@ class TelecomController
             if ($targetActive === 1 && $wholesale > 0 && $roundedPrice < $wholesale) {
                 $loss = round($wholesale - $roundedPrice, 2);
                 if ($this->safeguard()->findActiveException('cable_package', $id, $roundedPrice, $loss) === null) {
-                    if (!$allowBelowCost || mb_strlen($reason) < 5) {
+                    if (($admin['role'] ?? '') !== 'superadmin' || !$allowBelowCost || mb_strlen($reason) < 5) {
                         Response::error(
                             sprintf('Cannot save active selling price ₦%.2f below wholesale cost ₦%.2f (loss ₦%.2f). Approve a subsidy exception or supply Super Admin override with reason.', $roundedPrice, $wholesale, $loss),
                             409
@@ -6931,9 +7098,25 @@ class TelecomController
                 'UPDATE cable_packages SET price = :p, pricing_mode = "fixed", fixed_price = :fp, admin_price_locked = 1, updated_at = NOW() WHERE id = :id',
                 ['p' => $roundedPrice, 'fp' => $roundedPrice, 'id' => $id]
             );
-        } elseif ($targetActive === 1 && (float)($row['price'] ?? 0) <= 0) {
-            Response::error('Cannot activate a cable package with unconfigured/zero selling price.', 422);
-            return;
+        } elseif ($targetActive === 1) {
+            $existingPrice = (float)($row['price'] ?? 0);
+            if ($existingPrice <= 0) {
+                Response::error('Cannot activate a cable package with unconfigured/zero selling price.', 422);
+                return;
+            }
+            if ($wholesale > 0 && $existingPrice < $wholesale) {
+                $loss = round($wholesale - $existingPrice, 2);
+                if ($this->safeguard()->findActiveException('cable_package', $id, $existingPrice, $loss) === null) {
+                    if (($admin['role'] ?? '') !== 'superadmin' || !$allowBelowCost || mb_strlen($reason) < 5) {
+                        Response::error(
+                            sprintf('Cannot activate cable package priced at ₦%.2f below wholesale cost ₦%.2f (loss ₦%.2f). Approve a subsidy exception or supply Super Admin override with reason.', $existingPrice, $wholesale, $loss),
+                            409
+                        );
+                        return;
+                    }
+                    $belowCostOverride = true;
+                }
+            }
         }
         if ($isActive !== null) {
             $this->db->execute('UPDATE cable_packages SET is_active = :act, updated_at = NOW() WHERE id = :id', ['act' => $targetActive, 'id' => $id]);
@@ -7139,7 +7322,7 @@ class TelecomController
             if ($targetActive === 1 && $wholesale > 0 && $roundedPrice < $wholesale) {
                 $loss = round($wholesale - $roundedPrice, 2);
                 if ($this->safeguard()->findActiveException('exam_package', $id, $roundedPrice, $loss) === null) {
-                    if (!$allowBelowCost || mb_strlen($reason) < 5) {
+                    if (($admin['role'] ?? '') !== 'superadmin' || !$allowBelowCost || mb_strlen($reason) < 5) {
                         Response::error(
                             sprintf('Cannot save active exam price ₦%.2f below wholesale cost ₦%.2f (loss ₦%.2f). Approve a subsidy exception or provide Super Admin override with reason.', $roundedPrice, $wholesale, $loss),
                             409
@@ -7153,9 +7336,25 @@ class TelecomController
                 'UPDATE exam_packages SET price = :p, pricing_mode = "fixed", fixed_price = :fp, admin_price_locked = 1, updated_at = NOW() WHERE id = :id',
                 ['p' => $roundedPrice, 'fp' => $roundedPrice, 'id' => $id]
             );
-        } elseif ($targetActive === 1 && (float)($row['price'] ?? 0) <= 0) {
-            Response::error('Cannot activate an exam package without a configured selling price.', 422);
-            return;
+        } elseif ($targetActive === 1) {
+            $existingPrice = (float)($row['price'] ?? 0);
+            if ($existingPrice <= 0) {
+                Response::error('Cannot activate an exam package without a configured selling price.', 422);
+                return;
+            }
+            if ($wholesale > 0 && $existingPrice < $wholesale) {
+                $loss = round($wholesale - $existingPrice, 2);
+                if ($this->safeguard()->findActiveException('exam_package', $id, $existingPrice, $loss) === null) {
+                    if (($admin['role'] ?? '') !== 'superadmin' || !$allowBelowCost || mb_strlen($reason) < 5) {
+                        Response::error(
+                            sprintf('Cannot activate exam package priced at ₦%.2f below wholesale cost ₦%.2f (loss ₦%.2f). Approve a subsidy exception or provide Super Admin override with reason.', $existingPrice, $wholesale, $loss),
+                            409
+                        );
+                        return;
+                    }
+                    $belowCostOverride = true;
+                }
+            }
         }
         if ($isActive !== null) {
             $this->db->execute('UPDATE exam_packages SET is_active = :act, updated_at = NOW() WHERE id = :id', ['act' => $targetActive, 'id' => $id]);
@@ -7203,11 +7402,27 @@ class TelecomController
                 return;
             }
         }
+        $maxRecipientsInput = $request->input('max_recipients');
+        if ($maxRecipientsInput !== null) {
+            if (!is_numeric($maxRecipientsInput) || (int)$maxRecipientsInput < 1 || (int)$maxRecipientsInput > 100000) {
+                Response::error('Bulk SMS max recipients must be an integer between 1 and 100,000.', 422);
+                return;
+            }
+        }
+        $defaultSenderInput = $request->input('default_sender');
+        if ($defaultSenderInput !== null) {
+            $senderClean = trim((string)$defaultSenderInput);
+            if ($senderClean !== '' && !preg_match('/^[A-Za-z0-9._ -]{1,11}$/', $senderClean)) {
+                Response::error('Default sender ID must be 1 to 11 alphanumeric characters.', 422);
+                return;
+            }
+        }
+
         $belowCostOverride = false;
         if ($nextEnabled && (float)$nextWholesale > 0 && (float)$nextUnit < (float)$nextWholesale) {
-            if (!$allowBelowCost || mb_strlen($reason) < 5) {
+            if (($admin['role'] ?? '') !== 'superadmin' || !$allowBelowCost || mb_strlen($reason) < 5) {
                 Response::error(
-                    sprintf('Cannot set Bulk SMS selling price ₦%.2f below wholesale cost ₦%.2f without Super Admin override and reason.', (float)$nextUnit, (float)$nextWholesale),
+                    sprintf('Cannot set Bulk SMS selling price ₦%.2f below wholesale cost ₦%.2f without Super Admin override and reason (min 5 characters).', (float)$nextUnit, (float)$nextWholesale),
                     409
                 );
                 return;
@@ -7271,10 +7486,20 @@ class TelecomController
             'airtime_swap_enabled' => self::readAirtimeSwapEnabled($this->db),
             'data_default_markup_percent' => $this->getDefaultDataMarkupPercent(),
         ];
+        $rawAirDisc = $request->input('airtime_discount_percent');
+        if ($rawAirDisc !== null && (!is_numeric($rawAirDisc) || !is_finite((float)$rawAirDisc) || (float)$rawAirDisc < 0 || (float)$rawAirDisc > 50)) {
+            Response::error('Airtime discount percent must be between 0% and 50%.', 422);
+            return;
+        }
+        $rawDataMarkup = $request->input('data_default_markup_percent');
+        if ($rawDataMarkup !== null && (!is_numeric($rawDataMarkup) || !is_finite((float)$rawDataMarkup) || (float)$rawDataMarkup < 0 || (float)$rawDataMarkup > 500)) {
+            Response::error('Data default markup percent must be between 0% and 500%.', 422);
+            return;
+        }
         $updates = [
-            'airtime_discount_percent' => $request->input('airtime_discount_percent'),
+            'airtime_discount_percent' => $rawAirDisc,
             'airtime_swap_enabled' => $request->input('airtime_swap_enabled'),
-            'data_default_markup_percent' => $request->input('data_default_markup_percent'),
+            'data_default_markup_percent' => $rawDataMarkup,
         ];
         foreach ($updates as $key => $val) {
             if ($val === null) {
@@ -7491,6 +7716,162 @@ class TelecomController
             (string)($meta['refund_reference'] ?? ''),
             $extraMeta
         );
+    }
+
+    /**
+     * Identifies timeout, transport, gateway, or ambiguous non-JSON upstream errors
+     * where the provider MAY have processed the transaction. Such orders MUST stay
+     * pending until verified via provider status query or webhook — never blind-refunded.
+     */
+    private function isAmbiguousUpstreamException(Throwable $e): bool
+    {
+        $code = (int)$e->getCode();
+        if (in_array($code, [408, 502, 503, 504, 520, 521, 522, 523, 524], true)) {
+            return true;
+        }
+        $msg = strtolower($e->getMessage());
+        if (
+            str_contains($msg, 'insufficient')
+            || str_contains($msg, 'balance is low')
+            || str_contains($msg, 'not available at the moment')
+            || str_contains($msg, 'invalid plan')
+            || str_contains($msg, 'plan not found')
+            || str_contains($msg, 'invalid number')
+            || str_contains($msg, 'wrong number')
+        ) {
+            return false;
+        }
+        return (
+            str_contains($msg, 'network communication error')
+            || str_contains($msg, 'timed out')
+            || str_contains($msg, 'timeout')
+            || str_contains($msg, 'connection reset')
+            || str_contains($msg, 'empty reply')
+            || str_contains($msg, 'recv failure')
+            || str_contains($msg, 'could not resolve')
+            || str_contains($msg, 'gateway timeout')
+            || str_contains($msg, 'bad gateway')
+            || str_contains($msg, 'http 502')
+            || str_contains($msg, 'http 504')
+            || str_contains($msg, 'http 522')
+            || str_contains($msg, 'http 524')
+        );
+    }
+
+    /**
+     * Transitions an ambiguous/timed-out order to pending reconciliation WITHOUT issuing a refund.
+     */
+    private function holdOrderPendingForReconciliation(
+        array $user,
+        string $orderId,
+        string $reference,
+        string $serviceType,
+        string $planLabel,
+        string $recipient,
+        float $amount,
+        ?string $lockKey,
+        Throwable $e,
+        array $extraLog = []
+    ): void {
+        $safeMetaErr = Security::sanitizeCustomerError($e->getMessage(), 'Awaiting upstream status confirmation.');
+        $this->updateTelecomOrderOutcome(
+            $this->db,
+            $orderId,
+            'pending',
+            StatusNormalizationService::STATUS_PENDING,
+            0.00,
+            [
+                'internal_reference' => $reference,
+                'ambiguous_hold' => true,
+                'awaiting_reconciliation' => true,
+                'hold_reason' => $safeMetaErr,
+                'held_at' => date('c'),
+            ],
+            $reference,
+            null,
+            'pending'
+        );
+        $this->logFootprint($user, $serviceType, strtoupper($serviceType) . '_PENDING_RECONCILIATION', $reference, $amount, 'pending', $this->activeProviderId, $safeMetaErr, $extraLog);
+        $customerSafeRef = 'HT-' . strtoupper(substr(str_replace('-', '', $orderId), 0, 10));
+        try {
+            (new \HambakTech\Services\AvailabilityNotificationService($this->db))->notifyTelecomTransaction([
+                'user_id' => (string)$user['id'],
+                'order_id' => (string)$orderId,
+                'reference' => (string)$customerSafeRef,
+                'service_type' => $serviceType,
+                'service_name' => $planLabel,
+                'recipient' => $recipient,
+                'amount' => $amount,
+                'outcome' => 'pending',
+            ]);
+        } catch (Throwable) {
+        }
+        $this->releaseOrderLock($lockKey);
+        Response::success([
+            'order_id' => $orderId,
+            'reference' => $customerSafeRef,
+            'status' => 'pending',
+            'normalized_status' => StatusNormalizationService::STATUS_PENDING,
+            'status_label' => StatusNormalizationService::getLabel(StatusNormalizationService::STATUS_PENDING),
+            'awaiting_reconciliation' => true,
+        ], 'Your order is awaiting provider confirmation. Your wallet has not been refunded yet — we will verify the final status automatically before retrying or refunding.', 202);
+    }
+
+    /**
+     * Scheduled cron reconciliation for pending Ulamadata telecom orders.
+     * Confirms success OR refunds ONLY when upstream explicitly confirms failure.
+     */
+    public function cronPollAndReconcileTelecomOrders(int $limit = 50, int $days = 7): array
+    {
+        $limit = max(1, min(200, $limit));
+        $days = max(1, min(30, $days));
+        $summary = ['checked' => 0, 'settled_success' => 0, 'refunded_confirmed_failure' => 0, 'still_pending' => 0, 'errors' => 0];
+        if (!($this->adapter instanceof UlamaDataAdapter)) {
+            return $summary;
+        }
+        $rows = $this->db->fetchAll(
+            "SELECT * FROM telecom_orders
+             WHERE status = 'pending'
+               AND (provider_id = 'ulamadata' OR provider_id IS NULL OR provider_id = '')
+               AND created_at >= DATE_SUB(NOW(), INTERVAL {$days} DAY)
+             ORDER BY created_at ASC
+             LIMIT {$limit}"
+        );
+        foreach ($rows as $row) {
+            $summary['checked']++;
+            $meta = !empty($row['metadata']) ? (json_decode((string)$row['metadata'], true) ?: []) : [];
+            $ref = trim((string)($row['provider_ref'] ?: ($meta['internal_reference'] ?? $row['id'])));
+            if ($ref === '') {
+                $summary['still_pending']++;
+                continue;
+            }
+            try {
+                $tx = $this->adapter->queryTransaction($ref);
+                $st = strtolower(trim((string)($tx['status'] ?? ($tx['Status'] ?? ''))));
+                if (in_array($st, ['success', 'successful', 'delivered', 'completed'], true)) {
+                    $extracted = $this->extractTelecomCostAndSanitize('ulamadata', ['raw' => $tx, 'provider_status' => $st], (float)$row['cost_price'], (float)$row['amount'], null, 'cron_reconcile');
+                    $meta['reconciled_at'] = date('c');
+                    $meta['reconcile_source'] = 'ulamadata_cron';
+                    $this->updateTelecomOrderOutcome($this->db, (string)$row['id'], 'successful', StatusNormalizationService::STATUS_SUCCESSFUL, $extracted['profit'], $meta, (string)($tx['request-id'] ?? $ref), $extracted['cost_price'], $extracted['provider_status'], $extracted['provider_response'], $extracted['cost_breakdown']);
+                    $summary['settled_success']++;
+                } elseif (in_array($st, ['failed', 'fail', 'error', 'reversed', 'refunded', 'declined', 'rejected'], true)) {
+                    $refundCheck = $this->issueOrderRefund($row, 'REFUND_', "Refund for verified failed {$row['service_type']} order {$ref}", $ref);
+                    $meta['reconciled_at'] = date('c');
+                    $meta['reconcile_source'] = 'ulamadata_cron';
+                    $meta['refund_confirmed'] = !empty($refundCheck['confirmed']);
+                    $meta['refund_reference'] = $refundCheck['refund_reference'] ?? ($refundCheck['reference'] ?? null);
+                    $norm = !empty($refundCheck['confirmed']) ? StatusNormalizationService::STATUS_REFUNDED : StatusNormalizationService::STATUS_FAILED;
+                    $this->updateTelecomOrderOutcome($this->db, (string)$row['id'], 'failed', $norm, 0.00, $meta, $ref, null, 'failed');
+                    $summary['refunded_confirmed_failure']++;
+                } else {
+                    $summary['still_pending']++;
+                }
+            } catch (Throwable) {
+                $summary['errors']++;
+                $summary['still_pending']++;
+            }
+        }
+        return $summary;
     }
 
 }

@@ -6129,7 +6129,7 @@ class AdminController
 
         $belowCostOverrideUsed = false;
         if ($targetActive === 1 && $newWc > 0 && $newPrice < $newWc) {
-            if (($admin['role'] ?? '') === 'superadmin' && $allowBelowCost && strlen($reason) >= 5) {
+            if (($admin['role'] ?? '') === 'superadmin' && $allowBelowCost && mb_strlen($reason) >= 5) {
                 $belowCostOverrideUsed = true;
             } else {
                 Response::error(
@@ -6239,8 +6239,45 @@ class AdminController
             }
         }
 
+        $maxAmtProvided = array_key_exists('max_amount', $body);
+        $maxAmount = null;
+        if ($maxAmtProvided) {
+            if (!is_numeric($body['max_amount']) || !is_finite((float)$body['max_amount']) || (float)$body['max_amount'] < $minAmount) {
+                Response::error('Maximum vending amount must be a finite number greater than or equal to minimum amount.', 422);
+            }
+            $maxAmount = round((float)$body['max_amount'], 2);
+            if (!$prevRow || !array_key_exists('max_amount', $prevRow) || abs($maxAmount - (float)($prevRow['max_amount'] ?? 0)) >= 0.01) {
+                $pricingChanged = true;
+            }
+        }
+
+        $feeTypeProvided = array_key_exists('fee_type', $body);
+        $feeType = null;
+        if ($feeTypeProvided) {
+            $ftRaw = strtolower(trim((string)$body['fee_type']));
+            if (!in_array($ftRaw, ['fixed_fee', 'flat', 'percent', 'none'], true)) {
+                Response::error('Fee type must be one of fixed_fee, flat, percent, or none.', 422);
+            }
+            $feeType = $ftRaw;
+            if (!$prevRow || strtolower((string)($prevRow['fee_type'] ?? '')) !== $feeType) {
+                $pricingChanged = true;
+            }
+        }
+
+        $discountPctProvided = array_key_exists('discount_percent', $body);
+        $discountPercent = null;
+        if ($discountPctProvided) {
+            if (!is_numeric($body['discount_percent']) || !is_finite((float)$body['discount_percent'])) {
+                Response::error('Discount percent must be a finite number between 0 and 50.', 422);
+            }
+            $discountPercent = max(0.0, min(50.0, round((float)$body['discount_percent'], 2)));
+            if (!$prevRow || !array_key_exists('discount_percent', $prevRow) || abs($discountPercent - (float)($prevRow['discount_percent'] ?? 0)) >= 0.01) {
+                $pricingChanged = true;
+            }
+        }
+
         if ($pricingChanged && ($admin['role'] ?? '') !== 'superadmin') {
-            Response::forbidden('Only Super Admin can change electricity DISCO minimum amounts, discounts, or fees.');
+            Response::forbidden('Only Super Admin can change electricity DISCO minimum/maximum amounts, discounts, or fees.');
         }
 
         $targetActive = isset($body['is_active'])
@@ -6297,6 +6334,24 @@ class AdminController
         if ($feeProvided && $convenienceFee !== null && in_array('convenience_fee', $colNames, true)) {
             $this->db->execute('UPDATE electricity_discos SET convenience_fee = :fee WHERE id = :id', [
                 'fee' => $convenienceFee,
+                'id' => $id,
+            ]);
+        }
+        if ($maxAmtProvided && $maxAmount !== null && in_array('max_amount', $colNames, true)) {
+            $this->db->execute('UPDATE electricity_discos SET max_amount = :mx WHERE id = :id', [
+                'mx' => $maxAmount,
+                'id' => $id,
+            ]);
+        }
+        if ($feeTypeProvided && $feeType !== null && in_array('fee_type', $colNames, true)) {
+            $this->db->execute('UPDATE electricity_discos SET fee_type = :ft WHERE id = :id', [
+                'ft' => $feeType,
+                'id' => $id,
+            ]);
+        }
+        if ($discountPctProvided && $discountPercent !== null && in_array('discount_percent', $colNames, true)) {
+            $this->db->execute('UPDATE electricity_discos SET discount_percent = :dp WHERE id = :id', [
+                'dp' => $discountPercent,
                 'id' => $id,
             ]);
         }
@@ -6379,8 +6434,10 @@ class AdminController
 
     public function updateStoreSettings(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $body = $request->getBody();
+        $prevRow = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "store_settings" LIMIT 1');
+        $prevSettings = $prevRow ? json_decode((string)$prevRow['setting_value'], true) : null;
 
         $this->db->execute(
             'INSERT INTO system_settings (id, setting_key, setting_value, category, description)
@@ -6391,6 +6448,11 @@ class AdminController
                 'val2' => json_encode($body),
             ]
         );
+
+        $this->recordAdminAudit($admin, 'ADMIN_STORE_SETTINGS_UPDATED', [
+            'previous_value' => $prevSettings,
+            'new_value' => $body,
+        ], $request, 'system_settings', 'store_settings');
 
         Response::success(['settings' => $body], 'Store settings saved');
     }
@@ -6536,8 +6598,10 @@ class AdminController
 
     public function updateAcademySettings(Request $request): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $body = $request->getBody();
+        $prevRow = $this->db->fetchOne('SELECT setting_value FROM system_settings WHERE setting_key = "academy_settings" LIMIT 1');
+        $prevSettings = $prevRow ? json_decode((string)$prevRow['setting_value'], true) : null;
 
         $this->db->execute(
             'INSERT INTO system_settings (id, setting_key, setting_value, category, description)
@@ -6548,6 +6612,11 @@ class AdminController
                 'val2' => json_encode($body),
             ]
         );
+
+        $this->recordAdminAudit($admin, 'ADMIN_ACADEMY_SETTINGS_UPDATED', [
+            'previous_value' => $prevSettings,
+            'new_value' => $body,
+        ], $request, 'system_settings', 'academy_settings');
 
         Response::success(['settings' => $body], 'Academy settings saved');
     }
@@ -6585,6 +6654,10 @@ class AdminController
         }
 
         $targetStatus = isset($body['status']) ? trim((string)$body['status']) : ($prevRow['status'] ?? 'draft');
+        $prevStatus = $prevRow ? (string)($prevRow['status'] ?? '') : '';
+        if ($targetStatus === 'enrolling' && $newPrice === null && (!$prevRow || $prevStatus !== 'enrolling')) {
+            Response::error('Cannot open enrollment for a course without a configured tuition price. Save as draft until priced.', 422);
+        }
         $this->db->execute(
             'INSERT INTO academy_courses (id, title, level, duration, modules_count, price, description, status)
              VALUES (:id, :tit, :lvl, :dur, :mod, :pr, :desc, :st)
@@ -10790,6 +10863,14 @@ class AdminController
         $admin = Auth::requirePermission($request, 'services');
         $service = new \HambakTech\Services\ServiceAvailabilityService($this->db);
         Response::success($service->runProviderHealthCheck($admin));
+    }
+
+    public function adminSyncUlamadataMonitor(Request $request): void
+    {
+        $admin = Auth::requirePermission($request, 'services');
+        $service = new \HambakTech\Services\ServiceAvailabilityService($this->db);
+        $summary = $service->syncUlamadataAvailability($admin);
+        Response::success($summary, 'Automated Ulamadata availability sync completed.');
     }
 
     public function adminAvailabilityNotificationsOverview(Request $request): void

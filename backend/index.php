@@ -483,6 +483,7 @@ $router->post('/api/admin/availability/status', [AdminController::class, 'adminU
 $router->post('/api/admin/availability/mark-recovered', [AdminController::class, 'adminMarkServiceRecovered']);
 $router->get('/api/admin/availability/events', [AdminController::class, 'adminAvailabilityEvents']);
 $router->post('/api/admin/availability/health-check', [AdminController::class, 'adminRunProviderHealthCheck']);
+$router->post('/api/admin/availability/ulamadata-sync', [AdminController::class, 'adminSyncUlamadataMonitor']);
 $router->get('/api/admin/availability/notifications/overview', [AdminController::class, 'adminAvailabilityNotificationsOverview']);
 $router->post('/api/admin/availability/notifications/settings', [AdminController::class, 'adminAvailabilityNotificationsSettings']);
 $router->post('/api/admin/availability/notifications/incidents/:id/read', [AdminController::class, 'adminMarkAvailabilityIncidentRead']);

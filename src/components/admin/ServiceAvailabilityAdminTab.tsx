@@ -46,6 +46,7 @@ export function ServiceAvailabilityAdminTab() {
   const [search, setSearch] = useState<string>('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
+  const [syncingUlamadata, setSyncingUlamadata] = useState(false);
   const [healthReport, setHealthReport] = useState<any>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -100,6 +101,26 @@ export function ServiceAvailabilityAdminTab() {
       setFeedback({ type: 'error', text: err?.message || 'Provider health check failed.' });
     } finally {
       setCheckingHealth(false);
+    }
+  };
+
+  const handleSyncUlamadataMonitor = async () => {
+    setSyncingUlamadata(true);
+    setFeedback(null);
+    try {
+      const res = await api.syncAdminUlamadataMonitor();
+      setFeedback({
+        type: res?.provider_health === 'AVAILABLE' ? 'success' : 'error',
+        text:
+          res?.last_error && res?.provider_health !== 'AVAILABLE'
+            ? `Monitor completed with warning (${res.provider_health}): ${res.last_error}`
+            : `Ulamadata sync complete: +${res.newly_discovered ?? 0} new, ${res.updated_prices ?? 0} price changes, ${res.auto_disabled ?? 0} disabled, ${res.auto_reactivated ?? 0} reactivated.`,
+      });
+      await loadOverview();
+    } catch (err: any) {
+      setFeedback({ type: 'error', text: err?.message || 'Ulamadata monitor sync failed.' });
+    } finally {
+      setSyncingUlamadata(false);
     }
   };
 
@@ -234,6 +255,15 @@ export function ServiceAvailabilityAdminTab() {
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
+            disabled={syncingUlamadata}
+            onClick={() => void handleSyncUlamadataMonitor()}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 transition"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingUlamadata ? 'animate-spin' : ''}`} />
+            <span>{syncingUlamadata ? 'Syncing Ulamadata...' : 'Sync & Monitor Ulamadata'}</span>
+          </button>
+          <button
+            type="button"
             disabled={checkingHealth}
             onClick={() => void handleRunHealthCheck()}
             className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5 transition"
@@ -252,6 +282,71 @@ export function ServiceAvailabilityAdminTab() {
           </button>
         </div>
       </div>
+
+      {(overview as any)?.monitor_status && (() => {
+        const ms = (overview as any).monitor_status;
+        return (
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                <Clock className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span>Automated Ulamadata Monitor (24/7 Cron)</span>
+                <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                  ms.provider_health === 'AVAILABLE'
+                    ? 'bg-emerald-100 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : ms.provider_health === 'DEGRADED'
+                    ? 'bg-amber-100 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                    : 'bg-rose-100 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                }`}>
+                  {ms.provider_health || 'UNKNOWN'}
+                </span>
+                {ms.cron_stale && (
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300">
+                    SYNC STALE (&gt;30m)
+                  </span>
+                )}
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                Last: {ms.last_synced_at ? new Date(ms.last_synced_at).toLocaleString() : 'Never'}
+                {ms.next_scheduled_at ? ` · Next: ${new Date(ms.next_scheduled_at).toLocaleTimeString()}` : ''}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <p className="text-[10px] text-slate-500">New Discovered</p>
+                <p className="font-mono font-bold text-slate-900 dark:text-white">{ms.newly_discovered ?? 0}</p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <p className="text-[10px] text-slate-500">Price Changes</p>
+                <p className="font-mono font-bold text-amber-600 dark:text-amber-400">{ms.updated_prices ?? 0}</p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <p className="text-[10px] text-slate-500">Auto-Disabled</p>
+                <p className="font-mono font-bold text-rose-600 dark:text-rose-400">{ms.auto_disabled ?? 0}</p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <p className="text-[10px] text-slate-500">Auto-Reactivated</p>
+                <p className="font-mono font-bold text-emerald-600 dark:text-emerald-400">{ms.auto_reactivated ?? 0}</p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <p className="text-[10px] text-slate-500">Pending Reconcile</p>
+                <p className="font-mono font-bold text-indigo-600 dark:text-indigo-400">{ms.pending_reconciliation ?? 0}</p>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                <p className="text-[10px] text-slate-500">Ulamadata Wallet</p>
+                <p className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                  {ms.wallet_balance !== null && ms.wallet_balance !== undefined ? `₦${Number(ms.wallet_balance).toLocaleString()}` : '—'}
+                </p>
+              </div>
+            </div>
+            {ms.last_error && (
+              <p className="text-[11px] text-rose-600 dark:text-rose-400 font-mono truncate">
+                Last error: {String(ms.last_error)}
+              </p>
+            )}
+          </div>
+        );
+      })()}
 
       {feedback && (
         <div

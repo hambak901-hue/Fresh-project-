@@ -7,7 +7,7 @@
     "path": "/downloads/hambak-android-ai-node-v1.2.2.zip",
     "api_download_endpoint": "/api/admin/ai/android-kit/download",
     "size_bytes": 77909,
-    "sha256": "d96b1a24092981d4e0b415717d13f0a036e7197f925128d7dc702a6728d18afe"
+    "sha256": "20ea5d0714cbcb5d9aba6ed20a62abf8065b9fad0cc61195690b67211c0f91ea"
   },
   "complete_bundle": {
     "filename": "hambak-android-ai-runtime-complete-v1.2.2-arm64.tar.gz",

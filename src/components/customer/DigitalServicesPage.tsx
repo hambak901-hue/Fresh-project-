@@ -27,7 +27,7 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
 
   // Cable TV state
   const [cablePackages, setCablePackages] = useState<Record<string, Array<{ id: string; name: string; price: number; channels: number }>>>({});
-  const [selectedProvider, setSelectedProvider] = useState<'DSTV' | 'GOTV' | 'STARTIMES'>('DSTV');
+  const [selectedProvider, setSelectedProvider] = useState<'DSTV' | 'GOTV' | 'STARTIMES' | 'SHOWMAX'>('DSTV');
   const [smartcardNumber, setSmartcardNumber] = useState('');
   const [selectedPackageId, setSelectedPackageId] = useState('');
   const [smartcardVerified, setSmartcardVerified] = useState<any | null>(null);
@@ -37,7 +37,7 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
   const [cableError, setCableError] = useState<string | null>(null);
 
   // Electricity state
-  const [discos, setDiscos] = useState<Array<{ id: string; name: string; state: string; min: number }>>([]);
+  const [discos, setDiscos] = useState<Array<{ id: string; name: string; state: string; min: number; max?: number }>>([]);
   const [selectedDisco, setSelectedDisco] = useState<string>('ikedc');
   const [meterNumber, setMeterNumber] = useState('');
   const [meterType, setMeterType] = useState<'prepaid' | 'postpaid'>('prepaid');
@@ -51,21 +51,34 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
 
   useEffect(() => {
     api.getCablePackages().then(res => {
-      if (res?.packages) {
-        setCablePackages(res.packages);
-        if (res.packages.DSTV?.[0]) {
-          setSelectedPackageId(res.packages.DSTV[0].id);
+      if (res?.packages && typeof res.packages === 'object') {
+        const normalized: Record<string, Array<{ id: string; name: string; price: number; channels: number }>> = {};
+        Object.entries(res.packages).forEach(([key, list]) => {
+          const upper = String(key || '').toUpperCase();
+          if (Array.isArray(list)) {
+            normalized[upper] = list.map((p: any) => ({
+              ...p,
+              price: Number(p?.price ?? 0),
+              channels: Number(p?.channels ?? 0),
+            }));
+          }
+        });
+        setCablePackages(normalized);
+        const firstPriced = normalized.DSTV?.find(p => p.price > 0);
+        if (firstPriced) {
+          setSelectedPackageId(firstPriced.id);
         }
       }
     }).catch(() => {});
 
     api.getElectricityDiscos().then(res => {
       if (res?.discos) {
-        const mappedDiscos = res.discos.map(d => ({
+        const mappedDiscos = res.discos.map((d: any) => ({
           id: d.id,
           name: d.name,
           state: d.state || 'National',
-          min: d.min ?? d.min_amount ?? 1000,
+          min: Number(d.min ?? d.min_amount ?? d.minimum_amount ?? 1000) || 1000,
+          max: Number(d.max_amount ?? d.maximum_amount ?? 0) || undefined,
         }));
         setDiscos(mappedDiscos);
         if (mappedDiscos[0]) setSelectedDisco(mappedDiscos[0].id);
@@ -73,15 +86,14 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
     }).catch(() => {});
   }, []);
 
-  const handleProviderChange = (provider: 'DSTV' | 'GOTV' | 'STARTIMES') => {
+  const handleProviderChange = (provider: 'DSTV' | 'GOTV' | 'STARTIMES' | 'SHOWMAX') => {
     setSelectedProvider(provider);
     setSmartcardVerified(null);
     setCableSuccess(null);
     setCableError(null);
-    const pkgs = cablePackages[provider];
-    if (pkgs && pkgs.length > 0) {
-      setSelectedPackageId(pkgs[0].id);
-    }
+    const pkgs = cablePackages[provider] || [];
+    const firstPriced = pkgs.find(p => Number(p.price ?? 0) > 0);
+    setSelectedPackageId(firstPriced ? firstPriced.id : '');
   };
 
   const handleVerifySmartcard = async () => {
@@ -107,6 +119,10 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
     if (!pkg) return;
 
     const pkgPrice = Number(pkg?.price ?? 0);
+    if (!Number.isFinite(pkgPrice) || pkgPrice <= 0) {
+      setCableError('Selected package price is not configured. Please choose another bouquet or contact support.');
+      return;
+    }
     const bal = Number(user?.wallet_balance ?? 0);
     if (bal < pkgPrice) {
       setCableError(`Insufficient funds. Your balance is ₦${bal.toLocaleString()}, but ₦${pkgPrice.toLocaleString()} is required.`);
@@ -205,6 +221,17 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
   };
 
   const promptElectricityPurchase = () => {
+    const activeDisco = discos.find(d => d.id === selectedDisco);
+    const minAmt = activeDisco?.min ?? 1000;
+    const maxAmt = activeDisco?.max && activeDisco.max > 0 ? activeDisco.max : undefined;
+    if (electricityAmount < minAmt) {
+      setElectricityError(`Minimum electricity payment for ${activeDisco?.name || 'this DISCO'} is ₦${minAmt.toLocaleString()}.`);
+      return;
+    }
+    if (maxAmt && electricityAmount > maxAmt) {
+      setElectricityError(`Maximum electricity payment for ${activeDisco?.name || 'this DISCO'} is ₦${maxAmt.toLocaleString()}.`);
+      return;
+    }
     const bal = Number(user?.wallet_balance ?? 0);
     if (bal < electricityAmount) {
       setElectricityError(`Insufficient funds. Your balance is ₦${bal.toLocaleString()}, but ₦${electricityAmount.toLocaleString()} is required.`);
@@ -294,6 +321,12 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
 
   const currentPackages = cablePackages[selectedProvider] || [];
   const currentSelectedPkg = currentPackages.find(p => p.id === selectedPackageId);
+  const currentDisco = discos.find(d => d.id === selectedDisco);
+  const minElectricityAmount = currentDisco?.min ?? 1000;
+  const maxElectricityAmount = currentDisco?.max && currentDisco.max > 0 ? currentDisco.max : undefined;
+  const availableCableProviders = (['DSTV', 'GOTV', 'STARTIMES', 'SHOWMAX'] as const).filter(
+    p => p !== 'SHOWMAX' || (cablePackages.SHOWMAX?.length ?? 0) > 0
+  );
 
   return (
     <div className="space-y-6">
@@ -359,7 +392,7 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
 
             {/* Provider Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {(['DSTV', 'GOTV', 'STARTIMES'] as const).map(p => (
+              {availableCableProviders.map(p => (
                 <button
                   key={p}
                   type="button"
@@ -372,7 +405,7 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
                 >
                   <p className="text-base">{p}</p>
                   <p className="text-[11px] font-normal text-slate-600 dark:text-slate-500 mt-0.5">
-                    {p === 'DSTV' ? 'MultiChoice DStv' : p === 'GOTV' ? 'MultiChoice GOtv' : 'StarTimes Digital'}
+                    {p === 'DSTV' ? 'MultiChoice DStv' : p === 'GOTV' ? 'MultiChoice GOtv' : p === 'SHOWMAX' ? 'Showmax Streaming' : 'StarTimes Digital'}
                   </p>
                 </button>
               ))}
@@ -431,27 +464,40 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
                 Select Bouquet Package
               </label>
               <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                {currentPackages.map(pkg => (
-                  <div
-                    key={pkg.id}
-                    onClick={() => setSelectedPackageId(pkg.id)}
-                    className={`flex items-center justify-between p-3.5 rounded-xl border cursor-pointer transition ${
-                      selectedPackageId === pkg.id
-                        ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-500/10 text-slate-900 dark:text-white'
-                        : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/40 text-slate-700 dark:text-slate-300 hover:border-slate-400 dark:hover:border-slate-700'
-                    }`}
-                  >
-                    <div>
-                      <p className="text-sm font-semibold text-slate-900 dark:text-white">{pkg.name}</p>
-                      <p className="text-xs text-slate-600 dark:text-slate-400">{pkg.channels} Channels • 30 Days Validity</p>
-                    </div>
-                    <div className="text-right">
-                      <p className="text-sm font-bold font-mono text-indigo-700 dark:text-indigo-400 tabular-nums">
-                        ₦{pkg.price.toLocaleString()}
-                      </p>
-                    </div>
+                {currentPackages.length === 0 ? (
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/40 text-xs text-slate-600 dark:text-slate-400 text-center">
+                    No active bouquets are currently available for {selectedProvider}.
                   </div>
-                ))}
+                ) : (
+                  currentPackages.map(pkg => {
+                    const priceValid = Number(pkg.price ?? 0) > 0;
+                    return (
+                      <div
+                        key={pkg.id}
+                        onClick={() => priceValid && setSelectedPackageId(pkg.id)}
+                        className={`flex items-center justify-between p-3.5 rounded-xl border transition ${
+                          !priceValid
+                            ? 'border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-950/20 text-slate-400 cursor-not-allowed opacity-60'
+                            : selectedPackageId === pkg.id
+                            ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-500/10 text-slate-900 dark:text-white cursor-pointer'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/40 text-slate-700 dark:text-slate-300 hover:border-slate-400 dark:hover:border-slate-700 cursor-pointer'
+                        }`}
+                      >
+                        <div>
+                          <p className="text-sm font-semibold text-slate-900 dark:text-white">{pkg.name}</p>
+                          <p className="text-xs text-slate-600 dark:text-slate-400">
+                            {pkg.channels > 0 ? `${pkg.channels} Channels • ` : ''}30 Days Validity
+                          </p>
+                        </div>
+                        <div className="text-right">
+                          <p className="text-sm font-bold font-mono text-indigo-700 dark:text-indigo-400 tabular-nums">
+                            {priceValid ? `₦${pkg.price.toLocaleString()}` : 'Price Not Configured'}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
 
@@ -474,7 +520,7 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
             <button
               type="button"
               onClick={promptCablePurchase}
-              disabled={submittingCable || !smartcardNumber || !selectedPackageId}
+              disabled={submittingCable || !smartcardNumber || !selectedPackageId || Number(currentSelectedPkg?.price ?? 0) <= 0}
               className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold rounded-xl flex items-center justify-center gap-2 transition shadow-lg shadow-indigo-600/20"
             >
               {submittingCable ? (
@@ -619,12 +665,14 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
             {/* Amount */}
             <div className="space-y-2">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                Recharge Amount (₦)
+                Recharge Amount (₦) — Min ₦{minElectricityAmount.toLocaleString()}
+                {maxElectricityAmount ? ` · Max ₦${maxElectricityAmount.toLocaleString()}` : ''}
               </label>
               <input
                 type="number"
-                min={1000}
-                step={500}
+                min={minElectricityAmount}
+                max={maxElectricityAmount}
+                step={100}
                 value={electricityAmount}
                 onChange={e => setElectricityAmount(Number(e.target.value))}
                 className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 text-sm text-slate-900 dark:text-white font-mono focus:outline-none focus:border-amber-500"
@@ -653,39 +701,56 @@ export function DigitalServicesPage({ user, onRefreshBalance }: DigitalServicesP
 
             {/* Token Result Box */}
             {electricitySuccess && (
-              <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-500/40 rounded-2xl p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">
-                    Prepaid Electricity Token Generated
-                  </span>
-                  <span className="text-xs font-mono text-emerald-700 dark:text-emerald-300">
-                    Units: {electricitySuccess.units}
-                  </span>
-                </div>
-                <div className="bg-slate-50 dark:bg-slate-950 border border-emerald-200 dark:border-emerald-500/30 rounded-xl p-4 flex items-center justify-between">
-                  <p className="text-xl sm:text-2xl font-bold font-mono tracking-widest text-emerald-700 dark:text-emerald-300">
-                    {electricitySuccess.token}
+              electricitySuccess.status === 'pending' || !electricitySuccess.token ? (
+                <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-500/40 rounded-2xl p-5 space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-amber-800 dark:text-amber-300 uppercase tracking-wider">
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span>Electricity Order Processing / Pending Confirmation</span>
+                  </div>
+                  <p className="text-xs text-slate-700 dark:text-slate-300">
+                    {electricitySuccess.message || 'Your electricity payment has been submitted and is awaiting token confirmation from the DISCO. Check your Orders & Receipts before retrying.'}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyToken(electricitySuccess.token)}
-                    className="p-2 bg-emerald-100/80 dark:bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 rounded-lg transition"
-                    title="Copy Token"
-                  >
-                    {copiedToken ? <Check className="w-4 h-4 text-emerald-700 dark:text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                  </button>
+                  {electricitySuccess.reference && (
+                    <p className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+                      Reference: {electricitySuccess.reference}
+                    </p>
+                  )}
                 </div>
-                <p className="text-xs text-slate-600 dark:text-slate-400">
-                  Punch this 20-digit token into your Customer Interface Unit (CIU) keypad and press enter.
-                </p>
-              </div>
+              ) : (
+                <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-500/40 rounded-2xl p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">
+                      Prepaid Electricity Token Generated
+                    </span>
+                    <span className="text-xs font-mono text-emerald-700 dark:text-emerald-300">
+                      Units: {electricitySuccess.units || 'Standard'}
+                    </span>
+                  </div>
+                  <div className="bg-slate-50 dark:bg-slate-950 border border-emerald-200 dark:border-emerald-500/30 rounded-xl p-4 flex items-center justify-between">
+                    <p className="text-xl sm:text-2xl font-bold font-mono tracking-widest text-emerald-700 dark:text-emerald-300">
+                      {electricitySuccess.token}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyToken(electricitySuccess.token)}
+                      className="p-2 bg-emerald-100/80 dark:bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-700 dark:text-emerald-300 rounded-lg transition"
+                      title="Copy Token"
+                    >
+                      {copiedToken ? <Check className="w-4 h-4 text-emerald-700 dark:text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    Punch this 20-digit token into your Customer Interface Unit (CIU) keypad and press enter.
+                  </p>
+                </div>
+              )
             )}
 
             {/* Submit */}
             <button
               type="button"
               onClick={promptElectricityPurchase}
-              disabled={submittingElectricity || !meterNumber || electricityAmount < 1000}
+              disabled={submittingElectricity || !meterNumber || electricityAmount < minElectricityAmount || (maxElectricityAmount !== undefined && electricityAmount > maxElectricityAmount)}
               className="w-full py-3.5 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-bold rounded-xl flex items-center justify-center gap-2 transition shadow-lg shadow-amber-600/20"
             >
               {submittingElectricity ? (

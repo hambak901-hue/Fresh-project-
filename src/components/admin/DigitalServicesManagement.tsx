@@ -89,10 +89,10 @@ export const DigitalServicesManagement: React.FC = () => {
       provider: 'DSTV',
       name: '',
       code: '',
-      price: 4500,
-      cost_price: 4300,
+      price: 0,
+      cost_price: 0,
       channels: 60,
-      enabled: true
+      enabled: false
     });
     setIsCableModalOpen(true);
   };
@@ -103,8 +103,8 @@ export const DigitalServicesManagement: React.FC = () => {
       provider: pkg.provider,
       name: pkg.name,
       code: pkg.code,
-      price: pkg.price,
-      cost_price: pkg.cost_price || pkg.wholesale_cost || Math.round(pkg.price * 0.95),
+      price: Number(pkg.price ?? 0),
+      cost_price: Number(pkg.wholesale_cost ?? pkg.cost_price ?? 0),
       channels: pkg.channels,
       enabled: pkg.enabled
     });
@@ -115,16 +115,26 @@ export const DigitalServicesManagement: React.FC = () => {
     e.preventDefault();
     setSaving(true);
     setFeedback(null);
+    const payload = {
+      provider: cableForm.provider,
+      name: cableForm.name,
+      code: cableForm.code,
+      channels: cableForm.channels,
+      price: cableForm.price,
+      wholesale_cost: cableForm.cost_price,
+      is_active: cableForm.enabled,
+      enabled: cableForm.enabled,
+    };
     try {
       if (editingCable) {
-        const res = await api.updateCablePackage(editingCable.id, cableForm);
+        const res = await api.updateCablePackage(editingCable.id, payload);
         if (res.success) {
           setFeedback({ type: 'success', message: `Updated bouquet: ${cableForm.name}` });
           setIsCableModalOpen(false);
           loadData();
         }
       } else {
-        const res = await api.createCablePackage(cableForm);
+        const res = await api.createCablePackage(payload);
         if (res.success) {
           setFeedback({ type: 'success', message: `Bouquet created: ${cableForm.name}` });
           setIsCableModalOpen(false);
@@ -159,7 +169,7 @@ export const DigitalServicesManagement: React.FC = () => {
     setDiscoForm({
       name: '',
       code: '',
-      state: 'Lagos',
+      state: '',
       min_amount: 500,
       api_discount: 0,
       enabled: true
@@ -172,8 +182,8 @@ export const DigitalServicesManagement: React.FC = () => {
     setDiscoForm({
       name: disco.name,
       code: disco.code,
-      state: disco.state || 'National',
-      min_amount: disco.min_amount || disco.min || disco.minimum_amount || 500,
+      state: disco.state || '',
+      min_amount: Number(disco.minimum_amount ?? disco.min_amount ?? disco.min ?? 500),
       api_discount: Number(disco.api_discount ?? 0),
       enabled: disco.enabled
     });
@@ -184,16 +194,25 @@ export const DigitalServicesManagement: React.FC = () => {
     e.preventDefault();
     setSaving(true);
     setFeedback(null);
+    const payload = {
+      name: discoForm.name,
+      code: discoForm.code,
+      state: discoForm.state,
+      minimum_amount: discoForm.min_amount,
+      api_discount: discoForm.api_discount,
+      is_active: discoForm.enabled,
+      enabled: discoForm.enabled,
+    };
     try {
       if (editingDisco) {
-        const res = await api.updateElectricityDisco(editingDisco.id, discoForm);
+        const res = await api.updateElectricityDisco(editingDisco.id, payload);
         if (res.success) {
           setFeedback({ type: 'success', message: `Updated Disco: ${discoForm.name}` });
           setIsDiscoModalOpen(false);
           loadData();
         }
       } else {
-        const res = await api.createElectricityDisco(discoForm);
+        const res = await api.createElectricityDisco(payload);
         if (res.success) {
           setFeedback({ type: 'success', message: `Disco created: ${discoForm.name}` });
           setIsDiscoModalOpen(false);
@@ -383,9 +402,13 @@ export const DigitalServicesManagement: React.FC = () => {
                 </tr>
               ) : (
                 filteredCables.map((pkg) => {
-                  const cost = pkg.cost_price || pkg.wholesale_cost || Math.round(pkg.price * 0.95);
-                  const margin = pkg.price - cost;
-                  const marginPercent = Math.round((margin / pkg.price) * 100);
+                  const hasCost = pkg.wholesale_cost !== undefined && pkg.wholesale_cost !== null && Number(pkg.wholesale_cost) > 0
+                    ? true
+                    : (pkg.cost_price !== undefined && pkg.cost_price !== null && Number(pkg.cost_price) > 0);
+                  const cost = Number(pkg.wholesale_cost ?? pkg.cost_price ?? 0);
+                  const priceVal = Number(pkg.price ?? 0);
+                  const margin = priceVal - cost;
+                  const marginPercent = priceVal > 0 && hasCost ? Math.round((margin / priceVal) * 100) : null;
 
                   return (
                     <tr key={pkg.id} className="hover:bg-slate-100/80 dark:hover:bg-slate-800/30 transition-colors">
@@ -402,12 +425,20 @@ export const DigitalServicesManagement: React.FC = () => {
                       <td className="py-3 font-semibold text-slate-900 dark:text-white">{pkg.name}</td>
                       <td className="py-3 font-mono text-slate-600 dark:text-slate-400">{pkg.code}</td>
                       <td className="py-3">{pkg.channels} ch</td>
-                      <td className="py-3 text-right font-mono text-slate-600 dark:text-slate-400">₦{cost.toLocaleString()}</td>
-                      <td className="py-3 text-right font-mono font-semibold text-slate-900 dark:text-white">₦{pkg.price.toLocaleString()}</td>
+                      <td className="py-3 text-right font-mono text-slate-600 dark:text-slate-400">
+                        {hasCost ? `₦${cost.toLocaleString()}` : <span className="text-amber-700 dark:text-amber-400">Not Configured</span>}
+                      </td>
+                      <td className="py-3 text-right font-mono font-semibold text-slate-900 dark:text-white">
+                        {priceVal > 0 ? `₦${priceVal.toLocaleString()}` : <span className="text-amber-700 dark:text-amber-400">Price Not Configured</span>}
+                      </td>
                       <td className="py-3 text-right font-mono">
-                        <span className={`px-1.5 py-0.5 rounded ${margin > 0 ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400'}`}>
-                          +₦{margin.toLocaleString()} ({marginPercent}%)
-                        </span>
+                        {priceVal > 0 && hasCost && marginPercent !== null ? (
+                          <span className={`px-1.5 py-0.5 rounded ${margin >= 0 ? 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400'}`}>
+                            {margin >= 0 ? '+' : '-'}₦{Math.abs(margin).toLocaleString()} ({marginPercent}%)
+                          </span>
+                        ) : (
+                          <span className="text-slate-500 dark:text-slate-400">—</span>
+                        )}
                       </td>
                       <td className="py-3 text-center">
                         <button

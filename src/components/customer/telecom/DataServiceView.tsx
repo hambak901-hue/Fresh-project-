@@ -169,6 +169,10 @@ export const DataServiceView: React.FC<DataServiceViewProps> = ({
       setFormError('Please select a mobile data bundle plan.');
       return;
     }
+    if (Number(selectedPlan.price ?? 0) <= 0) {
+      setFormError('Selected data plan price is not configured. Please choose another plan or contact support.');
+      return;
+    }
 
     const analysis = analyzeNigerianPhone(phone);
     if (!analysis.valid) {
@@ -500,12 +504,13 @@ export const DataServiceView: React.FC<DataServiceViewProps> = ({
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[340px] overflow-y-auto pr-1">
                   {filteredPlans.map((plan) => {
+                    const priceValid = Number(plan.price ?? 0) > 0;
                     const active = selectedPlan?.id === plan.id;
                     return (
                       <button
                         key={plan.id}
                         type="button"
-                        disabled={blocked}
+                        disabled={blocked || !priceValid}
                         onClick={() => {
                           onDraftChange({ selectedPlanId: plan.id });
                           setFormError(null);
@@ -521,7 +526,7 @@ export const DataServiceView: React.FC<DataServiceViewProps> = ({
                             {plan.size}
                           </span>
                           <span className="text-sm font-black font-mono text-blue-700 dark:text-emerald-400 tabular-nums">
-                            {formatNaira(plan.price)}
+                            {priceValid ? formatNaira(plan.price) : 'Not Priced'}
                           </span>
                         </div>
                         <div className="text-[11px] text-slate-600 dark:text-slate-400">
@@ -564,14 +569,16 @@ export const DataServiceView: React.FC<DataServiceViewProps> = ({
               </div>
               <button
                 type="submit"
-                disabled={blocked || !selectedPlan}
+                disabled={blocked || !selectedPlan || Number(selectedPlan.price ?? 0) <= 0}
                 className="min-h-[48px] px-6 py-3 rounded-xl bg-blue-700 hover:bg-blue-600 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition disabled:opacity-50"
               >
                 <span>
                   {blocked
                     ? 'Service Unavailable'
                     : selectedPlan
-                    ? `Continue with ${selectedPlan.size} (${formatNaira(selectedPlan.price)})`
+                    ? Number(selectedPlan.price ?? 0) > 0
+                      ? `Continue with ${selectedPlan.size} (${formatNaira(selectedPlan.price)})`
+                      : 'Price Not Configured'
                     : 'Select a Plan'}
                 </span>
                 <ArrowRight className="w-4 h-4" />

@@ -195,7 +195,7 @@ class TestAndroidKitV12(unittest.TestCase):
             quant="Q4_K_M",
         )
         self.assertFalse(fit["compatible"])
-        self.assertIn("too large", fit["label"].lower())
+        self.assertIn("insufficient ram", fit["label"].lower())
 
     def test_thermal_and_battery_safety_pause(self):
         cfg = {"thermal_pause_c": 49.0, "min_battery_pct": 12, "min_free_storage_gb": 1.5}
@@ -506,7 +506,7 @@ class TestAndroidKitV12(unittest.TestCase):
             quant="Q4_K_M",
         )
         self.assertFalse(fit_oom["compatible"])
-        self.assertIn("low free ram", fit_oom["label"].lower())
+        self.assertIn("insufficient free ram", fit_oom["label"].lower())
 
     def test_heartbeat_reports_sha256_and_backend_diagnostics(self):
         captured: dict = {}
