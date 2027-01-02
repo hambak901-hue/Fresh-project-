@@ -507,10 +507,11 @@ class Security
         // Mask URLs, endpoints, provider names, keys, HTTP/cURL/PDO/path internals, and internal jargon
         $patterns = [
             '/https?:\/\/\S+/i',
-            '/\b(?:ulamadata|olamiconnect|vtpass|2sureverify|twosureverify|2sure|veripine|thegreendome|greendome|randa|flutterwave|rave|monnify|runware|termii)\b/i',
-            '/\bbs_(?:live|test)_[a-z0-9]+/i',
-            '/\b(?:api[_\s-]?key|secret[_\s-]?key|public[_\s-]?key|client[_\s-]?secret|client[_\s-]?id|bearer|authorization|webhook[_\s-]?hash|encryption[_\s-]?key|smtp|phpmailer)\b/i',
-            '/\b(?:curl|guzzle|pdoexception|sqlstate|mariadb|mysql|syntax\s+error|stack\s+trace|uncaught|ssl|tls|socket|connection\s+(?:timed\s+out|refused|reset|failed)|could\s+not\s+resolve\s+host|empty\s+reply|failed\s+to\s+open\s+stream|errno\s*=?\s*\d+)\b/i',
+            '/\b(?:ulamadata|olamiconnect|vtpass|2sureverify|twosureverify|2sure|veripine|thegreendome|greendome|randa|flutterwave|rave|monnify|paystack|moniepoint|runware|termii)\b/i',
+            '/\b(?:bs|sk|pk|rk)_(?:live|test)_[a-z0-9_\-]+/i',
+            '/\bFLW(?:SECK|PUBK|SEC_HASH)[-_A-Za-z0-9]+/i',
+            '/\b(?:api[_\s-]?key|secret[_\s-]?key|public[_\s-]?key|private[_\s-]?key|client[_\s-]?secret|client[_\s-]?id|bearer|authorization|webhook[_\s-]?hash|encryption[_\s-]?key|cookie|password|smtp|phpmailer)\b/i',
+            '/\b(?:curl|guzzle|pdoexception|sqlstate|mariadb|mysql|syntax\s+error|stack\s+trace|uncaught|fatal\s+error|undefined\s+(?:index|variable|array\s+key|method)|call\s+to\s+undefined|class\s+["\']?[^"\']+["\']?\s+not\s+found|ssl|tls|socket|connection\s+(?:timed\s+out|refused|reset|failed)|could\s+not\s+resolve\s+host|empty\s+reply|failed\s+to\s+open\s+stream|errno\s*=?\s*\d+)\b/i',
             '/\b(?:upstream|merchant\s+wallet|provider\s+(?:error|timeout|balance|wallet|rejected|failed|unavailable|status|api|route|cost|endpoint|exception)|selected\s+provider|active\s+provider|api\s+(?:error|provider|route|cost|endpoint|key|credentials)|backend|fulfillment\s+endpoint|payment\s+gateway|gateway\s+(?:credentials|error|timeout|returned|rejection|exception)|endpoint\s+(?:not\s+found|is\s+not)|internal_manual|webhook)\b/i',
             '/(?:\/home\/|\/var\/|\/app\/|\/usr\/|C:\\\\|\.php(?::\d+)?)/i',
             '/\b(?:table|column|duplicate\s+entry|foreign\s+key\s+constraint|integrity\s+constraint)\b/i',

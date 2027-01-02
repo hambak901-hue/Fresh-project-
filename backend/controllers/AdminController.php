@@ -3776,12 +3776,19 @@ class AdminController
 
     public function updateServicePrice(Request $request): void
     {
-        $admin = Auth::requirePermission($request, 'services');
+        $admin = Auth::requireSuperAdmin($request);
         $serviceKey = trim((string)$request->input('serviceKey', $request->input('service_key', '')));
-        $price = (float)($request->input('sellingPrice') ?? $request->input('selling_price', 0));
+        $rawPrice = $request->input('sellingPrice', $request->input('selling_price', null));
+        $reason = trim((string)$request->input('reason', ''));
+        $allowBelowCost = filter_var($request->input('allow_below_cost', false), FILTER_VALIDATE_BOOLEAN);
 
-        if ($serviceKey === '' || $price <= 0) {
-            Response::error('Valid serviceKey and price are required.', 422);
+        if ($serviceKey === '' || $rawPrice === null || $rawPrice === '' || !is_numeric($rawPrice)) {
+            Response::error('Valid serviceKey and numeric selling price are required.', 422);
+            return;
+        }
+        $price = round((float)$rawPrice, 2);
+        if (!is_finite($price) || $price <= 0) {
+            Response::error('Selling price must be a finite amount greater than ₦0.00.', 422);
             return;
         }
 
@@ -3800,11 +3807,18 @@ class AdminController
         $costFloor = $isManual ? $internalCost : $wholesale;
         $costLabel = $isManual ? 'internal fulfilment cost' : 'wholesale cost';
 
-        if ($price < $costFloor) {
-            Response::error(
-                'Customer selling price (₦' . number_format($price, 2) . ') cannot be lower than ' . $costLabel . ' (₦' . number_format($costFloor, 2) . ').',
-                422
-            );
+        $belowCostOverride = false;
+        if ($costFloor > 0 && $price < $costFloor) {
+            if (!$allowBelowCost) {
+                Response::error(
+                    'Customer selling price (₦' . number_format($price, 2) . ') cannot be lower than ' . $costLabel . ' (₦' . number_format($costFloor, 2) . '). Enable explicit Super Admin exception and provide a reason if a subsidy is intended.',
+                    422
+                );
+            }
+            if (mb_strlen($reason) < 5) {
+                Response::error('A clear reason (minimum 5 characters) is required for a Super Admin below-cost pricing exception.', 422);
+            }
+            $belowCostOverride = true;
         }
 
         $this->db->execute(
@@ -3835,6 +3849,8 @@ class AdminController
                 'wholesale_cost' => $wholesale,
                 'internal_fulfilment_cost' => $internalCost,
             ],
+            'reason' => $reason !== '' ? $reason : null,
+            'below_cost_override' => $belowCostOverride,
             'fulfilment_mode' => (string)($existing['fulfilment_mode'] ?? 'provider_instant'),
         ], $request, 'service_catalogue', $serviceKey);
 
@@ -3844,39 +3860,84 @@ class AdminController
 
     public function updatePricing(Request $request): void
     {
-        $admin = Auth::requirePermission($request, 'services');
+        $admin = Auth::requireSuperAdmin($request);
         $b = $request->getBody();
-
-        $prevMap = [];
-        if (!empty($b)) {
-            $keys = array_map('strval', array_keys($b));
-            $placeholders = implode(', ', array_map(static fn($i) => ':k_' . $i, array_keys($keys)));
-            $kParams = [];
-            foreach ($keys as $idx => $keyName) {
-                $kParams['k_' . $idx] = $keyName;
-            }
-            $prevRows = $this->db->fetchAll("SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ({$placeholders})", $kParams);
-            foreach ($prevRows as $pr) {
-                $prevMap[(string)$pr['setting_key']] = $pr['setting_value'];
-            }
+        if (!is_array($b) || empty($b)) {
+            Response::error('No pricing settings provided.', 422);
+            return;
         }
 
+        $reason = trim((string)($b['reason'] ?? ''));
+        unset($b['reason']);
+
+        // Strict allowlist — blocks arbitrary system_settings key/value writes
+        $allowedRules = [
+            'nin_fee' => ['min' => 0.0, 'max' => 1000000.0],
+            'bvn_fee' => ['min' => 0.0, 'max' => 1000000.0],
+            'mtn_sme_1gb' => ['min' => 0.0, 'max' => 100000.0],
+            'airtel_1gb' => ['min' => 0.0, 'max' => 100000.0],
+            'glo_1gb' => ['min' => 0.0, 'max' => 100000.0],
+            'nine_mobile_1gb' => ['min' => 0.0, 'max' => 100000.0],
+            'airtime_discount_percent' => ['min' => 0.0, 'max' => 50.0],
+            'airtime_wholesale_discount_percent' => ['min' => 0.0, 'max' => 50.0],
+            'data_default_markup_percent' => ['min' => -50.0, 'max' => 500.0],
+        ];
+
+        $validated = [];
         foreach ($b as $k => $v) {
+            $key = trim((string)$k);
+            if (!array_key_exists($key, $allowedRules)) {
+                Response::error("Unsupported pricing setting key '{$key}'. Use dedicated service-specific pricing controls.", 422);
+                return;
+            }
+            if ($v === null || $v === '' || !is_numeric($v)) {
+                Response::error("Pricing setting '{$key}' must be a numeric value.", 422);
+                return;
+            }
+            $num = (float)$v;
+            $rule = $allowedRules[$key];
+            if (!is_finite($num) || $num < $rule['min'] || $num > $rule['max']) {
+                Response::error(sprintf("Pricing setting '%s' must be between %.2f and %.2f.", $key, $rule['min'], $rule['max']), 422);
+                return;
+            }
+            $validated[$key] = (string)round($num, 4);
+        }
+
+        if (empty($validated)) {
+            Response::error('No valid pricing settings provided.', 422);
+            return;
+        }
+
+        $prevMap = [];
+        $keys = array_keys($validated);
+        $placeholders = implode(', ', array_map(static fn($i) => ':k_' . $i, array_keys($keys)));
+        $kParams = [];
+        foreach ($keys as $idx => $keyName) {
+            $kParams['k_' . $idx] = $keyName;
+        }
+        $prevRows = $this->db->fetchAll("SELECT setting_key, setting_value FROM system_settings WHERE setting_key IN ({$placeholders})", $kParams);
+        foreach ($prevRows as $pr) {
+            $prevMap[(string)$pr['setting_key']] = $pr['setting_value'];
+        }
+
+        foreach ($validated as $k => $v) {
             $this->db->execute(
-                'INSERT INTO system_settings (id, setting_key, setting_value, category, description)
-                 VALUES (:id, :k, :v, "pricing", "Pricing tariff")
-                 ON DUPLICATE KEY UPDATE setting_value = :v2',
+                'INSERT INTO system_settings (id, setting_key, setting_value, category, description, updated_at)
+                 VALUES (:id, :k, :v, "pricing", "Pricing tariff", NOW())
+                 ON DUPLICATE KEY UPDATE setting_value = :v2, updated_at = NOW()',
                 [
                     'id' => Security::generateUuid(),
-                    'k' => (string)$k,
-                    'v' => (string)$v,
-                    'v2' => (string)$v,
+                    'k' => $k,
+                    'v' => $v,
+                    'v2' => $v,
                 ]
             );
         }
 
-        $this->recordAdminAudit($admin, 'ADMIN_PLATFORM_PRICING_UPDATED', AdminAuditService::buildDiff($prevMap, $b), $request, 'system_settings', 'pricing');
-        Response::success(null, 'Platform tariffs and pricing updated successfully');
+        $diff = AdminAuditService::buildDiff($prevMap, $validated);
+        $diff['reason'] = $reason !== '' ? $reason : null;
+        $this->recordAdminAudit($admin, 'ADMIN_PLATFORM_PRICING_UPDATED', $diff, $request, 'system_settings', 'pricing');
+        Response::success(['updated' => $validated], 'Platform tariffs and pricing updated successfully');
     }
 
     public function updateProviders(Request $request): void
@@ -4235,31 +4296,68 @@ class AdminController
             $updates[] = 'required_fields = :rf';
             $paramsDb['rf'] = json_encode(array_values(array_unique($cleanRf)));
         }
-        if (isset($body['price'])) {
+        $reason = trim((string)($body['reason'] ?? ''));
+        $allowBelowCost = !empty($body['allow_below_cost']) && filter_var($body['allow_below_cost'], FILTER_VALIDATE_BOOLEAN);
+
+        $priceOrCostModified = false;
+        if (array_key_exists('price', $body)) {
+            if (!is_numeric($body['price']) || !is_finite((float)$body['price']) || (float)$body['price'] < 0) {
+                Response::error('Service price must be a finite non-negative number.', 422);
+            }
+            $val = round((float)$body['price'], 2);
+            if (abs($val - (float)$existingRow['selling_price']) >= 0.01) {
+                $priceOrCostModified = true;
+            }
             $updates[] = 'selling_price = :pr';
-            $paramsDb['pr'] = (float)$body['price'];
+            $paramsDb['pr'] = $val;
         }
-        if (isset($body['selling_price'])) {
+        if (array_key_exists('selling_price', $body)) {
+            if (!is_numeric($body['selling_price']) || !is_finite((float)$body['selling_price']) || (float)$body['selling_price'] < 0) {
+                Response::error('Selling price must be a finite non-negative number.', 422);
+            }
+            $val = round((float)$body['selling_price'], 2);
+            if (abs($val - (float)$existingRow['selling_price']) >= 0.01) {
+                $priceOrCostModified = true;
+            }
             $updates[] = 'selling_price = :spr';
-            $paramsDb['spr'] = (float)$body['selling_price'];
+            $paramsDb['spr'] = $val;
         }
-        if (isset($body['wholesale_cost']) && !$autoMappedWholesale) {
-            $reqWholesale = max(0.0, (float)$body['wholesale_cost']);
+        if (array_key_exists('wholesale_cost', $body) && !$autoMappedWholesale) {
+            if (!is_numeric($body['wholesale_cost']) || !is_finite((float)$body['wholesale_cost']) || (float)$body['wholesale_cost'] < 0) {
+                Response::error('Wholesale cost must be a finite non-negative number.', 422);
+            }
+            $reqWholesale = max(0.0, round((float)$body['wholesale_cost'], 2));
             if ($targetIsManual) {
                 if (abs($reqWholesale - (float)$existingRow['wholesale_cost']) >= 0.01) {
                     Response::error('External wholesale_cost cannot be overwritten on an internal_manual service.', 422);
                 }
             } else {
+                if (abs($reqWholesale - (float)$existingRow['wholesale_cost']) >= 0.01) {
+                    $priceOrCostModified = true;
+                }
                 $updates[] = 'wholesale_cost = :wc';
                 $paramsDb['wc'] = $reqWholesale;
             }
         }
-        if (isset($body['internal_fulfilment_cost'])) {
+        if (array_key_exists('internal_fulfilment_cost', $body)) {
+            if (!is_numeric($body['internal_fulfilment_cost']) || !is_finite((float)$body['internal_fulfilment_cost']) || (float)$body['internal_fulfilment_cost'] < 0) {
+                Response::error('Internal fulfilment cost must be a finite non-negative number.', 422);
+            }
+            $reqIfc = max(0.0, round((float)$body['internal_fulfilment_cost'], 2));
+            if (abs($reqIfc - (float)($existingRow['internal_fulfilment_cost'] ?? 0)) >= 0.01) {
+                $priceOrCostModified = true;
+            }
             $updates[] = 'internal_fulfilment_cost = :ifc';
-            $paramsDb['ifc'] = max(0.0, (float)$body['internal_fulfilment_cost']);
+            $paramsDb['ifc'] = $reqIfc;
         }
+        if ($priceOrCostModified && ($admin['role'] ?? '') !== 'superadmin') {
+            Response::forbidden('Only Super Admin can change service selling prices or costs.');
+        }
+
+        $targetActive = (bool)($existingRow['is_active'] ?? false);
         if (isset($body['is_active']) || isset($body['enabled'])) {
             $activeVal = isset($body['is_active']) ? (bool)$body['is_active'] : (bool)$body['enabled'];
+            $targetActive = $activeVal;
             $updates[] = 'is_active = :act';
             $paramsDb['act'] = $activeVal ? 1 : 0;
         }
@@ -4267,15 +4365,23 @@ class AdminController
         $targetSelling = $paramsDb['spr'] ?? ($paramsDb['pr'] ?? (float)$existingRow['selling_price']);
         $targetWholesale = $paramsDb['wc'] ?? (float)$existingRow['wholesale_cost'];
         $targetInternalCost = $paramsDb['ifc'] ?? (float)($existingRow['internal_fulfilment_cost'] ?? 0);
-        $priceOrCostModified = isset($body['price']) || isset($body['selling_price']) || isset($body['wholesale_cost']) || isset($body['internal_fulfilment_cost']);
         $costFloor = $targetIsManual ? $targetInternalCost : $targetWholesale;
         $costLabel = $targetIsManual ? 'internal fulfilment cost' : 'wholesale cost';
 
-        if ($priceOrCostModified && (float)$targetSelling < (float)$costFloor) {
-            Response::error(
-                'Customer selling price (₦' . number_format((float)$targetSelling, 2) . ') cannot be lower than ' . $costLabel . ' (₦' . number_format((float)$costFloor, 2) . ').',
-                422
-            );
+        if ($targetActive && (float)$targetSelling <= 0) {
+            Response::error('Cannot activate a service without a positive configured selling price.', 422);
+        }
+
+        $belowCostOverrideUsed = false;
+        if (($priceOrCostModified || $targetActive) && (float)$targetSelling < (float)$costFloor) {
+            if (($admin['role'] ?? '') === 'superadmin' && $allowBelowCost && strlen($reason) >= 5) {
+                $belowCostOverrideUsed = true;
+            } else {
+                Response::error(
+                    'Customer selling price (₦' . number_format((float)$targetSelling, 2) . ') cannot be lower than ' . $costLabel . ' (₦' . number_format((float)$costFloor, 2) . ') without an explicit Super Admin override and reason (min 5 characters).',
+                    422
+                );
+            }
         }
 
         if (!empty($updates)) {
@@ -4341,6 +4447,8 @@ class AdminController
                 'is_active' => $srv['is_active'] ?? null,
             ],
             'fulfilment_mode' => $srv['fulfilment_mode'] ?? null,
+            'below_cost_override' => $belowCostOverrideUsed,
+            'reason' => $reason !== '' ? $reason : null,
         ], $request, 'service_catalogue', $key);
 
         Response::success(['service' => $srv], 'Verification service configuration updated');
@@ -4827,24 +4935,52 @@ class AdminController
             } catch (Throwable) {
             }
         }
-        if (isset($b['wholesale_cost']) && !$autoMappedWholesale) {
-            $reqWholesale = max(0.0, (float)$b['wholesale_cost']);
+        $reason = trim((string)($b['reason'] ?? ''));
+        $allowBelowCost = !empty($b['allow_below_cost']) && filter_var($b['allow_below_cost'], FILTER_VALIDATE_BOOLEAN);
+        $priceOrCostModified = false;
+
+        if (array_key_exists('wholesale_cost', $b) && !$autoMappedWholesale) {
+            if (!is_numeric($b['wholesale_cost']) || !is_finite((float)$b['wholesale_cost']) || (float)$b['wholesale_cost'] < 0) {
+                Response::error('Wholesale cost must be a finite non-negative number.', 422);
+            }
+            $reqWholesale = max(0.0, round((float)$b['wholesale_cost'], 2));
             if ($targetIsManual) {
                 if (abs($reqWholesale - (float)$existing['wholesale_cost']) >= 0.01) {
                     Response::error('External wholesale_cost cannot be overwritten on an internal_manual service.', 422);
                 }
             } else {
+                if (abs($reqWholesale - (float)$existing['wholesale_cost']) >= 0.01) {
+                    $priceOrCostModified = true;
+                }
                 $updates[] = 'wholesale_cost = :wc';
                 $dbParams['wc'] = $reqWholesale;
             }
         }
-        if (isset($b['internal_fulfilment_cost'])) {
+        if (array_key_exists('internal_fulfilment_cost', $b)) {
+            if (!is_numeric($b['internal_fulfilment_cost']) || !is_finite((float)$b['internal_fulfilment_cost']) || (float)$b['internal_fulfilment_cost'] < 0) {
+                Response::error('Internal fulfilment cost must be a finite non-negative number.', 422);
+            }
+            $reqIfc = max(0.0, round((float)$b['internal_fulfilment_cost'], 2));
+            if (abs($reqIfc - (float)($existing['internal_fulfilment_cost'] ?? 0)) >= 0.01) {
+                $priceOrCostModified = true;
+            }
             $updates[] = 'internal_fulfilment_cost = :ifc';
-            $dbParams['ifc'] = max(0.0, (float)$b['internal_fulfilment_cost']);
+            $dbParams['ifc'] = $reqIfc;
         }
-        if (isset($b['selling_price']) || isset($b['price'])) {
+        if (array_key_exists('selling_price', $b) || array_key_exists('price', $b)) {
+            $rawSp = array_key_exists('selling_price', $b) ? $b['selling_price'] : $b['price'];
+            if (!is_numeric($rawSp) || !is_finite((float)$rawSp) || (float)$rawSp < 0) {
+                Response::error('Selling price must be a finite non-negative number.', 422);
+            }
+            $reqSp = max(0.0, round((float)$rawSp, 2));
+            if (abs($reqSp - (float)$existing['selling_price']) >= 0.01) {
+                $priceOrCostModified = true;
+            }
             $updates[] = 'selling_price = :sp';
-            $dbParams['sp'] = max(0.0, (float)($b['selling_price'] ?? $b['price']));
+            $dbParams['sp'] = $reqSp;
+        }
+        if ($priceOrCostModified && ($admin['role'] ?? '') !== 'superadmin') {
+            Response::forbidden('Only Super Admin can change service selling prices or costs.');
         }
         if (isset($b['processing_type']) && in_array($b['processing_type'], ['instant', 'manual'], true)) {
             $updates[] = 'processing_type = :pt';
@@ -4862,8 +4998,10 @@ class AdminController
             $updates[] = 'slip_type_supported = :sts';
             $dbParams['sts'] = !empty($b['slip_type_supported']) ? 1 : 0;
         }
+        $targetActive = (bool)($existing['is_active'] ?? false);
         if (isset($b['is_active']) || isset($b['enabled'])) {
             $act = isset($b['is_active']) ? (bool)$b['is_active'] : (bool)$b['enabled'];
+            $targetActive = $act;
             $updates[] = 'is_active = :act';
             $dbParams['act'] = $act ? 1 : 0;
         }
@@ -4882,15 +5020,23 @@ class AdminController
         $targetSelling = $dbParams['sp'] ?? (float)$existing['selling_price'];
         $targetWholesale = $dbParams['wc'] ?? (float)$existing['wholesale_cost'];
         $targetInternalCost = $dbParams['ifc'] ?? (float)($existing['internal_fulfilment_cost'] ?? 0);
-        $priceOrCostModified = isset($b['price']) || isset($b['selling_price']) || isset($b['wholesale_cost']) || isset($b['internal_fulfilment_cost']);
         $costFloor = $targetIsManual ? $targetInternalCost : $targetWholesale;
         $costLabel = $targetIsManual ? 'internal fulfilment cost' : 'wholesale cost';
 
-        if ($priceOrCostModified && (float)$targetSelling < (float)$costFloor) {
-            Response::error(
-                'Customer selling price (₦' . number_format((float)$targetSelling, 2) . ') cannot be lower than ' . $costLabel . ' (₦' . number_format((float)$costFloor, 2) . ').',
-                422
-            );
+        if ($targetActive && (float)$targetSelling <= 0) {
+            Response::error('Cannot activate a service without a positive configured selling price.', 422);
+        }
+
+        $belowCostOverrideUsed = false;
+        if (($priceOrCostModified || $targetActive) && (float)$targetSelling < (float)$costFloor) {
+            if (($admin['role'] ?? '') === 'superadmin' && $allowBelowCost && strlen($reason) >= 5) {
+                $belowCostOverrideUsed = true;
+            } else {
+                Response::error(
+                    'Customer selling price (₦' . number_format((float)$targetSelling, 2) . ') cannot be lower than ' . $costLabel . ' (₦' . number_format((float)$costFloor, 2) . ') without an explicit Super Admin override and reason (min 5 characters).',
+                    422
+                );
+            }
         }
 
         if (!empty($updates)) {
@@ -4952,6 +5098,8 @@ class AdminController
                 'is_active' => $fresh['is_active'] ?? null,
             ],
             'fulfilment_mode' => $fresh['fulfilment_mode'] ?? null,
+            'below_cost_override' => $belowCostOverrideUsed,
+            'reason' => $reason !== '' ? $reason : null,
         ], $request, 'service_catalogue', (string)$existing['service_key']);
 
         Response::success(['service' => $fresh], 'Catalog service updated successfully.');
@@ -5672,11 +5820,12 @@ class AdminController
 
     public function saveSlipTemplate(Request $request, array $params = []): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         VerificationController::ensureSlipSchemaAndDefaults($this->db);
 
         $id = trim((string)($params['id'] ?? $request->input('id', '')));
         $body = $request->getBody();
+        $reason = trim((string)($body['reason'] ?? ''));
 
         if (empty($id)) {
             $id = 'tpl_' . strtolower(bin2hex(random_bytes(4)));
@@ -5695,9 +5844,28 @@ class AdminController
         $category = array_key_exists('category', $body)
             ? strtoupper(trim((string)$body['category']))
             : ($existing['category'] ?? 'NIN');
-        $price = array_key_exists('price', $body)
-            ? ($body['price'] === '' || $body['price'] === null ? null : max(0.0, (float)$body['price']))
-            : (isset($existing['price']) && $existing['price'] !== null ? (float)$existing['price'] : null);
+
+        $existingPrice = isset($existing['price']) && $existing['price'] !== null ? round((float)$existing['price'], 2) : null;
+        $priceChanged = false;
+        if (array_key_exists('price', $body)) {
+            if ($body['price'] === '' || $body['price'] === null) {
+                $price = null;
+                $priceChanged = ($existingPrice !== null);
+            } else {
+                if (!is_numeric($body['price']) || !is_finite((float)$body['price']) || (float)$body['price'] < 0) {
+                    Response::error('Slip price must be a finite non-negative number or blank.', 422);
+                }
+                $price = max(0.0, round((float)$body['price'], 2));
+                $priceChanged = ($existingPrice === null || abs($price - $existingPrice) >= 0.01);
+            }
+        } else {
+            $price = $existingPrice;
+        }
+
+        if ($priceChanged && ($admin['role'] ?? '') !== 'superadmin') {
+            Response::forbidden('Only Super Admin can configure or modify slip prices.');
+        }
+
         $demoImg = array_key_exists('demo_image_url', $body)
             ? trim((string)$body['demo_image_url'])
             : ($existing['demo_image_url'] ?? '/assets/aistudio/IMG_0483_23e1a1e1.png');
@@ -5709,7 +5877,11 @@ class AdminController
             : ($existing['supported_service'] ?? 'all_nin');
         $isActive = array_key_exists('is_active', $body)
             ? (filter_var($body['is_active'], FILTER_VALIDATE_BOOLEAN) ? 1 : 0)
-            : (int)($existing['is_active'] ?? 1);
+            : (int)($existing['is_active'] ?? 0);
+        if ($isActive === 1 && ($price === null || $price <= 0)) {
+            Response::error('Cannot activate a slip template without a positive configured price.', 422);
+        }
+
         $displayOrder = array_key_exists('display_order', $body)
             ? max(0, (int)$body['display_order'])
             : (int)($existing['display_order'] ?? 1);
@@ -5762,6 +5934,21 @@ class AdminController
         );
 
         $row = $this->db->fetchOne('SELECT * FROM slip_templates WHERE id = :id', ['id' => $id]);
+        $this->recordAdminAudit($admin, 'ADMIN_SLIP_TEMPLATE_SAVED', [
+            'previous_value' => $existing ? [
+                'name' => $existing['name'] ?? null,
+                'price' => $existingPrice,
+                'is_active' => (bool)($existing['is_active'] ?? false),
+            ] : null,
+            'new_value' => [
+                'name' => $name,
+                'price' => $price,
+                'is_active' => (bool)$isActive,
+            ],
+            'price_changed' => $priceChanged,
+            'reason' => $reason !== '' ? $reason : null,
+        ], $request, 'slip_template', $id);
+
         Response::success([
             'template' => $row ? VerificationController::formatSlipRow($row) : null,
         ], 'Slip template saved successfully');
@@ -5769,9 +5956,13 @@ class AdminController
 
     public function deleteSlipTemplate(Request $request, array $params): void
     {
-        Auth::requirePermission($request, 'services');
-        $id = $params['id'] ?? '';
+        $admin = Auth::requireSuperAdmin($request);
+        $id = trim((string)($params['id'] ?? ''));
+        $prevRow = $id !== '' ? $this->db->fetchOne('SELECT * FROM slip_templates WHERE id = :id LIMIT 1', ['id' => $id]) : null;
         $this->db->execute('DELETE FROM slip_templates WHERE id = :id', ['id' => $id]);
+        $this->recordAdminAudit($admin, 'ADMIN_SLIP_TEMPLATE_DELETED', [
+            'previous_value' => $prevRow ?: null,
+        ], $request, 'slip_template', $id);
         Response::success(null, 'Slip template deleted');
     }
 
@@ -5889,11 +6080,64 @@ class AdminController
         $admin = Auth::requirePermission($request, 'services');
         $id = $params['id'] ?? (string)$request->input('id', '');
         $body = $request->getBody();
+        $reason = trim((string)($body['reason'] ?? ''));
+        $allowBelowCost = !empty($body['allow_below_cost']) && filter_var($body['allow_below_cost'], FILTER_VALIDATE_BOOLEAN);
 
         if (empty($id)) {
             $id = 'cab_' . strtolower(bin2hex(random_bytes(4)));
         }
         $prevRow = $this->db->fetchOne('SELECT * FROM cable_packages WHERE id = :id LIMIT 1', ['id' => $id]);
+
+        $priceProvided = array_key_exists('price', $body);
+        $wcProvided = array_key_exists('wholesale_cost', $body);
+        $newPrice = $prevRow ? (float)$prevRow['price'] : 0.0;
+        $newWc = $prevRow ? (float)($prevRow['wholesale_cost'] ?? 0) : 0.0;
+        $priceOrCostChanged = false;
+
+        if ($priceProvided) {
+            if (!is_numeric($body['price']) || !is_finite((float)$body['price']) || (float)$body['price'] < 0) {
+                Response::error('Cable package selling price must be a finite non-negative number.', 422);
+            }
+            $newPrice = round((float)$body['price'], 2);
+            if (!$prevRow || abs($newPrice - (float)$prevRow['price']) >= 0.01) {
+                $priceOrCostChanged = true;
+            }
+        }
+        if ($wcProvided) {
+            if (!is_numeric($body['wholesale_cost']) || !is_finite((float)$body['wholesale_cost']) || (float)$body['wholesale_cost'] < 0) {
+                Response::error('Cable package wholesale cost must be a finite non-negative number.', 422);
+            }
+            $newWc = round((float)$body['wholesale_cost'], 2);
+            if (!$prevRow || abs($newWc - (float)($prevRow['wholesale_cost'] ?? 0)) >= 0.01) {
+                $priceOrCostChanged = true;
+            }
+        }
+
+        if ($priceOrCostChanged && ($admin['role'] ?? '') !== 'superadmin') {
+            Response::forbidden('Only Super Admin can change cable package selling prices or wholesale costs.');
+        }
+
+        $targetActive = isset($body['is_active'])
+            ? (filter_var($body['is_active'], FILTER_VALIDATE_BOOLEAN) ? 1 : 0)
+            : (isset($body['enabled'])
+                ? (filter_var($body['enabled'], FILTER_VALIDATE_BOOLEAN) ? 1 : 0)
+                : ($prevRow ? (int)$prevRow['is_active'] : 0));
+
+        if ($targetActive === 1 && $newPrice <= 0) {
+            Response::error('Cannot activate a cable package without a positive configured selling price.', 422);
+        }
+
+        $belowCostOverrideUsed = false;
+        if ($targetActive === 1 && $newWc > 0 && $newPrice < $newWc) {
+            if (($admin['role'] ?? '') === 'superadmin' && $allowBelowCost && strlen($reason) >= 5) {
+                $belowCostOverrideUsed = true;
+            } else {
+                Response::error(
+                    sprintf('Cable package selling price (₦%s) cannot be lower than wholesale cost (₦%s) without an explicit Super Admin override and reason (min 5 characters).', number_format($newPrice, 2), number_format($newWc, 2)),
+                    409
+                );
+            }
+        }
 
         $this->db->execute(
             'INSERT INTO cable_packages (id, provider, name, code, channels, wholesale_cost, price, is_active)
@@ -5912,16 +6156,16 @@ class AdminController
                 'name' => $body['name'] ?? 'Cable Package',
                 'code' => $body['code'] ?? 'pkg-' . $id,
                 'chan' => (int)($body['channels'] ?? 0),
-                'wc' => (float)($body['wholesale_cost'] ?? 0),
-                'pr' => (float)($body['price'] ?? 0),
-                'act' => isset($body['is_active']) ? ($body['is_active'] ? 1 : 0) : (isset($body['enabled']) ? ($body['enabled'] ? 1 : 0) : 1),
+                'wc' => $newWc,
+                'pr' => $newPrice,
+                'act' => $targetActive,
                 'prov2' => $body['provider'] ?? null,
                 'name2' => $body['name'] ?? null,
                 'code2' => $body['code'] ?? null,
                 'chan2' => isset($body['channels']) ? (int)$body['channels'] : null,
-                'wc2' => isset($body['wholesale_cost']) ? (float)$body['wholesale_cost'] : null,
-                'pr2' => isset($body['price']) ? (float)$body['price'] : null,
-                'act2' => isset($body['is_active']) ? ($body['is_active'] ? 1 : 0) : (isset($body['enabled']) ? ($body['enabled'] ? 1 : 0) : null),
+                'wc2' => $wcProvided ? $newWc : null,
+                'pr2' => $priceProvided ? $newPrice : null,
+                'act2' => (isset($body['is_active']) || isset($body['enabled'])) ? $targetActive : null,
             ]
         );
 
@@ -5929,13 +6173,15 @@ class AdminController
         $this->recordAdminAudit($admin, 'ADMIN_CABLE_PACKAGE_SAVED', [
             'previous_value' => $prevRow ?: null,
             'new_value' => $row ?: null,
+            'below_cost_override' => $belowCostOverrideUsed,
+            'reason' => $reason !== '' ? $reason : null,
         ], $request, 'cable_package', (string)$id);
         Response::success(['package' => $row], 'Cable package saved');
     }
 
     public function deleteCablePackage(Request $request, array $params): void
     {
-        $admin = Auth::requirePermission($request, 'services');
+        $admin = Auth::requireSuperAdmin($request);
         $id = (string)($params['id'] ?? '');
         $prevRow = $id !== '' ? $this->db->fetchOne('SELECT * FROM cable_packages WHERE id = :id LIMIT 1', ['id' => $id]) : null;
         $this->db->execute('DELETE FROM cable_packages WHERE id = :id', ['id' => $id]);
@@ -5950,12 +6196,60 @@ class AdminController
         $admin = Auth::requirePermission($request, 'services');
         $id = $params['id'] ?? (string)$request->input('id', '');
         $body = $request->getBody();
+        $reason = trim((string)($body['reason'] ?? ''));
 
         if (empty($id)) {
             $id = 'disc_' . strtolower(bin2hex(random_bytes(4)));
         }
         $prevRow = $this->db->fetchOne('SELECT * FROM electricity_discos WHERE id = :id LIMIT 1', ['id' => $id]);
 
+        $pricingChanged = false;
+        $minAmount = $prevRow ? (float)$prevRow['minimum_amount'] : 500.00;
+        if (array_key_exists('minimum_amount', $body)) {
+            if (!is_numeric($body['minimum_amount']) || !is_finite((float)$body['minimum_amount']) || (float)$body['minimum_amount'] < 100) {
+                Response::error('Minimum vending amount must be a finite number of at least ₦100.', 422);
+            }
+            $minAmount = round((float)$body['minimum_amount'], 2);
+            if (!$prevRow || abs($minAmount - (float)$prevRow['minimum_amount']) >= 0.01) {
+                $pricingChanged = true;
+            }
+        }
+
+        $apiDiscountProvided = array_key_exists('api_discount', $body);
+        $apiDiscount = null;
+        if ($apiDiscountProvided) {
+            if (!is_numeric($body['api_discount']) || !is_finite((float)$body['api_discount'])) {
+                Response::error('API discount must be a finite number between 0 and 50.', 422);
+            }
+            $apiDiscount = max(0.0, min(50.0, round((float)$body['api_discount'], 2)));
+            if (!$prevRow || !array_key_exists('api_discount', $prevRow) || abs($apiDiscount - (float)($prevRow['api_discount'] ?? 0)) >= 0.01) {
+                $pricingChanged = true;
+            }
+        }
+
+        $feeProvided = array_key_exists('convenience_fee', $body);
+        $convenienceFee = null;
+        if ($feeProvided) {
+            if (!is_numeric($body['convenience_fee']) || !is_finite((float)$body['convenience_fee']) || (float)$body['convenience_fee'] < 0) {
+                Response::error('Convenience fee must be a finite non-negative number.', 422);
+            }
+            $convenienceFee = round((float)$body['convenience_fee'], 2);
+            if (!$prevRow || !array_key_exists('convenience_fee', $prevRow) || abs($convenienceFee - (float)($prevRow['convenience_fee'] ?? 0)) >= 0.01) {
+                $pricingChanged = true;
+            }
+        }
+
+        if ($pricingChanged && ($admin['role'] ?? '') !== 'superadmin') {
+            Response::forbidden('Only Super Admin can change electricity DISCO minimum amounts, discounts, or fees.');
+        }
+
+        $targetActive = isset($body['is_active'])
+            ? (filter_var($body['is_active'], FILTER_VALIDATE_BOOLEAN) ? 1 : 0)
+            : (isset($body['enabled'])
+                ? (filter_var($body['enabled'], FILTER_VALIDATE_BOOLEAN) ? 1 : 0)
+                : ($prevRow ? (int)$prevRow['is_active'] : 1));
+
+        // Read existing columns without running runtime DDL (migrations manage schema changes).
         $colNames = [];
         try {
             $cols = $this->db->fetchAll('SHOW COLUMNS FROM electricity_discos');
@@ -5963,14 +6257,6 @@ class AdminController
                 if (!empty($col['Field'])) {
                     $colNames[] = (string)$col['Field'];
                 }
-            }
-            if (!in_array('state', $colNames, true)) {
-                $this->db->execute('ALTER TABLE electricity_discos ADD COLUMN state VARCHAR(150) NULL AFTER code');
-                $colNames[] = 'state';
-            }
-            if (!in_array('api_discount', $colNames, true)) {
-                $this->db->execute('ALTER TABLE electricity_discos ADD COLUMN api_discount DECIMAL(8,2) NOT NULL DEFAULT 0.00 AFTER code');
-                $colNames[] = 'api_discount';
             }
         } catch (Throwable) {
         }
@@ -5987,12 +6273,12 @@ class AdminController
                 'id' => $id,
                 'name' => $body['name'] ?? 'Electricity Disco',
                 'code' => $body['code'] ?? 'disco-' . $id,
-                'min' => (float)($body['minimum_amount'] ?? 500.00),
-                'act' => isset($body['is_active']) ? ($body['is_active'] ? 1 : 0) : (isset($body['enabled']) ? ($body['enabled'] ? 1 : 0) : 1),
+                'min' => $minAmount,
+                'act' => $targetActive,
                 'name2' => $body['name'] ?? null,
                 'code2' => $body['code'] ?? null,
-                'min2' => isset($body['minimum_amount']) ? (float)$body['minimum_amount'] : null,
-                'act2' => isset($body['is_active']) ? ($body['is_active'] ? 1 : 0) : (isset($body['enabled']) ? ($body['enabled'] ? 1 : 0) : null),
+                'min2' => array_key_exists('minimum_amount', $body) ? $minAmount : null,
+                'act2' => (isset($body['is_active']) || isset($body['enabled'])) ? $targetActive : null,
             ]
         );
 
@@ -6002,10 +6288,15 @@ class AdminController
                 'id' => $id,
             ]);
         }
-        if (isset($body['api_discount']) && is_numeric($body['api_discount']) && in_array('api_discount', $colNames, true)) {
-            $disc = max(0.0, min(50.0, round((float)$body['api_discount'], 2)));
+        if ($apiDiscountProvided && $apiDiscount !== null && in_array('api_discount', $colNames, true)) {
             $this->db->execute('UPDATE electricity_discos SET api_discount = :disc WHERE id = :id', [
-                'disc' => $disc,
+                'disc' => $apiDiscount,
+                'id' => $id,
+            ]);
+        }
+        if ($feeProvided && $convenienceFee !== null && in_array('convenience_fee', $colNames, true)) {
+            $this->db->execute('UPDATE electricity_discos SET convenience_fee = :fee WHERE id = :id', [
+                'fee' => $convenienceFee,
                 'id' => $id,
             ]);
         }
@@ -6014,13 +6305,14 @@ class AdminController
         $this->recordAdminAudit($admin, 'ADMIN_ELECTRICITY_DISCO_SAVED', [
             'previous_value' => $prevRow ?: null,
             'new_value' => $row ?: null,
+            'reason' => $reason !== '' ? $reason : null,
         ], $request, 'electricity_disco', (string)$id);
         Response::success(['disco' => $row], 'Electricity disco saved');
     }
 
     public function deleteElectricityDisco(Request $request, array $params): void
     {
-        $admin = Auth::requirePermission($request, 'services');
+        $admin = Auth::requireSuperAdmin($request);
         $id = (string)($params['id'] ?? '');
         $prevRow = $id !== '' ? $this->db->fetchOne('SELECT * FROM electricity_discos WHERE id = :id LIMIT 1', ['id' => $id]) : null;
         $this->db->execute('DELETE FROM electricity_discos WHERE id = :id', ['id' => $id]);
@@ -6105,13 +6397,38 @@ class AdminController
 
     public function saveStoreItem(Request $request, array $params = []): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $id = $params['id'] ?? (string)$request->input('id', '');
         $body = $request->getBody();
+        $reason = trim((string)($body['reason'] ?? ''));
 
         if (empty($id)) {
             $id = 'item_' . strtolower(bin2hex(random_bytes(4)));
         }
+        $prevRow = $this->db->fetchOne('SELECT * FROM store_items WHERE id = :id LIMIT 1', ['id' => $id]);
+
+        $priceProvided = array_key_exists('price', $body);
+        $newPrice = $prevRow ? (float)$prevRow['price'] : 0.0;
+        $priceChanged = false;
+        if ($priceProvided) {
+            if (!is_numeric($body['price']) || !is_finite((float)$body['price']) || (float)$body['price'] < 0) {
+                Response::error('Store product price must be a finite non-negative number.', 422);
+            }
+            $newPrice = round((float)$body['price'], 2);
+            if (!$prevRow || abs($newPrice - (float)$prevRow['price']) >= 0.01) {
+                $priceChanged = true;
+            }
+        }
+        if ($priceChanged && ($admin['role'] ?? '') !== 'superadmin') {
+            Response::forbidden('Only Super Admin can change store product prices.');
+        }
+
+        $targetStatus = isset($body['status']) ? trim((string)$body['status']) : ($prevRow['status'] ?? 'draft');
+        if ($targetStatus === 'active' && $newPrice <= 0) {
+            Response::error('Cannot activate a store product without a positive configured price.', 422);
+        }
+
+        $stockVal = isset($body['stock']) ? max(0, (int)$body['stock']) : ($prevRow ? (int)$prevRow['stock'] : 0);
 
         $this->db->execute(
             'INSERT INTO store_items (id, name, category, price, stock, description, image_url, status)
@@ -6129,29 +6446,40 @@ class AdminController
                 'id' => $id,
                 'name' => $body['name'] ?? 'Store Item',
                 'cat' => $body['category'] ?? 'Hardware',
-                'pr' => (float)($body['price'] ?? 0),
-                'stk' => (int)($body['stock'] ?? 0),
+                'pr' => $newPrice,
+                'stk' => $stockVal,
                 'desc' => $body['description'] ?? '',
                 'img' => $body['image_url'] ?? '',
-                'st' => $body['status'] ?? 'active',
+                'st' => $targetStatus,
                 'name2' => $body['name'] ?? null,
                 'cat2' => $body['category'] ?? null,
-                'pr2' => isset($body['price']) ? (float)$body['price'] : null,
-                'stk2' => isset($body['stock']) ? (int)$body['stock'] : null,
+                'pr2' => $priceProvided ? $newPrice : null,
+                'stk2' => isset($body['stock']) ? $stockVal : null,
                 'desc2' => $body['description'] ?? null,
                 'img2' => $body['image_url'] ?? null,
-                'st2' => $body['status'] ?? null,
+                'st2' => isset($body['status']) ? $targetStatus : null,
             ]
         );
 
         $row = $this->db->fetchOne('SELECT * FROM store_items WHERE id = :id', ['id' => $id]);
+        $this->recordAdminAudit($admin, 'ADMIN_STORE_ITEM_SAVED', [
+            'previous_value' => $prevRow ?: null,
+            'new_value' => $row ?: null,
+            'price_changed' => $priceChanged,
+            'reason' => $reason !== '' ? $reason : null,
+        ], $request, 'store_item', (string)$id);
         Response::success(['item' => $row], 'Store product saved');
     }
 
     public function deleteStoreItem(Request $request, array $params): void
     {
-        Auth::requirePermission($request, 'services');
-        $this->db->execute('DELETE FROM store_items WHERE id = :id', ['id' => $params['id'] ?? '']);
+        $admin = Auth::requireSuperAdmin($request);
+        $id = (string)($params['id'] ?? '');
+        $prevRow = $id !== '' ? $this->db->fetchOne('SELECT * FROM store_items WHERE id = :id LIMIT 1', ['id' => $id]) : null;
+        $this->db->execute('DELETE FROM store_items WHERE id = :id', ['id' => $id]);
+        $this->recordAdminAudit($admin, 'ADMIN_STORE_ITEM_DELETED', [
+            'previous_value' => $prevRow ?: null,
+        ], $request, 'store_item', $id);
         Response::success(null, 'Store product deleted');
     }
 
@@ -6175,7 +6503,7 @@ class AdminController
         }
 
         foreach ($courses as &$c) {
-            $c['price'] = (float)$c['price'];
+            $c['price'] = ($c['price'] !== null && $c['price'] !== '') ? (float)$c['price'] : null;
             $c['modules_count'] = (int)$c['modules_count'];
         }
 
@@ -6226,14 +6554,37 @@ class AdminController
 
     public function saveAcademyCourse(Request $request, array $params = []): void
     {
-        Auth::requirePermission($request, 'services');
+        $admin = Auth::requirePermission($request, 'services');
         $id = $params['id'] ?? (string)$request->input('id', '');
         $body = $request->getBody();
+        $reason = trim((string)($body['reason'] ?? ''));
 
         if (empty($id)) {
             $id = 'crs_' . strtolower(bin2hex(random_bytes(4)));
         }
+        $prevRow = $this->db->fetchOne('SELECT * FROM academy_courses WHERE id = :id LIMIT 1', ['id' => $id]);
+        $existingPrice = ($prevRow && $prevRow['price'] !== null) ? round((float)$prevRow['price'], 2) : null;
 
+        $priceProvided = array_key_exists('price', $body);
+        $newPrice = $existingPrice;
+        $priceChanged = false;
+        if ($priceProvided) {
+            if ($body['price'] === '' || $body['price'] === null) {
+                $newPrice = null;
+                $priceChanged = ($existingPrice !== null);
+            } else {
+                if (!is_numeric($body['price']) || !is_finite((float)$body['price']) || (float)$body['price'] < 0) {
+                    Response::error('Course tuition price must be a finite non-negative number or blank.', 422);
+                }
+                $newPrice = round((float)$body['price'], 2);
+                $priceChanged = ($existingPrice === null || abs($newPrice - $existingPrice) >= 0.01);
+            }
+        }
+        if ($priceChanged && ($admin['role'] ?? '') !== 'superadmin') {
+            Response::forbidden('Only Super Admin can change academy course tuition prices.');
+        }
+
+        $targetStatus = isset($body['status']) ? trim((string)$body['status']) : ($prevRow['status'] ?? 'draft');
         $this->db->execute(
             'INSERT INTO academy_courses (id, title, level, duration, modules_count, price, description, status)
              VALUES (:id, :tit, :lvl, :dur, :mod, :pr, :desc, :st)
@@ -6242,7 +6593,7 @@ class AdminController
                 level = COALESCE(:lvl2, level),
                 duration = COALESCE(:dur2, duration),
                 modules_count = COALESCE(:mod2, modules_count),
-                price = COALESCE(:pr2, price),
+                price = :pr2,
                 description = COALESCE(:desc2, description),
                 status = COALESCE(:st2, status),
                 updated_at = NOW()',
@@ -6251,28 +6602,39 @@ class AdminController
                 'tit' => $body['title'] ?? 'Course Title',
                 'lvl' => $body['level'] ?? 'Beginner',
                 'dur' => $body['duration'] ?? '4 Weeks',
-                'mod' => (int)($body['modules_count'] ?? 1),
-                'pr' => (float)($body['price'] ?? 0),
+                'mod' => max(1, (int)($body['modules_count'] ?? 1)),
+                'pr' => $newPrice,
                 'desc' => $body['description'] ?? '',
-                'st' => $body['status'] ?? 'enrolling',
+                'st' => $targetStatus,
                 'tit2' => $body['title'] ?? null,
                 'lvl2' => $body['level'] ?? null,
                 'dur2' => $body['duration'] ?? null,
-                'mod2' => isset($body['modules_count']) ? (int)$body['modules_count'] : null,
-                'pr2' => isset($body['price']) ? (float)$body['price'] : null,
+                'mod2' => isset($body['modules_count']) ? max(1, (int)$body['modules_count']) : null,
+                'pr2' => $priceProvided ? $newPrice : $existingPrice,
                 'desc2' => $body['description'] ?? null,
-                'st2' => $body['status'] ?? null,
+                'st2' => isset($body['status']) ? $targetStatus : null,
             ]
         );
 
         $row = $this->db->fetchOne('SELECT * FROM academy_courses WHERE id = :id', ['id' => $id]);
+        $this->recordAdminAudit($admin, 'ADMIN_ACADEMY_COURSE_SAVED', [
+            'previous_value' => $prevRow ?: null,
+            'new_value' => $row ?: null,
+            'price_changed' => $priceChanged,
+            'reason' => $reason !== '' ? $reason : null,
+        ], $request, 'academy_course', (string)$id);
         Response::success(['course' => $row], 'Academy course saved');
     }
 
     public function deleteAcademyCourse(Request $request, array $params): void
     {
-        Auth::requirePermission($request, 'services');
-        $this->db->execute('DELETE FROM academy_courses WHERE id = :id', ['id' => $params['id'] ?? '']);
+        $admin = Auth::requireSuperAdmin($request);
+        $id = (string)($params['id'] ?? '');
+        $prevRow = $id !== '' ? $this->db->fetchOne('SELECT * FROM academy_courses WHERE id = :id LIMIT 1', ['id' => $id]) : null;
+        $this->db->execute('DELETE FROM academy_courses WHERE id = :id', ['id' => $id]);
+        $this->recordAdminAudit($admin, 'ADMIN_ACADEMY_COURSE_DELETED', [
+            'previous_value' => $prevRow ?: null,
+        ], $request, 'academy_course', $id);
         Response::success(null, 'Academy course deleted');
     }
 

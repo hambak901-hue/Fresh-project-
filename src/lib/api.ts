@@ -2429,6 +2429,35 @@ export const api = {
     return request('/api/admin/ceo-action-register');
   },
 
+  async getAdminDiagnosticErrors(params?: {
+    reference?: string;
+    provider_id?: string;
+    failure_origin?: string;
+    request_outcome?: string;
+    service_key?: string;
+    severity?: string;
+    date_from?: string;
+    date_to?: string;
+    q?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<any> {
+    const cleanParams: Record<string, string> = {};
+    if (params) {
+      Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== '') {
+          cleanParams[k] = String(v);
+        }
+      });
+    }
+    const qs = new URLSearchParams(cleanParams).toString();
+    return request(`/api/admin/diagnostics/errors${qs ? `?${qs}` : ''}`);
+  },
+
+  async getAdminDiagnosticSummary(hours: number = 24): Promise<any> {
+    return request(`/api/admin/diagnostics/summary?hours=${encodeURIComponent(String(hours))}`);
+  },
+
   async updateAiRuntimeNodeBearer(
     nodeId: string,
     payload: { outbound_bearer_token?: string | null; clear?: boolean }

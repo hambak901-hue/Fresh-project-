@@ -763,6 +763,40 @@ class TwoSureVerifyAdapter implements VerificationAdapterInterface
         ];
     }
 
+    /**
+     * Read-only live wallet balance check via GET /api/v1/balance.php.
+     */
+    public function checkBalance(): array
+    {
+        if (!$this->hasCredentials()) {
+            return [
+                'success' => false,
+                'status' => 'unconfigured',
+                'balance' => null,
+                'currency' => 'NGN',
+                'latency_ms' => 0,
+                'message' => '2SureVerify API key is not configured.',
+            ];
+        }
+        $start = microtime(true);
+        $res = $this->executeGet('/api/v1/balance.php');
+        $latency = (int)round((microtime(true) - $start) * 1000);
+        $code = (int)($res['code'] ?? 0);
+        $data = is_array($res['data'] ?? null) ? $res['data'] : [];
+        $rawBal = $data['balance'] ?? ($res['raw']['data']['balance'] ?? null);
+        $bal = is_numeric($rawBal) ? (float)$rawBal : null;
+        $ok = !empty($res['success']) && $code >= 200 && $code < 300 && $bal !== null;
+        return [
+            'success' => $ok,
+            'status' => $ok ? 'operational' : 'error',
+            'http_code' => $code,
+            'balance' => $bal,
+            'currency' => (string)($data['currency'] ?? 'NGN'),
+            'latency_ms' => $latency,
+            'message' => $ok ? 'Balance retrieved successfully.' : (string)($res['message'] ?? "Balance check failed (HTTP {$code})."),
+        ];
+    }
+
     public function executeGet(string $endpoint): array
     {
         if (!$this->hasCredentials()) {

@@ -32,11 +32,22 @@ import {
   Upload,
   Star,
   X,
+  AlertTriangle,
+  Printer,
+  ShieldAlert,
+  Code2,
+  Coins,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { ServiceRoutingManager } from './ServiceRoutingManager';
 import { ServiceAvailabilityAdminTab } from './ServiceAvailabilityAdminTab';
+import { DigitalServicesManagement } from './DigitalServicesManagement';
+import { ManualProviderCostManagement } from './ManualProviderCostManagement';
+import { PricingSafeguardPanel } from './PricingSafeguardPanel';
+import { NecoCatalogAdminSection } from './NecoCatalogAdminSection';
+import { AdminPrintingManagement } from './AdminPrintingManagement';
+import { HacosDeveloperPricingPanel } from '../hacos/HacosDeveloperPricingPanel';
 import {
   StoreItem,
   AcademyCourse,
@@ -66,7 +77,25 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
         (Array.isArray(user.permissions) &&
           (user.permissions.includes('*') || user.permissions.includes('routing_config'))))
   );
-  const [activeTab, setActiveTab] = useState<'nin' | 'routing' | 'slip_templates' | 'providers' | 'availability' | 'telecom' | 'digital' | 'store' | 'academy' | 'reports'>('nin');
+  const isSuperAdmin = Boolean(user && user.role === 'superadmin');
+  const [hacosRefreshSignal, setHacosRefreshSignal] = useState(0);
+  const [activeTab, setActiveTab] = useState<
+    | 'nin'
+    | 'routing'
+    | 'manual_costs'
+    | 'safeguards'
+    | 'slip_templates'
+    | 'providers'
+    | 'availability'
+    | 'telecom'
+    | 'digital'
+    | 'neco'
+    | 'printing'
+    | 'store'
+    | 'academy'
+    | 'developer_api'
+    | 'reports'
+  >('nin');
 
   const [settings, setSettings] = useState<any>({});
   const [storeItems, setStoreItems] = useState<StoreItem[]>([]);
@@ -156,6 +185,14 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
 
   // Store Item modal
   const [editingStoreItem, setEditingStoreItem] = useState<Partial<StoreItem> | null>(null);
+  // Super Admin Academy tuition price configurator (inline, no duplication of Academy Console)
+  const [editingAcademyPrice, setEditingAcademyPrice] = useState<{
+    course: AcademyCourse;
+    price: string;
+    reason: string;
+    saving: boolean;
+    error: string | null;
+  } | null>(null);
 
   // Telecom Data Bundles & Orders State (Stage 5 Phase 1)
   const [telecomPlans, setTelecomPlans] = useState<TelecomPlanItem[]>([]);
@@ -1504,6 +1541,39 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
     }
   };
 
+  const handleSaveAcademyPrice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingAcademyPrice || !isSuperAdmin) return;
+    const raw = editingAcademyPrice.price.trim();
+    let nextPrice: number | null = null;
+    if (raw !== '') {
+      const parsed = Number(raw);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        setEditingAcademyPrice(prev =>
+          prev ? { ...prev, error: 'Enter a valid non-negative amount in ₦, or leave blank for unconfigured.' } : null
+        );
+        return;
+      }
+      nextPrice = Math.round(parsed * 100) / 100;
+    }
+
+    setEditingAcademyPrice(prev => (prev ? { ...prev, saving: true, error: null } : null));
+    try {
+      await api.updateAcademyCourse(editingAcademyPrice.course.id, {
+        price: nextPrice,
+        reason: editingAcademyPrice.reason.trim() || undefined,
+      });
+      setEditingAcademyPrice(null);
+      await fetchServices();
+      setSuccessMsg(`Tuition price updated for ${editingAcademyPrice.course.title}.`);
+      setTimeout(() => setSuccessMsg(null), 3500);
+    } catch (err: any) {
+      setEditingAcademyPrice(prev =>
+        prev ? { ...prev, saving: false, error: err?.message || 'Failed to update course tuition price.' } : null
+      );
+    }
+  };
+
   const handleUploadSpecimenFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !editingSlipTemplate) return;
@@ -1625,15 +1695,24 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
           {[
             { id: 'nin', label: 'NIN & BVN Services Matrix', icon: ShieldCheck },
             ...(hasRoutingConfig
-              ? [{ id: 'routing', label: 'Unified Service Routing & Fulfilment', icon: ArrowUpDown }]
+              ? [
+                  { id: 'routing', label: 'Unified Service Routing & Fulfilment', icon: ArrowUpDown },
+                  { id: 'manual_costs', label: 'Manual Costs & Audit', icon: Coins },
+                ]
               : []),
+            { id: 'safeguards', label: 'Pricing Safeguards', icon: ShieldAlert },
             { id: 'slip_templates', label: 'NIN & BVN Slip Management', icon: FileSpreadsheet },
             { id: 'providers', label: 'Providers & Gateways', icon: Server },
             { id: 'availability', label: 'Service Availability', icon: Activity },
             { id: 'telecom', label: 'Telecommunications', icon: Smartphone },
             { id: 'digital', label: 'Digital Utilities', icon: Zap },
+            { id: 'neco', label: 'NECO NCEE Catalogue', icon: FileSpreadsheet },
+            { id: 'printing', label: 'Printing & Delivery', icon: Printer },
             { id: 'store', label: 'Store Inventory', icon: ShoppingBag },
             { id: 'academy', label: 'Academy Courses', icon: GraduationCap },
+            ...(isSuperAdmin
+              ? [{ id: 'developer_api', label: 'Developer API Pricing', icon: Code2 }]
+              : []),
             { id: 'reports', label: 'Financial Reports', icon: BarChart3 },
           ].map(tab => {
             const Icon = tab.icon;
@@ -2102,9 +2181,13 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                         <div>
                           <h3 className="font-bold text-slate-900 dark:text-white text-sm leading-snug">{template.name}</h3>
                           <p className="text-emerald-700 dark:text-emerald-400 font-mono font-bold text-sm mt-0.5">
-                            {template.price !== null && template.price !== undefined
+                            {template.price !== null && template.price !== undefined && Number(template.price) > 0
                               ? `₦${Number(template.price).toLocaleString('en-NG')}`
-                              : 'Service Default Price'}
+                              : (
+                                <span className="text-amber-700 dark:text-amber-400">
+                                  Price Not Configured
+                                </span>
+                              )}
                           </p>
                         </div>
                         <span
@@ -2397,6 +2480,38 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
       {/* 2. PROVIDERS & GATEWAYS ARCHITECTURE */}
       {activeTab === 'providers' && (
         <div className="space-y-6 text-xs">
+          {/* Read-only Low Balance Alert Banner */}
+          {(() => {
+            const LOW_BALANCE_THRESHOLD = 5000;
+            const lowBalanceProviders = providerConfigs
+              .filter(p => p.id !== 'hambak_manual' && typeof p.balance === 'number' && Number.isFinite(p.balance) && p.balance < LOW_BALANCE_THRESHOLD)
+              .sort((a, b) => Number(a.balance ?? 0) - Number(b.balance ?? 0));
+            if (lowBalanceProviders.length === 0) return null;
+            return (
+              <div className="bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 rounded-2xl p-4 flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-1.5 flex-1">
+                  <p className="font-bold text-amber-900 dark:text-amber-200 text-xs">
+                    Low Provider Wallet Balance Alert (Read-Only Monitoring)
+                  </p>
+                  <p className="text-amber-800 dark:text-amber-300 text-[11px]">
+                    One or more integrated providers are below the ₦{LOW_BALANCE_THRESHOLD.toLocaleString('en-NG')} operational threshold. Fund wallets directly in each provider dashboard to avoid failed customer requests.
+                  </p>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {lowBalanceProviders.map(lp => (
+                      <span
+                        key={lp.id}
+                        className="px-2.5 py-1 rounded-lg bg-white/80 dark:bg-slate-900/70 border border-amber-300 dark:border-amber-500/40 font-mono text-[11px] text-amber-900 dark:text-amber-200"
+                      >
+                        {lp.name || lp.id}: ₦{Number(lp.balance ?? 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* BVN & Identity Priority / Failover Routing */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
@@ -4490,29 +4605,46 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
         );
       })()}
 
-      {/* 3. DIGITAL UTILITIES */}
-      {activeTab === 'digital' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 text-xs">
-          <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Zap className="w-4 h-4 text-amber-700 dark:text-amber-400" />
-            <span>Digital Services &amp; Utility Settings</span>
-          </h2>
-          <p className="text-slate-600 dark:text-slate-400">
-            Cable TV renewals and Electricity prepaid meter vending are piped directly to VTpass API gateway with sub-3s token dispatch.
-          </p>
+      {/* 3. DIGITAL UTILITIES (Live Cable TV & Electricity DISCO Management) */}
+      {activeTab === 'digital' && <DigitalServicesManagement />}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2">
-              <p className="font-semibold text-slate-900 dark:text-white">Cable TV Decoders (DStv, GOtv, StarTimes)</p>
-              <p className="text-slate-600 dark:text-slate-400">Commission margin retained: <strong>2.0%</strong> per bouquet subscription.</p>
-              <p className="text-emerald-700 dark:text-emerald-400 font-mono">Status: Connected to MultiChoice Gateway</p>
-            </div>
-            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2">
-              <p className="font-semibold text-slate-900 dark:text-white">Prepaid Electricity DISCOs (8 National Grids)</p>
-              <p className="text-slate-600 dark:text-slate-400">Commission margin retained: <strong>1.0%</strong> per meter token generation.</p>
-              <p className="text-emerald-700 dark:text-emerald-400 font-mono">Status: Connected to NERC DISCO Grid</p>
-            </div>
+      {/* 3b. MANUAL PROVIDER COSTS & AUDIT */}
+      {activeTab === 'manual_costs' && hasRoutingConfig && <ManualProviderCostManagement />}
+
+      {/* 3c. PRICING SAFEGUARDS & LOSS PROTECTION */}
+      {activeTab === 'safeguards' && <PricingSafeguardPanel />}
+
+      {/* 3d. NECO NCEE CATALOGUE */}
+      {activeTab === 'neco' && <NecoCatalogAdminSection />}
+
+      {/* 3e. PRINTING & DELIVERY PRICING & OPS */}
+      {activeTab === 'printing' && <AdminPrintingManagement />}
+
+      {/* 3f. DEVELOPER API COMMERCIAL PRICING (Super Admin only) */}
+      {activeTab === 'developer_api' && isSuperAdmin && (
+        <div className="space-y-4">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setHacosRefreshSignal(s => s + 1)}
+              className="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-xs font-semibold flex items-center gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Reload Developer Tariffs</span>
+            </button>
           </div>
+          <HacosDeveloperPricingPanel
+            isPrimaryCeo={isSuperAdmin}
+            refreshSignal={hacosRefreshSignal}
+            onNotice={n => {
+              if (n.type === 'success') {
+                setSuccessMsg(n.text);
+                setTimeout(() => setSuccessMsg(null), 3500);
+              } else {
+                setErrorMsg(n.text);
+              }
+            }}
+          />
         </div>
       )}
 
@@ -4619,7 +4751,15 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                     <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 font-mono text-[10px]">
                       {item.category}
                     </span>
-                    <span className="text-emerald-700 dark:text-emerald-400 font-mono font-bold">₦{item.price.toLocaleString()}</span>
+                    {Number.isFinite(Number(item.price)) && Number(item.price) > 0 ? (
+                      <span className="text-emerald-700 dark:text-emerald-400 font-mono font-bold">
+                        ₦{Number(item.price).toLocaleString('en-NG')}
+                      </span>
+                    ) : (
+                      <span className="text-amber-700 dark:text-amber-400 font-mono font-semibold">
+                        Price Not Configured
+                      </span>
+                    )}
                   </div>
                   <h3 className="font-bold text-slate-900 dark:text-white text-sm">{item.name}</h3>
                   <p className="text-slate-600 dark:text-slate-400 text-xs line-clamp-2">{item.description}</p>
@@ -4687,21 +4827,122 @@ export function ServiceManagement({ onOpenAcademyAdmin }: ServiceManagementProps
                   <h3 className="font-bold text-slate-900 dark:text-white text-sm">{course.title}</h3>
                   <p className="text-slate-600 dark:text-slate-400 text-xs line-clamp-2">{course.description}</p>
                 </div>
-                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                  <span className="text-slate-900 dark:text-white font-mono font-bold">
-                    {course.price === null || course.price === undefined
-                      ? 'Contact Academy'
-                      : Number(course.price) === 0
-                      ? 'Free / Scholarship'
-                      : `₦${Number(course.price).toLocaleString('en-NG')}`}
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+                  <span className="font-mono font-bold">
+                    {course.price === null || course.price === undefined ? (
+                      <span className="text-amber-700 dark:text-amber-400">Price Not Configured</span>
+                    ) : Number(course.price) === 0 ? (
+                      <span className="text-slate-900 dark:text-white">Free / Scholarship</span>
+                    ) : (
+                      <span className="text-slate-900 dark:text-white">₦{Number(course.price).toLocaleString('en-NG')}</span>
+                    )}
                   </span>
-                  <span className="text-[10px] uppercase font-mono text-slate-600 dark:text-slate-400">
-                    {course.is_available === false ? 'Closed' : 'Available'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[10px] uppercase font-mono text-slate-600 dark:text-slate-400">
+                      {course.is_available === false ? 'Closed' : 'Available'}
+                    </span>
+                    {isSuperAdmin && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingAcademyPrice({
+                            course,
+                            price: course.price === null || course.price === undefined ? '' : String(course.price),
+                            reason: '',
+                            saving: false,
+                            error: null,
+                          })
+                        }
+                        className="px-2 py-1 bg-indigo-50 dark:bg-indigo-500/10 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30 rounded-lg text-[10px] font-semibold"
+                      >
+                        {course.price === null || course.price === undefined ? 'Set Price' : 'Edit Price'}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}
           </div>
+
+          {editingAcademyPrice && isSuperAdmin && (
+            <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <form
+                onSubmit={handleSaveAcademyPrice}
+                className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 shadow-2xl"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 dark:text-white">Configure Course Tuition Price</h3>
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">{editingAcademyPrice.course.title}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditingAcademyPrice(null)}
+                    className="p-1 text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl p-3 text-[11px] text-slate-600 dark:text-slate-400">
+                  Existing enrollment status and availability are preserved. Leave blank to keep as &ldquo;Price Not Configured&rdquo;.
+                </div>
+
+                {editingAcademyPrice.error && (
+                  <div className="bg-red-50 dark:bg-red-500/10 border border-red-200 dark:border-red-500/30 rounded-xl p-2.5 text-red-700 dark:text-red-300 text-xs">
+                    {editingAcademyPrice.error}
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300">Tuition Price (₦)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="Leave blank if not yet priced"
+                    value={editingAcademyPrice.price}
+                    onChange={e =>
+                      setEditingAcademyPrice(prev => (prev ? { ...prev, price: e.target.value, error: null } : null))
+                    }
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white font-mono"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block font-semibold text-slate-700 dark:text-slate-300">Audit Reason (optional)</label>
+                  <input
+                    type="text"
+                    maxLength={200}
+                    placeholder="e.g. Approved 2027 cohort fee schedule"
+                    value={editingAcademyPrice.reason}
+                    onChange={e =>
+                      setEditingAcademyPrice(prev => (prev ? { ...prev, reason: e.target.value } : null))
+                    }
+                    className="w-full bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl px-3 py-2 text-slate-900 dark:text-white"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingAcademyPrice(null)}
+                    className="px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl font-semibold"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={editingAcademyPrice.saving}
+                    className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white rounded-xl font-semibold flex items-center gap-1.5"
+                  >
+                    {editingAcademyPrice.saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Save Price</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </div>
       )}
 

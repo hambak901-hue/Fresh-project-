@@ -226,7 +226,8 @@ class AcademyLmsService
         $courseId = (string)$student['course_id'];
 
         $course = $db->fetchOne('SELECT * FROM academy_courses WHERE id = :cid LIMIT 1', ['cid' => $courseId]);
-        $coursePrice = ($course && $course['price'] !== null) ? max(0.0, (float)$course['price']) : 0.0;
+        $coursePriceIsUnconfigured = (!$course || $course['price'] === null);
+        $coursePrice = $coursePriceIsUnconfigured ? 0.0 : max(0.0, (float)$course['price']);
         $instAllowed = $course ? (bool)($course['installment_allowed'] ?? 1) : true;
         $instMinPct = $course ? max(10.0, min(100.0, (float)($course['installment_min_percent'] ?? 50.0))) : 50.0;
 
@@ -249,7 +250,9 @@ class AcademyLmsService
             $totalAmount = round($coursePrice, 2);
             $balance = max(0.0, round($totalAmount - $paidAmount, 2));
             $minInitial = $instAllowed ? round($totalAmount * ($instMinPct / 100.0), 2) : $totalAmount;
-            $status = $totalAmount <= 0 ? 'waived' : ($balance <= 0 ? 'paid' : ($paidAmount > 0 ? 'partially_paid' : 'unpaid'));
+            $status = $coursePriceIsUnconfigured
+                ? 'unpaid'
+                : ($totalAmount <= 0 ? 'waived' : ($balance <= 0 ? 'paid' : ($paidAmount > 0 ? 'partially_paid' : 'unpaid')));
 
             $db->execute(
                 'INSERT INTO academy_tuition_invoices
@@ -280,7 +283,9 @@ class AcademyLmsService
             $balance = max(0.0, round($totalAmount - $paidAmount, 2));
             $newStatus = $inv['status'] === 'waived'
                 ? 'waived'
-                : ($totalAmount <= 0 ? 'waived' : ($balance <= 0 ? 'paid' : ($paidAmount > 0 ? 'partially_paid' : 'unpaid')));
+                : ($coursePriceIsUnconfigured && $totalAmount <= 0
+                    ? 'unpaid'
+                    : ($totalAmount <= 0 ? 'waived' : ($balance <= 0 ? 'paid' : ($paidAmount > 0 ? 'partially_paid' : 'unpaid'))));
 
             $db->execute(
                 'UPDATE academy_tuition_invoices

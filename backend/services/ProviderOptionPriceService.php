@@ -451,7 +451,8 @@ class ProviderOptionPriceService
             [
                 'sk' => 'ipe_clearance', 'ep' => '/api/v1/ipe_clearance.php', 'cat' => 'Additional Services', 'sub' => 'IPE Subtype', 'group' => 'sub_type', 'doc' => 300.0, 'ref' => 1, 'status' => 'unverified',
                 'opts' => ['normal' => 'Normal Clearance', 'nc_or_hit' => 'NC / Hit Clearance', 'block' => 'Block Clearance', 'modification' => 'Modification Clearance'],
-                'note' => 'Live /api/v1/services.php returns base price (₦300) only; per-subtype pricing requires provider confirmation.',
+                'opt_docs' => ['normal' => 300.0, 'block' => 1000.0, 'nc_or_hit' => 1500.0, 'modification' => 1500.0],
+                'note' => 'Owner-approved retail pricing active: Normal ₦500 (TheGreenDome primary / 2SureVerify fallback), Block ₦1,300 (wholesale ₦1,000), NC/Hit ₦1,800 (wholesale ₦1,500), Modification ₦1,800 (budget ₦1,500; Dec 25 actual charge ₦1,200 — verify on next live order).',
             ],
             [
                 'sk' => 'modification_clearance', 'ep' => '/api/v1/modification_clearance.php', 'cat' => 'Additional Services', 'sub' => 'Modification Type', 'group' => 'modification_type', 'doc' => 1200.0, 'ref' => 1, 'status' => 'verified',
@@ -481,7 +482,14 @@ class ProviderOptionPriceService
             $sell = $baseSell($ss['sk']);
             $act = (int)($catalogByKey[strtolower($ss['sk'])]['is_active'] ?? 1);
             foreach ($ss['opts'] as $okey => $olabel) {
-                $sync = ($ss['status'] === 'unverified') ? 'unverified' : $evalSync($apiP, $sell, 'documentation_only');
+                $optDoc = isset($ss['opt_docs'][$okey]) ? (float)$ss['opt_docs'][$okey] : (float)$ss['doc'];
+                // Never overwrite a higher per-subtype cost with a lower flat base price from services.php
+                $effApiP = (isset($ss['opt_docs'][$okey]) && $apiP !== null && $optDoc > $apiP) ? null : $apiP;
+                $effWc = $effApiP ?? $optDoc;
+                $sync = ($ss['status'] === 'unverified') ? 'unverified' : $evalSync($effApiP, $sell, 'documentation_only');
+                if ($sell !== null && $sell > 0 && $effWc > $sell) {
+                    $sync = 'mismatch';
+                }
                 $upsert([
                     'provider_id' => '2sureverify',
                     'service_key' => $ss['sk'],
@@ -492,14 +500,14 @@ class ProviderOptionPriceService
                     'option_label' => $olabel,
                     'provider_endpoint' => $ss['ep'],
                     'provider_service_id' => $ss['sk'] . ':' . $ss['group'] . '=' . $okey,
-                    'provider_api_price' => $apiP,
-                    'documented_price' => $ss['doc'],
-                    'wholesale_cost' => $apiP ?? $ss['doc'],
+                    'provider_api_price' => $effApiP,
+                    'documented_price' => $optDoc,
+                    'wholesale_cost' => $effWc,
                     'customer_selling_price' => $sell,
                     'failed_charge' => $fc,
                     'is_refundable' => $ss['ref'],
                     'is_active' => $act,
-                    'price_source' => $apiP !== null ? 'live_api' : 'documentation_only',
+                    'price_source' => $effApiP !== null ? 'live_api' : 'documentation_only',
                     'sync_status' => $sync,
                     'notes' => $ss['note'],
                 ]);
@@ -758,18 +766,25 @@ class ProviderOptionPriceService
             return ['ok' => false, 'code' => 404, 'message' => 'Option price record not found.'];
         }
 
+        $modifiesPriceOrCost = array_key_exists('customer_selling_price', $payload) || array_key_exists('wholesale_cost', $payload);
+        if ($modifiesPriceOrCost && ($actor['role'] ?? '') !== 'superadmin') {
+            return ['ok' => false, 'code' => 403, 'message' => 'Restricted action. Only Super Admin can modify provider option prices or wholesale costs.'];
+        }
+
         $newOverride = $existing['customer_price_override'];
         $newWholesale = $existing['wholesale_cost'];
         $notes = $existing['notes'];
+        $reason = trim((string)($payload['reason'] ?? ''));
+        $allowBelowCost = !empty($payload['allow_below_cost']) && filter_var($payload['allow_below_cost'], FILTER_VALIDATE_BOOLEAN);
 
         if (array_key_exists('customer_selling_price', $payload)) {
             $raw = $payload['customer_selling_price'];
             if ($raw === null || $raw === '') {
                 $newOverride = null;
-            } elseif (is_numeric($raw) && (float)$raw >= 0) {
+            } elseif (is_numeric($raw) && is_finite((float)$raw) && (float)$raw >= 0) {
                 $newOverride = round((float)$raw, 2);
             } else {
-                return ['ok' => false, 'code' => 422, 'message' => 'Customer selling price must be a non-negative number.'];
+                return ['ok' => false, 'code' => 422, 'message' => 'Customer selling price must be a finite non-negative number.'];
             }
         }
 
@@ -777,10 +792,10 @@ class ProviderOptionPriceService
             $raw = $payload['wholesale_cost'];
             if ($raw === null || $raw === '') {
                 $newWholesale = null;
-            } elseif (is_numeric($raw) && (float)$raw >= 0) {
+            } elseif (is_numeric($raw) && is_finite((float)$raw) && (float)$raw >= 0) {
                 $newWholesale = round((float)$raw, 2);
             } else {
-                return ['ok' => false, 'code' => 422, 'message' => 'Wholesale cost must be a non-negative number.'];
+                return ['ok' => false, 'code' => 422, 'message' => 'Wholesale cost must be a finite non-negative number.'];
             }
         }
 
@@ -790,6 +805,29 @@ class ProviderOptionPriceService
 
         $effSell = $newOverride !== null ? (float)$newOverride : ($existing['customer_selling_price'] !== null ? (float)$existing['customer_selling_price'] : null);
         $effWc = $newWholesale !== null ? (float)$newWholesale : null;
+        $belowCostOverride = false;
+        if ($effSell !== null && $effWc !== null && $effWc > 0 && $effSell < $effWc) {
+            if (!$allowBelowCost) {
+                return [
+                    'ok' => false,
+                    'code' => 422,
+                    'message' => sprintf(
+                        'Customer selling price (₦%s) cannot be lower than wholesale cost (₦%s). Enable explicit Super Admin exception and provide a reason if a subsidy is intended.',
+                        number_format($effSell, 2),
+                        number_format($effWc, 2)
+                    ),
+                ];
+            }
+            if (mb_strlen($reason) < 5) {
+                return [
+                    'ok' => false,
+                    'code' => 422,
+                    'message' => 'A clear reason (minimum 5 characters) is required for a Super Admin below-cost option pricing exception.',
+                ];
+            }
+            $belowCostOverride = true;
+        }
+
         $syncStatus = (string)$existing['sync_status'];
         if ($effSell !== null && $effWc !== null && $effSell < $effWc) {
             $syncStatus = 'mismatch';
@@ -831,6 +869,8 @@ class ProviderOptionPriceService
                 'new_override' => $newOverride,
                 'previous_wholesale' => $existing['wholesale_cost'],
                 'new_wholesale' => $newWholesale,
+                'reason' => $reason !== '' ? $reason : null,
+                'below_cost_override' => $belowCostOverride,
                 'source_ip' => substr($ip, 0, 45),
             ],
             'success'

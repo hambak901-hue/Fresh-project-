@@ -93,6 +93,7 @@ return [
             'secret_key' => getenv('FLUTTERWAVE_SECRET_KEY') ?: '',
             'encryption_key' => getenv('FLUTTERWAVE_ENCRYPTION_KEY') ?: '',
             'secret_hash' => getenv('FLUTTERWAVE_SECRET_HASH') ?: (getenv('FLW_SECRET_HASH') ?: (getenv('FLUTTERWAVE_WEBHOOK_SECRET') ?: '')),
+            // Intentionally aligned to /v3 and inactive in production until v4 credentials/migration are explicitly approved.
             'base_url' => 'https://api.flutterwave.com/v3',
         ],
     ],

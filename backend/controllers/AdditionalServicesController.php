@@ -135,6 +135,28 @@ class AdditionalServicesController
         return Security::sanitizeCustomerError($message);
     }
 
+    /**
+     * Produces a clear, professional, HAMBAK-branded status remark for customer-facing responses.
+     * Raw provider remarks are NEVER exposed to customers; they remain strictly in admin views
+     * and Super Admin Technical Diagnostics (system_error_diagnostics).
+     */
+    private function buildCustomerStatusRemark(string $status, bool $refunded = false): string
+    {
+        $st = strtolower(trim($status));
+        if ($st === 'refunded' || ($refunded && in_array($st, ['failed', 'rejected', 'cancelled'], true))) {
+            return 'This HAMBAK request could not be completed and your wallet has been refunded in full. Please confirm the required service category before retrying or contact HAMBAK Support.';
+        }
+        return match ($st) {
+            'completed', 'successful', 'success' => 'Your HAMBAK request has been completed successfully.',
+            'processing', 'in_progress' => 'Your HAMBAK request is currently being processed. Please check back shortly for updates.',
+            'under_review', 'assigned' => 'Your HAMBAK request is under review by our processing team. Please check back shortly.',
+            'query_required' => 'Additional information is required to continue processing your HAMBAK request. Please check the query details below.',
+            'cancelled', 'canceled' => 'This HAMBAK request was cancelled. Contact HAMBAK Support if you need assistance.',
+            'failed', 'rejected' => 'This HAMBAK request could not be completed. Please review your request details or contact HAMBAK Support.',
+            default => 'Your HAMBAK request has been received and is queued for processing. Please check back shortly.',
+        };
+    }
+
     private function isFieldConditionMet(array $fDef, array $values): bool
     {
         $cond = $fDef['conditional_on'] ?? null;
@@ -255,8 +277,8 @@ class AdditionalServicesController
                 'key' => 'sub_type',
                 'label' => 'Clearance Category',
                 'required' => true,
-                'help_text' => 'Choose the category that matches your NIMC IPE issue.',
-                'provider_only_2sv' => true,
+                'help_text' => 'Choose the category that matches your NIMC IPE issue. Normal IPE is ₦500; specialized categories are priced per category.',
+                'provider_only_2sv' => false,
             ],
             in_array($sk, ['nin_validation', 'validation'], true) => [
                 'key' => 'sub_type',
@@ -300,6 +322,86 @@ class AdditionalServicesController
         };
     }
 
+    /**
+     * Loads active IPE Clearance subtype prices from provider_service_option_prices.
+     * Strictly enforces positive margin (never returns a category priced at a loss).
+     *
+     * @return array<string, array{selling_price: float, wholesale_cost: float, sync_status: string}>
+     */
+    private function loadActiveIpeSubtypePrices(float $normalSell, float $normalWholesale): array
+    {
+        $map = [
+            'normal' => [
+                'selling_price' => max(0.0, round($normalSell, 2)),
+                'wholesale_cost' => max(0.0, round($normalWholesale, 2)),
+                'sync_status' => 'verified',
+            ],
+        ];
+        try {
+            $rows = $this->db->fetchAll(
+                'SELECT option_key, wholesale_cost, documented_price, customer_selling_price, customer_price_override, is_active, sync_status
+                 FROM provider_service_option_prices
+                 WHERE LOWER(provider_id) = "2sureverify"
+                   AND service_key = "ipe_clearance"
+                   AND option_group = "sub_type"'
+            );
+            foreach ($rows as $row) {
+                $key = strtolower(trim((string)($row['option_key'] ?? '')));
+                if ($key === '') {
+                    continue;
+                }
+                if (empty($row['is_active'])) {
+                    if ($key !== 'normal') {
+                        unset($map[$key]);
+                    }
+                    continue;
+                }
+                $wc = (float)($row['wholesale_cost'] ?? $row['documented_price'] ?? 0);
+                $sell = (float)(
+                    $row['customer_price_override'] !== null && (float)$row['customer_price_override'] > 0
+                        ? $row['customer_price_override']
+                        : ($row['customer_selling_price'] ?? 0)
+                );
+                if ($key === 'normal') {
+                    // Always preserve normal IPE selling price from service_catalogue (₦500.00)
+                    $map['normal'] = [
+                        'selling_price' => max(0.0, round($normalSell, 2)),
+                        'wholesale_cost' => max(0.0, round($normalWholesale > 0 ? $normalWholesale : $wc, 2)),
+                        'sync_status' => (string)($row['sync_status'] ?? 'verified'),
+                    ];
+                    continue;
+                }
+                // Never activate any specialized IPE category at a loss or unpriced!
+                if ($sell <= 0 || ($wc > 0 && $sell < $wc)) {
+                    continue;
+                }
+                $map[$key] = [
+                    'selling_price' => round($sell, 2),
+                    'wholesale_cost' => round($wc, 2),
+                    'sync_status' => (string)($row['sync_status'] ?? 'unverified'),
+                ];
+            }
+        } catch (Throwable $e) {
+            error_log('[AdditionalServicesController::loadActiveIpeSubtypePrices] ' . $e->getMessage());
+        }
+        return $map;
+    }
+
+    /**
+     * Resolves an exact active IPE subtype price (returns null if unavailable or priced at a loss).
+     *
+     * @return array{selling_price: float, wholesale_cost: float, sync_status: string}|null
+     */
+    private function resolveActiveIpeSubtypePrice(string $subType, float $normalSell, float $normalWholesale): ?array
+    {
+        $key = strtolower(trim($subType));
+        if ($key === '') {
+            $key = 'normal';
+        }
+        $map = $this->loadActiveIpeSubtypePrices($normalSell, $normalWholesale);
+        return $map[$key] ?? null;
+    }
+
     private function applyProviderSchemaMetadata(
         string $serviceKey,
         string $effectiveProviderId,
@@ -340,8 +442,11 @@ class AdditionalServicesController
             'express_personalization',
             'expresspersonalization',
         ], true);
+        $isIpeService = in_array($sk, ['ipe_clearance', 'ipe'], true);
         $isTgdExpressChain = ($mode !== 'internal_manual' && $pid === 'thegreendome' && ExpressSlipChainService::isExpressServiceKey($sk));
-        $supportsSubtypes = ($mode !== 'internal_manual' && $pid === '2sureverify' && $is2svSubtypeService) || $isTgdExpressChain;
+        $supportsSubtypes = ($mode !== 'internal_manual' && $pid === '2sureverify' && $is2svSubtypeService)
+            || ($mode !== 'internal_manual' && $isIpeService)
+            || $isTgdExpressChain;
 
         $subtypeOptions = [];
         if ($isTgdExpressChain) {
@@ -356,6 +461,28 @@ class AdditionalServicesController
                     $opt['base_provider_cost'] = $wholesalePrice;
                     $opt['slip_addon_cost'] = ExpressSlipChainService::SLIP_COST;
                     $opt['wholesale_cost'] = round($wholesalePrice + ExpressSlipChainService::SLIP_COST, 2);
+                }
+                $subtypeOptions[] = $opt;
+            }
+        } elseif ($supportsSubtypes && $isIpeService) {
+            $ipePriceMap = $this->loadActiveIpeSubtypePrices($sellingPrice, $wholesalePrice);
+            foreach (self::getTwoSureVerifySubtypes($sk) as $st) {
+                $sKey = (string)$st['key'];
+                if (!isset($ipePriceMap[$sKey])) {
+                    continue;
+                }
+                $pMeta = $ipePriceMap[$sKey];
+                $opt = [
+                    'key' => $sKey,
+                    'label' => $st['label'],
+                    'description' => $st['description'],
+                    'price' => $pMeta['selling_price'],
+                    'total_charge' => $pMeta['selling_price'],
+                ];
+                if ($isAdmin) {
+                    $opt['wholesale_cost'] = $pMeta['wholesale_cost'];
+                    $opt['provider_hint'] = $sKey === 'normal' ? 'thegreendome' : '2sureverify';
+                    $opt['sync_status'] = $pMeta['sync_status'];
                 }
                 $subtypeOptions[] = $opt;
             }
@@ -815,6 +942,7 @@ class AdditionalServicesController
             'supporting_documents' => $docs,
             'document_review_checklist' => is_array($checklist) ? $checklist : [],
             'customer_price' => $customerPrice,
+            'amount_charged' => $customerPrice,
             'is_refundable' => $isRefundable,
             'fulfilment_mode' => $fulfilmentMode,
             'sla_due_at' => $row['sla_due_at'] ?? null,
@@ -879,8 +1007,19 @@ class AdditionalServicesController
                 $item['provider_remarks'] = $this->sanitizeCustomerError((string)$item['provider_remarks']);
             }
         } else {
-            if (!empty($item['provider_remarks'])) {
-                $item['provider_remarks'] = $this->sanitizeCustomerError((string)$item['provider_remarks']);
+            $statusForMsg = (string)($row['status'] ?? 'pending');
+            $wasRefunded = !empty($item['refund_reference']) || !empty($item['provider_refunded']);
+            $item['provider_remarks'] = $this->buildCustomerStatusRemark($statusForMsg, $wasRefunded);
+            if (!empty($item['status_history']) && is_array($item['status_history'])) {
+                foreach ($item['status_history'] as &$sh) {
+                    if (is_array($sh) && !empty($sh['remarks'])) {
+                        $sh['remarks'] = Security::sanitizeCustomerError(
+                            (string)$sh['remarks'],
+                            $this->buildCustomerStatusRemark((string)($sh['new_status'] ?? $statusForMsg), $wasRefunded)
+                        );
+                    }
+                }
+                unset($sh);
             }
         }
 
@@ -912,6 +1051,19 @@ class AdditionalServicesController
                     'vis' => $isCustomerVisible ? 1 : 0,
                 ]
             );
+            $reqRow = $this->db->fetchOne(
+                'SELECT request_number FROM modification_requests WHERE id = :id LIMIT 1',
+                ['id' => $requestId]
+            );
+            if (!empty($reqRow['request_number'])) {
+                FootprintService::syncStatusByReference(
+                    (string)$reqRow['request_number'],
+                    $newStatus,
+                    in_array($newStatus, ['refunded', 'failed', 'rejected', 'completed'], true)
+                        ? $this->buildCustomerStatusRemark($newStatus, $newStatus === 'refunded')
+                        : null
+                );
+            }
         } catch (Throwable) {
         }
     }
@@ -1127,6 +1279,12 @@ class AdditionalServicesController
                     'rby2' => $actorId,
                     'id' => $req['id'],
                 ]
+            );
+
+            FootprintService::syncStatusByReference(
+                (string)($req['request_number'] ?? ''),
+                $finalStatus,
+                $this->buildCustomerStatusRemark($finalStatus, $refundConfirmed)
             );
 
             return [
@@ -1703,6 +1861,35 @@ class AdditionalServicesController
             $customerPrice = \HambakTech\Services\AdminOpsContext::requireUnitCost($serviceKey, $opsProviderOverride);
             $costSpec = \HambakTech\Services\AdminOpsContext::getCostSpec() ?? [];
             $expectedWholesale = round((float)($costSpec['base_provider_cost'] ?? $costSpec['unit_cost'] ?? $customerPrice), 2);
+        } elseif ($serviceKey === 'ipe_clearance') {
+            $ipeSub = strtolower(trim((string)($submittedFields['sub_type'] ?? $rawFields['sub_type'] ?? 'normal')));
+            if ($ipeSub === '') {
+                $ipeSub = 'normal';
+            }
+            $submittedFields['sub_type'] = $ipeSub;
+            $ipeResolved = $this->resolveActiveIpeSubtypePrice($ipeSub, $customerPrice, $expectedWholesale);
+            if ($ipeResolved === null) {
+                Response::error('This IPE clearance category is currently unavailable. No funds were charged. Please try again shortly or contact HAMBAK Support.', 503);
+            }
+            $customerPrice = $ipeResolved['selling_price'];
+            $expectedWholesale = $ipeResolved['wholesale_cost'];
+            if ($ipeResolved['selling_price'] < $ipeResolved['wholesale_cost']) {
+                \HambakTech\Services\DiagnosticErrorService::record([
+                    'user_id' => (string)$user['id'],
+                    'service_key' => 'ipe_clearance',
+                    'provider_id' => $ipeSub === 'normal' ? 'thegreendome' : '2sureverify',
+                    'http_status' => 503,
+                    'error_code' => 'MARGIN_SAFEGUARD_BLOCKED',
+                    'failure_origin' => 'configuration',
+                    'request_outcome' => 'failed',
+                    'debit_status' => 'not_debited',
+                    'refund_status' => 'none',
+                    'final_outcome' => 'blocked_pre_debit',
+                    'original_error' => "IPE subtype {$ipeSub} retail ₦{$customerPrice} < wholesale ₦{$expectedWholesale}",
+                    'severity' => 'critical',
+                ], $this->db);
+                Response::error('This IPE clearance category is temporarily unavailable. No funds were charged.', 503);
+            }
         }
         if ($customerPrice <= 0) {
             Response::error('Service pricing is not yet configured. Please contact support.', 422);
@@ -1715,6 +1902,7 @@ class AdditionalServicesController
             Response::error(Security::ERR_NO_SUPPORTED_PROVIDER, 503);
         }
 
+        $routingDecision = null;
         $isManualRoute = (($route['fulfilment_mode'] ?? '') === 'internal_manual');
         if ($isManualRoute) {
             $check = $routerService->canRouteManual($route);
@@ -1723,6 +1911,52 @@ class AdditionalServicesController
                 Response::error((string)($check['customer_message'] ?? Security::ERR_SERVICE_UNAVAILABLE), (int)($check['code'] ?? 503));
             }
         } else {
+            // Option-aware intelligent routing (subtype, live balance, margin safeguard) before wallet debit
+            if ($opsProviderOverride === null && !in_array($serviceKey, ['nin_express_personalization', 'express_personalization', 'expresspersonalization'], true)) {
+                $routingDecision = \HambakTech\Services\IntelligentRoutingService::evaluateOptionRouting(
+                    $this->db,
+                    $serviceKey,
+                    'additional_services',
+                    $submittedFields,
+                    (float)$customerPrice,
+                    false,
+                    (string)($route['provider_id'] ?? null),
+                    true
+                );
+                if (empty($routingDecision['ok'])) {
+                    \HambakTech\Services\IntelligentRoutingService::recordDecision(
+                        $this->db,
+                        $routingDecision,
+                        null,
+                        'blocked_pre_debit',
+                        (string)($routingDecision['error_code'] ?? 'NO_ELIGIBLE_PROVIDER'),
+                        'Pre-debit intelligent routing blocked request before charging wallet.'
+                    );
+                    \HambakTech\Services\IntelligentRoutingService::notifyAdminRoutingIssue(
+                        $this->db,
+                        $routingDecision,
+                        "Additional service routing blocked ({$serviceKey})",
+                        (string)($routingDecision['error_code'] ?? 'NO_ELIGIBLE_PROVIDER')
+                    );
+                    $httpStatus = ($routingDecision['error_code'] ?? '') === 'OPTION_UNSUPPORTED' ? 422 : 503;
+                    Response::error(
+                        (string)($routingDecision['customer_message'] ?? \HambakTech\Services\IntelligentRoutingService::SAFE_MSG_NOT_CHARGED),
+                        $httpStatus
+                    );
+                }
+                if (!empty($routingDecision['selected_provider'])) {
+                    $selPid = (string)$routingDecision['selected_provider'];
+                    if (strtolower($selPid) !== strtolower((string)($route['provider_id'] ?? ''))) {
+                        $switchedRoute = $routerService->resolveRoute($serviceKey, $selPid);
+                        if ($switchedRoute) {
+                            $route = $switchedRoute;
+                        }
+                    }
+                    if (!empty($routingDecision['resolved_wholesale_cost']) && (float)$routingDecision['resolved_wholesale_cost'] > 0) {
+                        $expectedWholesale = (float)$routingDecision['resolved_wholesale_cost'];
+                    }
+                }
+            }
             $check = $routerService->canDispatchExternal($route);
             if (empty($check['allowed'])) {
                 Security::logPrivateError('AdditionalServiceRouting', (string)($check['reason'] ?? 'External dispatch rejected'), ['service_key' => $serviceKey]);
@@ -2023,87 +2257,75 @@ class AdditionalServicesController
             ], 'Service request recorded and awaiting upstream dispatch.');
             return;
         }
-        $adapter = $this->resolveAdapter($providerId);
-        $providerRes = $adapter->submitAdditionalService(
-            $serviceKey,
-            array_merge($submittedFields, ['reference' => $paymentRef]),
-            $attachedFiles,
-            $endpoint
-        );
-
-        $failoverTrace = [];
-        $isUncertain = !empty($providerRes['uncertain_outcome']);
-        $isPreAcceptanceFail = !$isUncertain
-            && empty($providerRes['success'])
-            && empty($providerRes['pending'])
-            && empty($providerRes['accepted'])
-            && (!array_key_exists('pre_acceptance_failure', $providerRes) || !empty($providerRes['pre_acceptance_failure']));
-
         $allowProviderFailover = !(\HambakTech\Services\AdminOpsContext::isActive() && \HambakTech\Services\AdminOpsContext::getRequestedProviderId() !== null);
-        if ($allowProviderFailover && $isPreAcceptanceFail && in_array($providerId, ['thegreendome', '2sureverify'], true)) {
-            $altPid = $providerId === 'thegreendome' ? '2sureverify' : 'thegreendome';
-            try {
-                $altProvRow = $this->db->fetchOne('SELECT * FROM providers WHERE id = :id LIMIT 1', ['id' => $altPid]);
-                $altActive = $altProvRow && !empty($altProvRow['is_active']);
-                $altHasCreds = $altProvRow && $routerService->hasProviderCredentials($altPid, $altProvRow);
-                $altSpec = $this->getMappingSpec($serviceKey, $altPid);
-                $altSupported = $altSpec !== null && ($altPid !== 'thegreendome' || FulfilmentRouterService::isSupportedByTheGreenDome($serviceKey, 'additional_services'));
+        $dispatchPlan = ($allowProviderFailover && is_array($routingDecision) && !empty($routingDecision['eligible_details']))
+            ? $routingDecision
+            : [
+                'service_key' => $serviceKey,
+                'primary_provider' => $providerId,
+                'selected_provider' => $providerId,
+                'customer_price' => (float)$customerPrice,
+                'resolved_wholesale_cost' => (float)$expectedWholesale,
+                'eligible_details' => [[
+                    'provider_id' => $providerId,
+                    'endpoint' => $endpoint,
+                    'wholesale_cost' => (float)$expectedWholesale,
+                ]],
+            ];
 
-                if ($altActive && $altHasCreds && $altSupported) {
-                    $altCostRow = $this->db->fetchOne(
-                        'SELECT wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk AND is_active = 1 LIMIT 1',
-                        ['pid' => $altPid, 'sk' => $serviceKey]
-                    );
-                    $altWholesale = ($altCostRow && is_numeric($altCostRow['wholesale_cost']) && (float)$altCostRow['wholesale_cost'] > 0)
-                        ? (float)$altCostRow['wholesale_cost']
-                        : (float)($altSpec['wholesale_cost'] ?? ($altSpec['default_cost'] ?? $expectedWholesale));
-
-                    $altSg = $pricingSafeguard->evaluate([
+        $execRes = \HambakTech\Services\IntelligentRoutingService::executeWithFailover(
+            $this->db,
+            $dispatchPlan,
+            $paymentRef,
+            function (string $candPid, array $cand, string $attemptRef) use ($serviceKey, $submittedFields, $attachedFiles, $endpoint, $pricingSafeguard, $serviceRow, $orderMeta, $customerPrice, $user, $expectedWholesale): array {
+                $candEp = trim((string)($cand['endpoint'] ?? '')) ?: $endpoint;
+                $candSpec = $this->getMappingSpec($serviceKey, $candPid);
+                if ($candSpec && !empty($candSpec['endpoint']) && ($candPid !== 'thegreendome' || !str_contains(strtolower($candEp), '/api/v1/'))) {
+                    $candEp = (string)$candSpec['endpoint'];
+                }
+                $candWc = (float)($cand['wholesale_cost'] ?? $expectedWholesale);
+                if ($candWc > 0) {
+                    $sg = $pricingSafeguard->evaluate([
                         'service_domain' => 'service_catalogue',
                         'service_key' => (string)$serviceKey,
                         'service_name' => (string)($serviceRow['name'] ?? $serviceKey),
-                        'provider_id' => $altPid,
+                        'provider_id' => $candPid,
                         'fulfilment_mode' => (string)($orderMeta['fulfilment_mode'] ?? 'provider_async'),
                         'is_active' => true,
                         'customer_price' => (float)$customerPrice,
-                        'provider_cost' => $altWholesale,
+                        'provider_cost' => $candWc,
                         'internal_fulfilment_cost' => 0.0,
                         'user_id' => (string)$user['id'],
                         'include_referral_commission' => true,
                     ]);
-
-                    if (!empty($altSg['allowed'])) {
-                        $failoverTrace[] = [
-                            'from_provider' => $providerId,
-                            'reason' => (string)($providerRes['diagnostic_message'] ?? $providerRes['message'] ?? 'Pre-acceptance failure'),
-                            'to_provider' => $altPid,
+                    if (empty($sg['allowed'])) {
+                        return [
+                            'success' => false,
+                            'pending' => false,
+                            'accepted' => false,
+                            'pre_acceptance_failure' => true,
+                            'code' => 422,
+                            'message' => 'Pricing safeguard blocked fallback candidate.',
                         ];
-                        $altAdapter = $this->resolveAdapter($altPid);
-                        $altEndpoint = (string)($altSpec['endpoint'] ?? $endpoint);
-                        $altRes = $altAdapter->submitAdditionalService(
-                            $serviceKey,
-                            array_merge($submittedFields, ['reference' => $paymentRef . '_FB1']),
-                            $attachedFiles,
-                            $altEndpoint
-                        );
-                        if (!empty($altRes['success']) || !empty($altRes['pending']) || !empty($altRes['accepted']) || !empty($altRes['uncertain_outcome'])) {
-                            $adapter = $altAdapter;
-                            $providerId = $altPid;
-                            $endpoint = $altEndpoint;
-                            $expectedWholesale = $altWholesale;
-                            $providerRes = $altRes;
-                        } else {
-                            $failoverTrace[] = [
-                                'failed_fallback' => $altPid,
-                                'reason' => (string)($altRes['diagnostic_message'] ?? $altRes['message'] ?? 'Fallback pre-acceptance failure'),
-                            ];
-                        }
                     }
                 }
-            } catch (Throwable $fbEx) {
-                Security::logPrivateError('AdditionalServiceFailover', $fbEx, ['request_id' => $requestId, 'from' => $providerId]);
-            }
-        }
+                $candAdapter = $this->resolveAdapter($candPid);
+                return $candAdapter->submitAdditionalService(
+                    $serviceKey,
+                    array_merge($submittedFields, ['reference' => $attemptRef]),
+                    $attachedFiles,
+                    $candEp
+                );
+            },
+            'AdditionalServiceSubmit:' . $serviceKey
+        );
+
+        $providerId = (string)$execRes['provider_id'];
+        $endpoint = (string)($execRes['endpoint'] ?: $endpoint);
+        $expectedWholesale = (float)($execRes['expected_wholesale'] ?: $expectedWholesale);
+        $providerRes = (array)$execRes['provider_res'];
+        $failoverTrace = (array)$execRes['failover_trace'];
+        $adapter = $this->resolveAdapter($providerId);
 
         $isUncertain = !empty($providerRes['uncertain_outcome']);
         $routerService->releaseDispatchLock(
@@ -2338,6 +2560,25 @@ class AdditionalServicesController
                 ['request_number' => $requestNumber, 'status' => $finalSt, 'service_name' => $serviceRow['name'], 'record_id' => $requestId]
             );
 
+            \HambakTech\Services\DiagnosticErrorService::record([
+                'reference' => $requestNumber,
+                'user_id' => (string)$user['id'],
+                'service_key' => $serviceKey,
+                'provider_id' => $providerId,
+                'endpoint_path' => $endpoint,
+                'http_status' => 502,
+                'error_code' => $refundConfirmed ? 'FAILED_REFUNDED' : 'FAILED_REFUND_PENDING',
+                'request_outcome' => 'failed',
+                'debit_status' => 'debited',
+                'refund_status' => $refundConfirmed ? 'refunded' : 'refund_pending',
+                'final_outcome' => $finalSt,
+                'original_error' => $provMsgRaw ?: ($provMsg ?: 'Service submission rejected.'),
+                'redacted_provider_response' => $rawForHistory,
+                'failover_trace' => $failoverTrace,
+                'providers_attempted' => array_column($failoverTrace, 'provider_id') ?: [$providerId],
+                'severity' => 'error',
+            ], $this->db);
+
             Response::error(
                 $refundConfirmed ? Security::ERR_TXN_REFUNDED : Security::ERR_TXN_REFUND_PENDING,
                 502,
@@ -2389,8 +2630,27 @@ class AdditionalServicesController
             $requestNumber,
             ['request_number' => $requestNumber, 'status' => 'failed', 'service_name' => $serviceRow['name'], 'record_id' => $requestId]
         );
+        \HambakTech\Services\DiagnosticErrorService::record([
+            'reference' => $requestNumber,
+            'user_id' => (string)$user['id'],
+            'service_key' => $serviceKey,
+            'provider_id' => $providerId,
+            'endpoint_path' => $endpoint,
+            'http_status' => 422,
+            'error_code' => 'FAILED_NON_REFUNDABLE',
+            'request_outcome' => 'failed',
+            'debit_status' => 'debited',
+            'refund_status' => 'non_refundable',
+            'final_outcome' => 'failed',
+            'original_error' => $provMsgRaw ?: ($provMsg ?: 'Failed upstream (Non-refundable service)'),
+            'redacted_provider_response' => $rawForHistory,
+            'failover_trace' => $failoverTrace,
+            'providers_attempted' => array_column($failoverTrace, 'provider_id') ?: [$providerId],
+            'severity' => 'error',
+        ], $this->db);
+
         Response::error(
-            'Submission failed after provider processing. This service is non-refundable once submitted.',
+            'Submission failed after processing. This service is non-refundable once submitted.',
             422,
             [
                 'refunded' => false,
@@ -2708,16 +2968,39 @@ class AdditionalServicesController
         $updatedRow = $this->db->fetchOne('SELECT * FROM modification_requests WHERE id = :id LIMIT 1', ['id' => $row['id']]) ?: $row;
 
         if ($newStatus !== $prevStatus) {
-            $safeRemarks = $remarks !== '' ? Security::sanitizeCustomerError($remarks, '') : '';
+            $customerRemark = $this->buildCustomerStatusRemark($newStatus, $newStatus === 'refunded');
             $this->appendStatusHistory(
                 (string)$row['id'],
                 $prevStatus,
                 $newStatus,
                 'provider',
                 $actorId,
-                $safeRemarks !== '' ? $safeRemarks : 'Status synchronized to ' . strtoupper(str_replace('_', ' ', $newStatus)),
+                $customerRemark,
                 true
             );
+            if (in_array($newStatus, ['failed', 'refunded', 'rejected'], true)) {
+                try {
+                    \HambakTech\Services\DiagnosticErrorService::record([
+                        'reference' => (string)($row['request_number'] ?? ''),
+                        'user_id' => (string)($row['user_id'] ?? ''),
+                        'service_key' => (string)($row['service_key'] ?? ''),
+                        'provider_id' => (string)($row['provider_id'] ?? ''),
+                        'endpoint_path' => (string)($row['endpoint'] ?? ''),
+                        'http_status' => 200,
+                        'error_code' => $newStatus === 'refunded' ? 'POLL_FAILED_REFUNDED' : 'POLL_FAILED',
+                        'failure_origin' => 'provider_api',
+                        'request_outcome' => 'failed',
+                        'debit_status' => 'debited',
+                        'refund_status' => $newStatus === 'refunded' ? 'refunded' : (!empty($refundInfo['refund_pending']) ? 'refund_pending' : 'none'),
+                        'final_outcome' => $newStatus,
+                        'customer_message' => $customerRemark,
+                        'original_error' => $remarks !== '' ? $remarks : ('Provider status transitioned to ' . $newStatus),
+                        'redacted_provider_response' => $res['raw'] ?? $res,
+                        'severity' => 'error',
+                    ], $this->db);
+                } catch (Throwable) {
+                }
+            }
             $this->notifyCustomer(
                 (string)$row['user_id'],
                 "{$row['service_name']} Update: " . strtoupper(str_replace('_', ' ', $newStatus)),
@@ -2725,7 +3008,7 @@ class AdditionalServicesController
                     ? "Great news! Your {$row['service_name']} request ({$row['request_number']}) is completed." . (!empty($updatedRow['result_document_id']) ? ' Official PDF document ready to download.' : '')
                     : ($newStatus === 'refunded'
                         ? "Your {$row['service_name']} request ({$row['request_number']}) could not be completed and ₦" . number_format((float)$row['customer_price'], 2) . " has been refunded."
-                        : "Update on {$row['request_number']} ({$row['service_name']}): " . ($safeRemarks ?: "Status changed to {$newStatus}.")),
+                        : "Update on {$row['request_number']} ({$row['service_name']}): {$customerRemark}"),
                 $newStatus === 'completed' ? 'success' : (in_array($newStatus, ['query_required', 'refunded', 'failed', 'rejected'], true) ? 'warning' : 'info'),
                 (string)$row['request_number'],
                 [
@@ -2733,7 +3016,7 @@ class AdditionalServicesController
                     'status' => $newStatus,
                     'service_name' => $row['service_name'],
                     'record_id' => $updatedRow['id'] ?? $row['id'],
-                    'record' => $updatedRow,
+                    'record' => $this->formatRequestRow($updatedRow, false),
                     'document_id' => $updatedRow['result_document_id'] ?? null,
                 ]
             );
@@ -2772,7 +3055,7 @@ class AdditionalServicesController
             'previous_status' => $prevStatus,
             'current_status' => $updatedRow['status'],
             'refund' => $refundInfo,
-            'message' => 'Live provider status synchronized: ' . strtoupper((string)$updatedRow['status']),
+            'message' => 'Status updated: ' . ucwords(str_replace('_', ' ', (string)$updatedRow['status'])),
             'row' => $updatedRow,
         ];
     }
@@ -3430,57 +3713,44 @@ class AdditionalServicesController
 
             foreach ($preparedItems as $item) {
                 $itemId = $item['id'];
-                $itemProviderId = $providerId;
-                $itemEndpoint = $endpoint;
-                $itemExpectedWholesale = $expectedWholesale;
-                $itemAdapter = $this->resolveAdapter($itemProviderId);
-                $failoverTrace = [];
-
-                $dispatchPayload = ['nin' => $item['nin'], 'reference' => $item['payment_reference']];
-                if ($itemProviderId === '2sureverify') {
-                    $dispatchPayload['sub_type'] = $effectiveSubType ?? $fallbackSubType;
-                }
-                $providerRes = $itemAdapter->submitAdditionalService(
-                    $serviceKey,
-                    $dispatchPayload,
-                    [],
-                    $itemEndpoint
-                );
-
-                $didFailoverToTwoSure = false;
-                $isUncertain = !empty($providerRes['uncertain_outcome']);
-                $isPreFail = !$isUncertain
-                    && empty($providerRes['success'])
-                    && empty($providerRes['pending'])
-                    && empty($providerRes['accepted'])
-                    && (!array_key_exists('pre_acceptance_failure', $providerRes) || !empty($providerRes['pre_acceptance_failure']));
-                if ($isPreFail && $altAllowed) {
-                    $failoverTrace[] = [
-                        'from_provider' => $itemProviderId,
-                        'reason' => (string)($providerRes['diagnostic_message'] ?? $providerRes['message'] ?? 'Pre-acceptance failure'),
-                        'to_provider' => $altPid,
+                $batchItemPlan = [
+                    'service_key' => $serviceKey,
+                    'primary_provider' => $providerId,
+                    'customer_price' => (float)$unitPrice,
+                    'eligible_details' => [[
+                        'provider_id' => $providerId,
+                        'endpoint' => $endpoint,
+                        'wholesale_cost' => (float)$expectedWholesale,
+                    ]],
+                ];
+                if ($altAllowed) {
+                    $batchItemPlan['eligible_details'][] = [
+                        'provider_id' => $altPid,
+                        'endpoint' => (string)($altSpec['endpoint'] ?? $endpoint),
+                        'wholesale_cost' => (float)$altWholesale,
                     ];
-                    $altAdapter = $this->resolveAdapter($altPid);
-                    $altEndpoint = (string)($altSpec['endpoint'] ?? $itemEndpoint);
-                    $altDispatchPayload = ['nin' => $item['nin'], 'reference' => $item['payment_reference'] . '_FB1'];
-                    if ($altPid === '2sureverify') {
-                        $altDispatchPayload['sub_type'] = $fallbackSubType;
-                    }
-                    $altRes = $altAdapter->submitAdditionalService(
-                        $serviceKey,
-                        $altDispatchPayload,
-                        [],
-                        $altEndpoint
-                    );
-                    if (!empty($altRes['success']) || !empty($altRes['pending']) || !empty($altRes['accepted']) || !empty($altRes['uncertain_outcome'])) {
-                        $itemAdapter = $altAdapter;
-                        $itemProviderId = $altPid;
-                        $itemEndpoint = $altEndpoint;
-                        $itemExpectedWholesale = $altWholesale;
-                        $providerRes = $altRes;
-                        $didFailoverToTwoSure = ($altPid === '2sureverify');
-                    }
                 }
+                $execItem = \HambakTech\Services\IntelligentRoutingService::executeWithFailover(
+                    $this->db,
+                    $batchItemPlan,
+                    $item['payment_reference'],
+                    function (string $candPid, array $cand, string $attemptRef) use ($serviceKey, $item, $effectiveSubType, $fallbackSubType, $endpoint): array {
+                        $candPayload = ['nin' => $item['nin'], 'reference' => $attemptRef];
+                        if ($candPid === '2sureverify') {
+                            $candPayload['sub_type'] = $attemptRef === $item['payment_reference'] ? ($effectiveSubType ?? $fallbackSubType) : $fallbackSubType;
+                        }
+                        $candEp = (string)($cand['endpoint'] ?? $endpoint);
+                        return $this->resolveAdapter($candPid)->submitAdditionalService($serviceKey, $candPayload, [], $candEp);
+                    },
+                    'AdditionalBatchValidation:' . $serviceKey
+                );
+                $itemProviderId = (string)$execItem['provider_id'];
+                $itemEndpoint = (string)($execItem['endpoint'] ?: $endpoint);
+                $itemExpectedWholesale = (float)($execItem['expected_wholesale'] ?: $expectedWholesale);
+                $itemAdapter = $this->resolveAdapter($itemProviderId);
+                $providerRes = (array)$execItem['provider_res'];
+                $failoverTrace = (array)$execItem['failover_trace'];
+                $didFailoverToTwoSure = !empty($execItem['used_failover']) && $itemProviderId === '2sureverify';
 
                 $isUncertain = !empty($providerRes['uncertain_outcome']);
                 $provRef = (string)($providerRes['reference'] ?? $item['payment_reference']);
@@ -3836,6 +4106,15 @@ class AdditionalServicesController
             $unitPrice = \HambakTech\Services\AdminOpsContext::requireUnitCost($serviceKey, $opsProviderOverride);
             $costSpec = \HambakTech\Services\AdminOpsContext::getCostSpec() ?? [];
             $expectedWholesale = round((float)($costSpec['base_provider_cost'] ?? $costSpec['unit_cost'] ?? $unitPrice), 2);
+        } elseif ($serviceKey === 'ipe_clearance') {
+            $effBatchSub = $requestedIpeSubType !== '' ? $requestedIpeSubType : 'normal';
+            $requestedIpeSubType = $effBatchSub;
+            $ipeResolved = $this->resolveActiveIpeSubtypePrice($effBatchSub, $unitPrice, $expectedWholesale);
+            if ($ipeResolved === null) {
+                Response::error('This IPE clearance category is currently unavailable. No funds were charged.', 503);
+            }
+            $unitPrice = $ipeResolved['selling_price'];
+            $expectedWholesale = $ipeResolved['wholesale_cost'];
         }
         if ($unitPrice <= 0) {
             Response::error('Service pricing is not yet configured. Please contact support.', 422);
@@ -3855,6 +4134,37 @@ class AdditionalServicesController
                 Response::error((string)($check['customer_message'] ?? Security::ERR_SERVICE_UNAVAILABLE), (int)($check['code'] ?? 503));
             }
         } else {
+            if ($opsProviderOverride === null && $serviceKey === 'ipe_clearance') {
+                $batchRouting = \HambakTech\Services\IntelligentRoutingService::evaluateOptionRouting(
+                    $this->db,
+                    $serviceKey,
+                    'additional_services',
+                    ['sub_type' => $requestedIpeSubType !== '' ? $requestedIpeSubType : 'normal'],
+                    (float)$unitPrice,
+                    false,
+                    (string)($route['provider_id'] ?? null),
+                    true
+                );
+                if (empty($batchRouting['ok'])) {
+                    $httpStatus = ($batchRouting['error_code'] ?? '') === 'OPTION_UNSUPPORTED' ? 422 : 503;
+                    Response::error(
+                        (string)($batchRouting['customer_message'] ?? \HambakTech\Services\IntelligentRoutingService::SAFE_MSG_NOT_CHARGED),
+                        $httpStatus
+                    );
+                }
+                if (!empty($batchRouting['selected_provider'])) {
+                    $selPid = (string)$batchRouting['selected_provider'];
+                    if (strtolower($selPid) !== strtolower((string)($route['provider_id'] ?? ''))) {
+                        $switchedRoute = $routerService->resolveRoute($serviceKey, $selPid);
+                        if ($switchedRoute) {
+                            $route = $switchedRoute;
+                        }
+                    }
+                    if (!empty($batchRouting['resolved_wholesale_cost']) && (float)$batchRouting['resolved_wholesale_cost'] > 0) {
+                        $expectedWholesale = (float)$batchRouting['resolved_wholesale_cost'];
+                    }
+                }
+            }
             $check = $routerService->canDispatchExternal($route);
             if (empty($check['allowed'])) {
                 Security::logPrivateError('BatchTrackingRouting', (string)($check['reason'] ?? 'External dispatch rejected'), ['service_key' => $serviceKey]);
@@ -4150,48 +4460,49 @@ class AdditionalServicesController
 
             foreach ($preparedItems as $item) {
                 $itemId = $item['id'];
-                $itemProviderId = $providerId;
-                $itemEndpoint = $endpoint;
-                $itemExpectedWholesale = $expectedWholesale;
-                $itemAdapter = $this->resolveAdapter($itemProviderId);
-                $failoverTrace = [];
-
-                $dispatchFields = array_merge($item['submitted_fields'], ['reference' => $item['payment_reference']]);
-                $providerRes = $itemAdapter->submitAdditionalService(
-                    $serviceKey,
-                    $dispatchFields,
-                    [],
-                    $itemEndpoint
-                );
-
-                $isUncertain = !empty($providerRes['uncertain_outcome']);
-                $isPreFail = !$isUncertain
-                    && empty($providerRes['success'])
-                    && empty($providerRes['pending'])
-                    && empty($providerRes['accepted'])
-                    && (!array_key_exists('pre_acceptance_failure', $providerRes) || !empty($providerRes['pre_acceptance_failure']));
-                if ($isPreFail && $altAllowed) {
-                    $failoverTrace[] = [
-                        'from_provider' => $itemProviderId,
-                        'reason' => (string)($providerRes['diagnostic_message'] ?? $providerRes['message'] ?? 'Pre-acceptance failure'),
-                        'to_provider' => $altPid,
-                    ];
-                    $altAdapter = $this->resolveAdapter($altPid);
-                    $altEndpoint = (string)($altSpec['endpoint'] ?? $itemEndpoint);
-                    $altRes = $altAdapter->submitAdditionalService(
-                        $serviceKey,
-                        array_merge($item['submitted_fields'], ['reference' => $item['payment_reference'] . '_FB1']),
-                        [],
-                        $altEndpoint
-                    );
-                    if (!empty($altRes['success']) || !empty($altRes['pending']) || !empty($altRes['accepted']) || !empty($altRes['uncertain_outcome'])) {
-                        $itemAdapter = $altAdapter;
-                        $itemProviderId = $altPid;
-                        $itemEndpoint = $altEndpoint;
-                        $itemExpectedWholesale = $altWholesale;
-                        $providerRes = $altRes;
+                $batchItemPlan = [
+                    'service_key' => $serviceKey,
+                    'primary_provider' => $providerId,
+                    'customer_price' => (float)$unitPrice,
+                    'eligible_details' => [[
+                        'provider_id' => $providerId,
+                        'endpoint' => $endpoint,
+                        'wholesale_cost' => (float)$expectedWholesale,
+                    ]],
+                ];
+                if ($altAllowed) {
+                    // For IPE clearance batches, only allow TheGreenDome fallback when sub_type is empty or 'normal'
+                    $itemSub = strtolower(trim((string)($item['submitted_fields']['sub_type'] ?? 'normal')));
+                    $altSupportsItem = !($altPid === 'thegreendome' && $serviceKey === 'ipe_clearance' && $itemSub !== '' && $itemSub !== 'normal');
+                    if ($altSupportsItem) {
+                        $batchItemPlan['eligible_details'][] = [
+                            'provider_id' => $altPid,
+                            'endpoint' => (string)($altSpec['endpoint'] ?? $endpoint),
+                            'wholesale_cost' => (float)$altWholesale,
+                        ];
                     }
                 }
+                $execItem = \HambakTech\Services\IntelligentRoutingService::executeWithFailover(
+                    $this->db,
+                    $batchItemPlan,
+                    $item['payment_reference'],
+                    function (string $candPid, array $cand, string $attemptRef) use ($serviceKey, $item, $endpoint): array {
+                        $candEp = (string)($cand['endpoint'] ?? $endpoint);
+                        return $this->resolveAdapter($candPid)->submitAdditionalService(
+                            $serviceKey,
+                            array_merge($item['submitted_fields'], ['reference' => $attemptRef]),
+                            [],
+                            $candEp
+                        );
+                    },
+                    'AdditionalBatch:' . $serviceKey
+                );
+                $itemProviderId = (string)$execItem['provider_id'];
+                $itemEndpoint = (string)($execItem['endpoint'] ?: $endpoint);
+                $itemExpectedWholesale = (float)($execItem['expected_wholesale'] ?: $expectedWholesale);
+                $itemAdapter = $this->resolveAdapter($itemProviderId);
+                $providerRes = (array)$execItem['provider_res'];
+                $failoverTrace = (array)$execItem['failover_trace'];
 
                 $isUncertain = !empty($providerRes['uncertain_outcome']);
                 $provRef = (string)($providerRes['reference'] ?? $item['payment_reference']);

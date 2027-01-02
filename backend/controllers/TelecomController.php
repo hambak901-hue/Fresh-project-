@@ -1567,6 +1567,35 @@ class TelecomController
         // Enforce compulsory Transaction PIN before acquiring order lock or debiting wallet
         $this->verifyTransactionPinOrFail($user, $request, 'telecom_data', 'data');
 
+        // Pre-debit intelligent telecom readiness check (live balance + active status + blocks VTpass sandbox)
+        $telecomRoute = \HambakTech\Services\IntelligentRoutingService::resolveTelecomEligibleChain(
+            $this->db,
+            $this->activeProviderId,
+            'data',
+            (float)$wholesaleCost,
+            (float)$price
+        );
+        if (empty($telecomRoute['ok'])) {
+            \HambakTech\Services\IntelligentRoutingService::recordDecision(
+                $this->db,
+                $telecomRoute,
+                null,
+                'blocked_pre_debit',
+                (string)($telecomRoute['error_code'] ?? 'NO_ELIGIBLE_TELECOM_PROVIDER'),
+                'No live funded telecom provider available before wallet debit.'
+            );
+            \HambakTech\Services\IntelligentRoutingService::notifyAdminRoutingIssue(
+                $this->db,
+                $telecomRoute,
+                'Telecom data routing blocked',
+                (string)($telecomRoute['error_code'] ?? 'NO_ELIGIBLE_TELECOM_PROVIDER')
+            );
+            Response::error(
+                (string)($telecomRoute['customer_message'] ?? \HambakTech\Services\IntelligentRoutingService::SAFE_MSG_NOT_CHARGED),
+                503
+            );
+        }
+
         $lockKey = $this->acquireOrderLock((string)$user['id'], 'data', $idempotencyKey !== '' ? $idempotencyKey : ($phone . '|' . $plan['id']));
 
         // 1. Atomic Wallet Debit + Pending Order Pre-Reservation (commits BEFORE external provider HTTP call)
@@ -6866,14 +6895,48 @@ class TelecomController
         }
         $price = $request->input('price');
         $isActive = $request->input('is_active');
-        if ($price !== null && is_numeric($price) && (float)$price > 0) {
+        $reason = trim((string)$request->input('reason', ''));
+        $allowBelowCost = filter_var($request->input('allow_below_cost', false), FILTER_VALIDATE_BOOLEAN);
+        $wholesale = (float)($row['wholesale_cost'] ?? 0);
+        $targetActive = $isActive !== null ? (filter_var($isActive, FILTER_VALIDATE_BOOLEAN) ? 1 : 0) : (int)$row['is_active'];
+        $belowCostOverride = false;
+
+        if ($price !== null && $price !== '') {
+            if (($admin['role'] ?? '') !== 'superadmin') {
+                Response::forbidden('Restricted action. Only Super Admin can modify cable package pricing.');
+            }
+            if (!is_numeric($price) || !is_finite((float)$price) || (float)$price < 0) {
+                Response::error('Cable package price must be a finite non-negative amount.', 422);
+                return;
+            }
+            $roundedPrice = round((float)$price, 2);
+            if ($targetActive === 1 && $roundedPrice <= 0) {
+                Response::error('Cannot activate or price an active cable package at ₦0.00.', 422);
+                return;
+            }
+            if ($targetActive === 1 && $wholesale > 0 && $roundedPrice < $wholesale) {
+                $loss = round($wholesale - $roundedPrice, 2);
+                if ($this->safeguard()->findActiveException('cable_package', $id, $roundedPrice, $loss) === null) {
+                    if (!$allowBelowCost || mb_strlen($reason) < 5) {
+                        Response::error(
+                            sprintf('Cannot save active selling price ₦%.2f below wholesale cost ₦%.2f (loss ₦%.2f). Approve a subsidy exception or supply Super Admin override with reason.', $roundedPrice, $wholesale, $loss),
+                            409
+                        );
+                        return;
+                    }
+                    $belowCostOverride = true;
+                }
+            }
             $this->db->execute(
                 'UPDATE cable_packages SET price = :p, pricing_mode = "fixed", fixed_price = :fp, admin_price_locked = 1, updated_at = NOW() WHERE id = :id',
-                ['p' => round((float)$price, 2), 'fp' => round((float)$price, 2), 'id' => $id]
+                ['p' => $roundedPrice, 'fp' => $roundedPrice, 'id' => $id]
             );
+        } elseif ($targetActive === 1 && (float)($row['price'] ?? 0) <= 0) {
+            Response::error('Cannot activate a cable package with unconfigured/zero selling price.', 422);
+            return;
         }
         if ($isActive !== null) {
-            $this->db->execute('UPDATE cable_packages SET is_active = :act, updated_at = NOW() WHERE id = :id', ['act' => $isActive ? 1 : 0, 'id' => $id]);
+            $this->db->execute('UPDATE cable_packages SET is_active = :act, updated_at = NOW() WHERE id = :id', ['act' => $targetActive, 'id' => $id]);
         }
         $updated = $this->db->fetchOne('SELECT * FROM cable_packages WHERE id = :id', ['id' => $id]);
         $diff = AdminAuditService::buildDiff($row, $updated ?: [], ['price', 'pricing_mode', 'fixed_price', 'admin_price_locked', 'is_active']);
@@ -6883,7 +6946,7 @@ class TelecomController
             'ADMIN_CABLE_PACKAGE_UPDATED',
             'cable_package',
             $id,
-            ['previous_value' => $diff['previous_value'], 'new_value' => $diff['new_value'], 'changed_fields' => $diff['changed_fields']],
+            ['previous_value' => $diff['previous_value'], 'new_value' => $diff['new_value'], 'changed_fields' => $diff['changed_fields'], 'reason' => $reason !== '' ? $reason : null, 'below_cost_override' => $belowCostOverride],
             'success',
             $request
         );
@@ -6892,16 +6955,31 @@ class TelecomController
 
     public function adminBulkCablePricing(Request $request): void
     {
-        $admin = Auth::requirePermission($request, 'services');
+        $admin = Auth::requireSuperAdmin($request);
         $this->ensureDataSchema();
-        $markup = (float)$request->input('markup_percent', 2.0);
+        $rawMarkup = $request->input('markup_percent', 2.0);
+        if (!is_numeric($rawMarkup) || !is_finite((float)$rawMarkup) || (float)$rawMarkup < -50.0 || (float)$rawMarkup > 500.0) {
+            Response::error('Markup percentage must be between -50% and 500%.', 422);
+            return;
+        }
+        $markup = round((float)$rawMarkup, 2);
+        $reason = trim((string)$request->input('reason', ''));
+        $allowBelowCost = filter_var($request->input('allow_below_cost', false), FILTER_VALIDATE_BOOLEAN);
+        if ($markup < 0 && (!$allowBelowCost || mb_strlen($reason) < 5)) {
+            Response::error('Negative cable markup requires explicit Super Admin confirmation and a reason (minimum 5 characters).', 422);
+            return;
+        }
         $rows = $this->db->fetchAll('SELECT id, wholesale_cost, admin_price_locked FROM cable_packages');
         $count = 0;
         foreach ($rows as $r) {
             if (!empty($r['admin_price_locked'])) {
                 continue;
             }
-            $newPrice = round((float)$r['wholesale_cost'] * (1 + ($markup / 100)), 2);
+            $wc = (float)$r['wholesale_cost'];
+            if ($wc <= 0) {
+                continue;
+            }
+            $newPrice = round($wc * (1 + ($markup / 100)), 2);
             $this->db->execute('UPDATE cable_packages SET price = :p, pricing_mode = "markup_percent", markup_percent = :mp, updated_at = NOW() WHERE id = :id', [
                 'p' => $newPrice, 'mp' => $markup, 'id' => $r['id']
             ]);
@@ -6913,7 +6991,7 @@ class TelecomController
             'ADMIN_CABLE_PACKAGES_BULK_PRICING',
             'cable_packages',
             'all',
-            ['markup_percent' => $markup, 'updated_count' => $count],
+            ['markup_percent' => $markup, 'updated_count' => $count, 'reason' => $reason !== '' ? $reason : null, 'below_cost_override' => $markup < 0],
             'success',
             $request
         );
@@ -6966,7 +7044,15 @@ class TelecomController
         }
         $minAmt = $request->input('minimum_amount');
         $isActive = $request->input('is_active');
-        if ($minAmt !== null && is_numeric($minAmt) && (float)$minAmt >= 100) {
+        $reason = trim((string)$request->input('reason', ''));
+        if ($minAmt !== null && $minAmt !== '') {
+            if (($admin['role'] ?? '') !== 'superadmin') {
+                Response::forbidden('Restricted action. Only Super Admin can modify electricity DISCO pricing/minimums.');
+            }
+            if (!is_numeric($minAmt) || !is_finite((float)$minAmt) || (float)$minAmt < 100) {
+                Response::error('Minimum amount must be at least ₦100.00.', 422);
+                return;
+            }
             $this->db->execute('UPDATE electricity_discos SET minimum_amount = :m, updated_at = NOW() WHERE id = :id', ['m' => round((float)$minAmt, 2), 'id' => $id]);
         }
         if ($isActive !== null) {
@@ -6980,7 +7066,7 @@ class TelecomController
             'ADMIN_ELECTRICITY_DISCO_UPDATED',
             'electricity_disco',
             $id,
-            ['previous_value' => $diff['previous_value'], 'new_value' => $diff['new_value'], 'changed_fields' => $diff['changed_fields']],
+            ['previous_value' => $diff['previous_value'], 'new_value' => $diff['new_value'], 'changed_fields' => $diff['changed_fields'], 'reason' => $reason !== '' ? $reason : null],
             'success',
             $request
         );
@@ -7035,14 +7121,44 @@ class TelecomController
         }
         $price = $request->input('price');
         $isActive = $request->input('is_active');
-        if ($price !== null && is_numeric($price) && (float)$price > 0) {
+        $reason = trim((string)$request->input('reason', ''));
+        $allowBelowCost = filter_var($request->input('allow_below_cost', false), FILTER_VALIDATE_BOOLEAN);
+        $wholesale = (float)($row['wholesale_cost'] ?? 0);
+        $targetActive = $isActive !== null ? (filter_var($isActive, FILTER_VALIDATE_BOOLEAN) ? 1 : 0) : (int)$row['is_active'];
+        $belowCostOverride = false;
+
+        if ($price !== null && $price !== '') {
+            if (($admin['role'] ?? '') !== 'superadmin') {
+                Response::forbidden('Restricted action. Only Super Admin can modify exam package pricing.');
+            }
+            if (!is_numeric($price) || !is_finite((float)$price) || (float)$price <= 0) {
+                Response::error('Exam package price must be a finite amount greater than ₦0.00.', 422);
+                return;
+            }
+            $roundedPrice = round((float)$price, 2);
+            if ($targetActive === 1 && $wholesale > 0 && $roundedPrice < $wholesale) {
+                $loss = round($wholesale - $roundedPrice, 2);
+                if ($this->safeguard()->findActiveException('exam_package', $id, $roundedPrice, $loss) === null) {
+                    if (!$allowBelowCost || mb_strlen($reason) < 5) {
+                        Response::error(
+                            sprintf('Cannot save active exam price ₦%.2f below wholesale cost ₦%.2f (loss ₦%.2f). Approve a subsidy exception or provide Super Admin override with reason.', $roundedPrice, $wholesale, $loss),
+                            409
+                        );
+                        return;
+                    }
+                    $belowCostOverride = true;
+                }
+            }
             $this->db->execute(
                 'UPDATE exam_packages SET price = :p, pricing_mode = "fixed", fixed_price = :fp, admin_price_locked = 1, updated_at = NOW() WHERE id = :id',
-                ['p' => round((float)$price, 2), 'fp' => round((float)$price, 2), 'id' => $id]
+                ['p' => $roundedPrice, 'fp' => $roundedPrice, 'id' => $id]
             );
+        } elseif ($targetActive === 1 && (float)($row['price'] ?? 0) <= 0) {
+            Response::error('Cannot activate an exam package without a configured selling price.', 422);
+            return;
         }
         if ($isActive !== null) {
-            $this->db->execute('UPDATE exam_packages SET is_active = :act, updated_at = NOW() WHERE id = :id', ['act' => $isActive ? 1 : 0, 'id' => $id]);
+            $this->db->execute('UPDATE exam_packages SET is_active = :act, updated_at = NOW() WHERE id = :id', ['act' => $targetActive, 'id' => $id]);
         }
         $updated = $this->db->fetchOne('SELECT * FROM exam_packages WHERE id = :id', ['id' => $id]);
         $diff = AdminAuditService::buildDiff($row, $updated ?: [], ['price', 'pricing_mode', 'fixed_price', 'admin_price_locked', 'is_active']);
@@ -7052,7 +7168,7 @@ class TelecomController
             'ADMIN_EXAM_PACKAGE_UPDATED',
             'exam_package',
             $id,
-            ['previous_value' => $diff['previous_value'], 'new_value' => $diff['new_value'], 'changed_fields' => $diff['changed_fields']],
+            ['previous_value' => $diff['previous_value'], 'new_value' => $diff['new_value'], 'changed_fields' => $diff['changed_fields'], 'reason' => $reason !== '' ? $reason : null, 'below_cost_override' => $belowCostOverride],
             'success',
             $request
         );
@@ -7069,6 +7185,36 @@ class TelecomController
     {
         $admin = Auth::requirePermission($request, 'services');
         $prevConfig = self::readBulkSmsSettings($this->db);
+        $reason = trim((string)$request->input('reason', ''));
+        $allowBelowCost = filter_var($request->input('allow_below_cost', false), FILTER_VALIDATE_BOOLEAN);
+
+        $priceChangeRequested = $request->input('unit_price') !== null || $request->input('wholesale_unit_price') !== null;
+        if ($priceChangeRequested && ($admin['role'] ?? '') !== 'superadmin') {
+            Response::forbidden('Restricted action. Only Super Admin can modify Bulk SMS pricing.');
+        }
+
+        $nextUnit = $request->input('unit_price') !== null ? $request->input('unit_price') : ($prevConfig['unit_price'] ?? 0);
+        $nextWholesale = $request->input('wholesale_unit_price') !== null ? $request->input('wholesale_unit_price') : ($prevConfig['wholesale_unit_price'] ?? 0);
+        $nextEnabled = $request->input('enabled') !== null ? filter_var($request->input('enabled'), FILTER_VALIDATE_BOOLEAN) : !empty($prevConfig['enabled']);
+
+        if ($priceChangeRequested) {
+            if (!is_numeric($nextUnit) || !is_finite((float)$nextUnit) || (float)$nextUnit < 0 || !is_numeric($nextWholesale) || !is_finite((float)$nextWholesale) || (float)$nextWholesale < 0) {
+                Response::error('Bulk SMS unit price and wholesale cost must be finite non-negative numbers.', 422);
+                return;
+            }
+        }
+        $belowCostOverride = false;
+        if ($nextEnabled && (float)$nextWholesale > 0 && (float)$nextUnit < (float)$nextWholesale) {
+            if (!$allowBelowCost || mb_strlen($reason) < 5) {
+                Response::error(
+                    sprintf('Cannot set Bulk SMS selling price ₦%.2f below wholesale cost ₦%.2f without Super Admin override and reason.', (float)$nextUnit, (float)$nextWholesale),
+                    409
+                );
+                return;
+            }
+            $belowCostOverride = true;
+        }
+
         $map = [
             'enabled' => ['key' => 'bulksms_enabled', 'desc' => 'Bulk SMS enabled flag'],
             'unit_price' => ['key' => 'bulksms_unit_price', 'desc' => 'Bulk SMS customer selling price per unit'],
@@ -7097,7 +7243,7 @@ class TelecomController
             'ADMIN_BULKSMS_CONFIG_UPDATED',
             'telecom_bulksms_config',
             'bulksms',
-            ['previous_value' => $diff['previous_value'], 'new_value' => $diff['new_value'], 'changed_fields' => $diff['changed_fields']],
+            ['previous_value' => $diff['previous_value'], 'new_value' => $diff['new_value'], 'changed_fields' => $diff['changed_fields'], 'reason' => $reason !== '' ? $reason : null, 'below_cost_override' => $belowCostOverride],
             'success',
             $request
         );

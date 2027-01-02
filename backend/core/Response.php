@@ -162,8 +162,27 @@ class Response
                 $message,
                 $status >= 500 ? Security::ERR_GENERIC : Security::ERR_PROVIDER_UNAVAILABLE
             );
-            if ($sanitized !== trim($message)) {
+            $wasSanitized = ($sanitized !== trim($message));
+            if ($wasSanitized) {
                 error_log("[Response::error sanitized status={$status} code=" . ($code ?? 'NONE') . "]: {$message}");
+            }
+            if ($wasSanitized || $status >= 500) {
+                try {
+                    $refHint = null;
+                    if (is_array($errors)) {
+                        $refHint = $errors['request_number'] ?? $errors['reference'] ?? $errors['refund_reference'] ?? null;
+                    }
+                    \HambakTech\Services\DiagnosticErrorService::record([
+                        'reference' => is_string($refHint) ? $refHint : null,
+                        'http_status' => $status,
+                        'error_code' => $code,
+                        'request_outcome' => 'failed',
+                        'customer_message' => $sanitized,
+                        'original_error' => $message,
+                        'redacted_provider_response' => is_array($errors) ? $errors : null,
+                    ]);
+                } catch (\Throwable) {
+                }
             }
             $safeMessage = $sanitized;
         }

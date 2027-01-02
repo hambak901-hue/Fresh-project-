@@ -1606,19 +1606,36 @@ class AcademyController
      */
     public function saveCourse(Request $request, array $params = []): void
     {
-        Auth::requireAnyPermission($request, ['services', 'academy']);
+        $actor = Auth::requireAnyPermission($request, ['services', 'academy']);
         $body = $request->getBody();
         $id = $params['id'] ?? (string)($body['id'] ?? '');
         if ($id === '') {
             $id = 'htda_' . strtolower(bin2hex(random_bytes(4)));
         }
 
+        $existing = $this->db->fetchOne('SELECT * FROM academy_courses WHERE id = :id', ['id' => $id]);
+
         $priceVal = null;
-        if (array_key_exists('price', $body) && $body['price'] !== '' && $body['price'] !== null) {
-            $priceVal = (float)$body['price'];
+        $priceProvided = array_key_exists('price', $body);
+        if ($priceProvided && $body['price'] !== '' && $body['price'] !== null) {
+            if (!is_numeric($body['price'])) {
+                Response::error('Course price must be a valid numeric amount or left empty (unconfigured).', 422);
+            }
+            $parsedPrice = round((float)$body['price'], 2);
+            if (!is_finite($parsedPrice) || $parsedPrice < 0) {
+                Response::error('Course price must be ₦0.00 or greater.', 422);
+            }
+            $priceVal = $parsedPrice;
         }
 
-        $existing = $this->db->fetchOne('SELECT * FROM academy_courses WHERE id = :id', ['id' => $id]);
+        // Price changes or creating a priced course require Super Admin
+        $existingPriceNorm = ($existing && $existing['price'] !== null) ? round((float)$existing['price'], 2) : null;
+        $priceChanged = $priceProvided && ($priceVal !== $existingPriceNorm);
+        if ($priceChanged && ($actor['role'] ?? '') !== 'superadmin') {
+            Response::forbidden('Restricted action. Only Super Admin can modify Academy course pricing.');
+        }
+
+        $reason = trim((string)($body['reason'] ?? ''));
 
         $deliveryModes = array_key_exists('delivery_modes', $body)
             ? (trim((string)$body['delivery_modes']) ?: 'physical,online,hybrid')
@@ -1670,7 +1687,7 @@ class AcademyController
                     'level' => trim((string)($body['level'] ?? $existing['level'])),
                     'duration' => trim((string)($body['duration'] ?? $existing['duration'])),
                     'modules_count' => (int)($body['modules_count'] ?? $existing['modules_count']),
-                    'price' => array_key_exists('price', $body) ? $priceVal : $existing['price'],
+                    'price' => $priceProvided ? $priceVal : $existing['price'],
                     'description' => (string)($body['description'] ?? $existing['description']),
                     'curriculum_outline' => array_key_exists('curriculum_outline', $body) ? ($body['curriculum_outline'] ?: null) : $existing['curriculum_outline'],
                     'delivery_modes' => $deliveryModes,
@@ -1722,12 +1739,27 @@ class AcademyController
                     'admission_start_date' => !empty($body['admission_start_date']) ? (string)$body['admission_start_date'] : null,
                     'admission_end_date' => !empty($body['admission_end_date']) ? (string)$body['admission_end_date'] : null,
                     'display_order' => (int)($body['display_order'] ?? 13),
-                    'status' => (string)($body['status'] ?? 'enrolling'),
+                    'status' => (string)($body['status'] ?? 'draft'),
                 ]
             );
         }
 
         $row = $this->db->fetchOne('SELECT * FROM academy_courses WHERE id = :id', ['id' => $id]);
+        \HambakTech\Services\AdminAuditService::record(
+            $this->db,
+            $actor,
+            'ADMIN_ACADEMY_COURSE_SAVED',
+            'academy_course',
+            $id,
+            [
+                'previous_value' => $existing ? ['title' => $existing['title'], 'price' => $existing['price'], 'status' => $existing['status'], 'is_available' => $existing['is_available'] ?? null] : null,
+                'new_value' => $row ? ['title' => $row['title'], 'price' => $row['price'], 'status' => $row['status'], 'is_available' => $row['is_available'] ?? null] : null,
+                'price_changed' => $priceChanged,
+                'reason' => $reason !== '' ? $reason : null,
+            ],
+            'success',
+            $request
+        );
         Response::success(['course' => AcademyService::normalizeCourse($row)], 'Academy course saved.');
     }
 
@@ -1736,8 +1768,9 @@ class AcademyController
      */
     public function deleteCourse(Request $request, array $params): void
     {
-        Auth::requireAnyPermission($request, ['services', 'academy']);
+        $actor = Auth::requireSuperAdmin($request);
         $id = $params['id'] ?? '';
+        $existing = $this->db->fetchOne('SELECT id, title, price, status FROM academy_courses WHERE id = :id LIMIT 1', ['id' => $id]);
         $inUse = $this->db->fetchOne(
             'SELECT id FROM academy_applications WHERE course_id = :id AND deleted_at IS NULL LIMIT 1',
             ['id' => $id]
@@ -1746,6 +1779,16 @@ class AcademyController
             Response::error('Cannot delete a course that has existing applications. Pause availability instead.', 409);
         }
         $this->db->execute('DELETE FROM academy_courses WHERE id = :id', ['id' => $id]);
+        \HambakTech\Services\AdminAuditService::record(
+            $this->db,
+            $actor,
+            'ADMIN_ACADEMY_COURSE_DELETED',
+            'academy_course',
+            (string)$id,
+            ['previous_value' => $existing ?: null],
+            'success',
+            $request
+        );
         Response::success(null, 'Academy course deleted.');
     }
 

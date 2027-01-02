@@ -70,6 +70,7 @@ use HambakTech\Controllers\NodeQueueController;
 use HambakTech\Controllers\GlobalServiceActivityController;
 use HambakTech\Controllers\CeoActionRegisterController;
 use HambakTech\Controllers\ServiceVisibilityController;
+use HambakTech\Controllers\DiagnosticsController;
 
 $request = new Request();
 RateLimitMiddleware::handle($request);
@@ -504,6 +505,8 @@ $router->post('/api/admin/provider-price-audit/refresh', [HambakManualController
 $router->put('/api/admin/provider-price-audit/options/:id', [HambakManualController::class, 'updateProviderOptionPrice']);
 $router->get('/api/admin/routing/intelligence', [HambakManualController::class, 'routingIntelligence']);
 $router->post('/api/admin/routing/intelligence/refresh', [HambakManualController::class, 'refreshRoutingIntelligence']);
+$router->get('/api/admin/diagnostics/errors', [DiagnosticsController::class, 'errors']);
+$router->get('/api/admin/diagnostics/summary', [DiagnosticsController::class, 'summary']);
 $router->get('/api/admin/manual-fulfilment/orders', [HambakManualController::class, 'orders']);
 $router->get('/api/admin/manual-fulfilment/orders/:domain/:id', [HambakManualController::class, 'orderDetail']);
 $router->post('/api/admin/manual-fulfilment/orders/:domain/:id/claim', [HambakManualController::class, 'claimOrder']);

@@ -720,7 +720,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
             ? 'BVN Verification'
             : 'NIN Verification',
         category: activeCategory === 'bvn_verify' ? 'bvn_verification' : 'nin_verification',
-        price: isAdminOps ? 0 : activeServiceKey === 'bvn_retrieval' ? 1500 : activeCategory === 'bvn_verify' ? 250 : 150,
+        price: 0,
         required_fields:
           activeServiceKey.startsWith('phone_') || activeServiceKey === 'bvn_retrieval'
             ? ['phone', 'slip_type']
@@ -775,7 +775,7 @@ export const NinServicesPage: React.FC<NinServicesPageProps> = ({
     }
     const servicePrice = Number((currentService as any).price ?? (currentService as any).selling_price ?? 0);
     if (bvnSearchMode === 'bvn_retrieval') {
-      return servicePrice > 0 ? servicePrice : 1200;
+      return servicePrice > 0 ? servicePrice : 0;
     }
     const slipPrice =
       slip?.price !== null && slip?.price !== undefined && Number(slip.price) > 0

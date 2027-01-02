@@ -28,6 +28,7 @@ import {
 import { api } from '../../lib/api';
 import { useAuth } from '../../context/AuthContext';
 import { GlobalServiceActivityTab } from './GlobalServiceActivityTab';
+import { TechnicalDiagnosticsTab } from './TechnicalDiagnosticsTab';
 
 type ReportKey =
   | 'customer'
@@ -42,7 +43,8 @@ type ReportKey =
   | 'kyc'
   | 'staff'
   | 'referral_growth'
-  | 'global_activity';
+  | 'global_activity'
+  | 'technical_diagnostics';
 
 export const ReportsManagement: React.FC = () => {
   const { user } = useAuth();
@@ -201,7 +203,10 @@ export const ReportsManagement: React.FC = () => {
       icon: TrendingUp,
       items: [
         ...(isSuperAdmin
-          ? [{ key: 'global_activity' as ReportKey, label: 'Global Service Activity', icon: Layers }]
+          ? [
+              { key: 'global_activity' as ReportKey, label: 'Global Service Activity', icon: Layers },
+              { key: 'technical_diagnostics' as ReportKey, label: 'Technical Diagnostics', icon: AlertCircle },
+            ]
           : []),
         { key: 'profit' as ReportKey, label: '9. Profit Report', icon: TrendingUp },
       ],
@@ -429,6 +434,8 @@ export const ReportsManagement: React.FC = () => {
         <div className="flex-1 min-w-0 w-full">
           {activeReport === 'global_activity' && isSuperAdmin ? (
             <GlobalServiceActivityTab />
+          ) : activeReport === 'technical_diagnostics' && isSuperAdmin ? (
+            <TechnicalDiagnosticsTab />
           ) : loading ? (
             <div className="py-20 text-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl text-slate-600 dark:text-slate-400 space-y-2">
               <RefreshCw className="w-6 h-6 animate-spin mx-auto text-indigo-700 dark:text-indigo-400" />

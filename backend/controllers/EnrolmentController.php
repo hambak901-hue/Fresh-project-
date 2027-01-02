@@ -1473,80 +1473,81 @@ class EnrolmentController
             ], 'NIN Enrolment order recorded and awaiting upstream dispatch.');
             return;
         }
-        $adapter = $this->resolveAdapter($providerId);
-        $providerRes = $adapter->submitEnrolment(
-            $endpoint,
+        $enrolDecision = \HambakTech\Services\IntelligentRoutingService::evaluateOptionRouting(
+            $this->db,
+            (string)$serviceKey,
+            'nin_enrolment',
             $submittedFields,
-            $attachedFiles,
+            (float)$customerPrice,
+            false,
+            strtolower($providerId),
+            true
+        );
+        $dispatchPlan = !empty($enrolDecision['ok']) && !empty($enrolDecision['eligible_details'])
+            ? $enrolDecision
+            : [
+                'service_key' => (string)$serviceKey,
+                'primary_provider' => strtolower($providerId),
+                'customer_price' => (float)$customerPrice,
+                'resolved_wholesale_cost' => (float)$expectedWholesale,
+                'eligible_details' => [[
+                    'provider_id' => strtolower($providerId),
+                    'endpoint' => $endpoint,
+                    'wholesale_cost' => (float)$expectedWholesale,
+                ]],
+            ];
+
+        $execRes = \HambakTech\Services\IntelligentRoutingService::executeWithFailover(
+            $this->db,
+            $dispatchPlan,
             $paymentRef,
-            $serviceKey,
-            $formSchema,
-            $requiredDocsSchema
+            function (string $candPid, array $cand, string $attemptRef) use ($endpoint, $submittedFields, $attachedFiles, $serviceKey, $formSchema, $requiredDocsSchema, $pricingSafeguard, $displayServiceName, $orderMeta, $customerPrice, $user, $expectedWholesale): array {
+                $candEp = trim((string)($cand['endpoint'] ?? '')) ?: $endpoint;
+                $candWc = (float)($cand['wholesale_cost'] ?? $expectedWholesale);
+                if ($candWc > 0) {
+                    $sg = $pricingSafeguard->evaluate([
+                        'service_domain' => 'service_catalogue',
+                        'service_key' => (string)$serviceKey,
+                        'service_name' => (string)($displayServiceName ?? $serviceKey),
+                        'provider_id' => $candPid,
+                        'fulfilment_mode' => (string)($orderMeta['fulfilment_mode'] ?? 'provider_async'),
+                        'is_active' => true,
+                        'customer_price' => (float)$customerPrice,
+                        'provider_cost' => $candWc,
+                        'internal_fulfilment_cost' => 0.0,
+                        'user_id' => (string)$user['id'],
+                        'include_referral_commission' => true,
+                    ]);
+                    if (empty($sg['allowed'])) {
+                        return [
+                            'success' => false,
+                            'pending' => false,
+                            'accepted' => false,
+                            'pre_acceptance_failure' => true,
+                            'code' => 422,
+                            'message' => 'Pricing safeguard blocked fallback candidate.',
+                        ];
+                    }
+                }
+                return $this->resolveAdapter($candPid)->submitEnrolment(
+                    $candEp,
+                    $submittedFields,
+                    $attachedFiles,
+                    $attemptRef,
+                    $serviceKey,
+                    $formSchema,
+                    $requiredDocsSchema
+                );
+            },
+            'EnrolmentSubmit:' . $serviceKey
         );
 
-        $failoverTrace = [];
-        $isPreAcceptanceFail = empty($providerRes['success'])
-            && empty($providerRes['pending'])
-            && empty($providerRes['accepted']);
-        if ($isPreAcceptanceFail && in_array(strtolower($providerId), ['thegreendome', '2sureverify'], true)) {
-            $altPid = strtolower($providerId) === 'thegreendome' ? '2sureverify' : 'thegreendome';
-            if ($altPid !== 'thegreendome' || FulfilmentRouterService::isSupportedByTheGreenDome($serviceKey, 'nin_enrolment')) {
-                try {
-                    $altProvRow = $this->db->fetchOne('SELECT * FROM providers WHERE id = :id LIMIT 1', ['id' => $altPid]);
-                    if ($altProvRow && !empty($altProvRow['is_active']) && $routerService->hasProviderCredentials($altPid, $altProvRow)) {
-                        $altMap = $this->db->fetchOne(
-                            'SELECT provider_endpoint, wholesale_cost FROM provider_service_mappings WHERE LOWER(provider_id) = :pid AND service_key = :sk AND is_active = 1 LIMIT 1',
-                            ['pid' => $altPid, 'sk' => $serviceKey]
-                        );
-                        if ($altMap) {
-                            $altWholesale = is_numeric($altMap['wholesale_cost'] ?? null) && (float)$altMap['wholesale_cost'] > 0
-                                ? (float)$altMap['wholesale_cost']
-                                : $expectedWholesale;
-                            $altSg = $pricingSafeguard->evaluate([
-                                'service_domain' => 'service_catalogue',
-                                'service_key' => (string)$serviceKey,
-                                'service_name' => (string)($displayServiceName ?? $serviceKey),
-                                'provider_id' => $altPid,
-                                'fulfilment_mode' => (string)($orderMeta['fulfilment_mode'] ?? 'provider_async'),
-                                'is_active' => true,
-                                'customer_price' => (float)$customerPrice,
-                                'provider_cost' => $altWholesale,
-                                'internal_fulfilment_cost' => 0.0,
-                                'user_id' => (string)$user['id'],
-                                'include_referral_commission' => true,
-                            ]);
-                            if (!empty($altSg['allowed'])) {
-                                $failoverTrace[] = [
-                                    'from_provider' => $providerId,
-                                    'to_provider' => $altPid,
-                                    'reason' => (string)($providerRes['message'] ?? 'Pre-acceptance failure'),
-                                ];
-                                $altAdapter = $this->resolveAdapter($altPid);
-                                $altEndpoint = trim((string)($altMap['provider_endpoint'] ?? $endpoint)) ?: $endpoint;
-                                $altRes = $altAdapter->submitEnrolment(
-                                    $altEndpoint,
-                                    $submittedFields,
-                                    $attachedFiles,
-                                    $paymentRef . '_FB1',
-                                    $serviceKey,
-                                    $formSchema,
-                                    $requiredDocsSchema
-                                );
-                                if (!empty($altRes['success']) || !empty($altRes['pending']) || !empty($altRes['accepted'])) {
-                                    $adapter = $altAdapter;
-                                    $providerId = $altPid;
-                                    $endpoint = $altEndpoint;
-                                    $expectedWholesale = $altWholesale;
-                                    $providerRes = $altRes;
-                                }
-                            }
-                        }
-                    }
-                } catch (Throwable $fbEx) {
-                    Security::logPrivateError('EnrolmentFailover', $fbEx, ['order_id' => $orderId, 'from' => $providerId]);
-                }
-            }
-        }
+        $providerId = (string)$execRes['provider_id'];
+        $endpoint = (string)($execRes['endpoint'] ?: $endpoint);
+        $expectedWholesale = (float)($execRes['expected_wholesale'] ?: $expectedWholesale);
+        $providerRes = (array)$execRes['provider_res'];
+        $failoverTrace = (array)$execRes['failover_trace'];
+        $adapter = $this->resolveAdapter($providerId);
 
         $routerService->releaseDispatchLock(
             'enrolment_orders',

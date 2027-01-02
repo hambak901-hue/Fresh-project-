@@ -29,8 +29,8 @@ class IntelligentRoutingService
     public const SAFE_MSG_NOT_CHARGED = 'We are unable to process this request at the moment. Your wallet has not been charged.';
     public const SAFE_MSG_UNKNOWN_PENDING = 'Your request is being checked. Please do not submit it again.';
 
-    /** Providers that expose an actual server-side wallet balance API. */
-    private const PROVIDERS_WITH_BALANCE_API = ['veripine', 'ulamadata'];
+    /** Providers that expose a verified live server-side wallet balance API. */
+    private const PROVIDERS_WITH_BALANCE_API = ['2sureverify', 'thegreendome', 'veripine', 'ulamadata', 'vtpass'];
 
     /** Strictly non-PDF identity providers (never eligible when customer requests PDF slip). */
     private const NON_PDF_PROVIDERS = ['thegreendome', 'veripine'];
@@ -224,13 +224,19 @@ class IntelligentRoutingService
                 }
             }
             if ($pid === 'thegreendome' && in_array($reqOpt['group'], ['bank', 'enrollment_bank', 'age_range', 'modification_type', 'method', 'sub_type'], true)) {
-                return [
-                    'supported' => false,
-                    'reason' => "Option {$reqOpt['group']}={$reqOpt['key']} is not documented on TheGreenDome.",
-                    'endpoint' => null,
-                    'provider_service_id' => null,
-                    'option_row' => null,
-                ];
+                // Explicit IPE Clearance rule: TheGreenDome /ipe/ handles normal IPE only — NEVER block, nc_or_hit, or modification!
+                $isTgdNormalIpe = in_array($sk, ['ipe_clearance', 'ipe'], true)
+                    && $reqOpt['group'] === 'sub_type'
+                    && strtolower((string)$reqOpt['key']) === 'normal';
+                if (!$isTgdNormalIpe) {
+                    return [
+                        'supported' => false,
+                        'reason' => "Option {$reqOpt['group']}={$reqOpt['key']} is not documented on TheGreenDome.",
+                        'endpoint' => null,
+                        'provider_service_id' => null,
+                        'option_row' => null,
+                    ];
+                }
             }
         }
 
@@ -440,17 +446,24 @@ class IntelligentRoutingService
                     $res['health_status'] = 'credentials_error';
                     $res['last_error'] = '2SureVerify API credentials not configured.';
                 } else {
-                    $ping = $ad->ping();
-                    $code = (int)($ping['http_code'] ?? $ping['code'] ?? 0);
-                    $online = in_array((string)($ping['status'] ?? ''), ['operational', 'online', 'healthy'], true);
+                    $balRes = $ad->checkBalance();
+                    $code = (int)($balRes['http_code'] ?? 0);
+                    $bal = isset($balRes['balance']) && is_numeric($balRes['balance']) ? (float)$balRes['balance'] : null;
+                    $online = !empty($balRes['success']) || ($code > 0 && $code < 500 && $code !== 401 && $code !== 403);
                     $res['is_online'] = $online;
                     $res['http_status'] = $code ?: null;
-                    $res['latency_ms'] = isset($ping['latency_ms']) ? (int)$ping['latency_ms'] : null;
-                    // 2SureVerify exposes NO live wallet balance API — NEVER invent sufficient funds!
-                    $res['balance_endpoint_supported'] = false;
-                    $res['balance_status'] = 'unknown';
-                    $res['health_status'] = self::classifyHealthFromPing($ping, $online);
-                    $res['last_error'] = $online ? null : substr((string)($ping['message'] ?? 'Probe failed'), 0, 300);
+                    $res['latency_ms'] = isset($balRes['latency_ms']) ? (int)$balRes['latency_ms'] : null;
+                    $res['balance_endpoint_supported'] = true;
+                    $res['wallet_balance'] = $bal;
+                    if ($bal !== null) {
+                        $minNeeded = $requiredCost > 0 ? $requiredCost : 85.0;
+                        $res['balance_status'] = ($bal > 0 && $bal >= $minNeeded) ? 'sufficient' : 'insufficient';
+                        $res['health_status'] = $res['balance_status'] === 'insufficient' ? 'insufficient_balance' : 'operational';
+                    } else {
+                        $res['balance_status'] = 'unknown';
+                        $res['health_status'] = self::classifyHealthFromPing($balRes, $online);
+                        $res['last_error'] = $online ? null : substr((string)($balRes['message'] ?? 'Balance probe failed'), 0, 300);
+                    }
                 }
             } elseif ($pid === 'thegreendome') {
                 $ad = new TheGreenDomeAdapter();
@@ -462,14 +475,21 @@ class IntelligentRoutingService
                     $ping = $ad->ping();
                     $code = (int)($ping['http_code'] ?? $ping['code'] ?? 0);
                     $online = in_array((string)($ping['status'] ?? ''), ['operational', 'online', 'healthy'], true);
+                    $bal = isset($ping['balance']) && is_numeric($ping['balance']) ? (float)$ping['balance'] : null;
                     $res['is_online'] = $online;
                     $res['http_status'] = $code ?: null;
                     $res['latency_ms'] = isset($ping['latency_ms']) ? (int)$ping['latency_ms'] : null;
-                    // TheGreenDome exposes NO live wallet balance API — NEVER invent sufficient funds!
-                    $res['balance_endpoint_supported'] = false;
-                    $res['balance_status'] = 'unknown';
-                    $res['health_status'] = self::classifyHealthFromPing($ping, $online);
-                    $res['last_error'] = $online ? null : substr((string)($ping['message'] ?? 'Probe failed'), 0, 300);
+                    $res['balance_endpoint_supported'] = $bal !== null;
+                    $res['wallet_balance'] = $bal;
+                    if ($online && $bal !== null) {
+                        $minNeeded = $requiredCost > 0 ? $requiredCost : 55.0;
+                        $res['balance_status'] = ($bal > 0 && $bal >= $minNeeded) ? 'sufficient' : 'insufficient';
+                        $res['health_status'] = $res['balance_status'] === 'insufficient' ? 'insufficient_balance' : 'operational';
+                    } else {
+                        $res['balance_status'] = 'unknown';
+                        $res['health_status'] = self::classifyHealthFromPing($ping, $online);
+                        $res['last_error'] = $online ? null : substr((string)($ping['message'] ?? 'Probe failed'), 0, 300);
+                    }
                 }
             } elseif ($pid === 'veripine') {
                 $ad = new VeripineAdapter();
@@ -525,16 +545,25 @@ class IntelligentRoutingService
                     $res['health_status'] = 'credentials_error';
                     $res['last_error'] = 'VTpass API credentials not configured.';
                 } else {
-                    $ping = $ad->ping();
-                    $online = ($ping['status'] ?? '') === 'operational';
-                    $bal = isset($ping['balance']) && is_numeric($ping['balance']) ? (float)$ping['balance'] : null;
+                    $balRes = $ad->checkBalance();
+                    $env = strtolower(trim((string)($balRes['env'] ?? 'live')));
+                    $online = !empty($balRes['success']) || (($balRes['status'] ?? '') === 'operational');
+                    $bal = isset($balRes['balance']) && is_numeric($balRes['balance']) ? (float)$balRes['balance'] : null;
                     $res['is_online'] = $online;
                     $res['wallet_balance'] = $bal;
                     $res['balance_endpoint_supported'] = $bal !== null;
-                    $res['balance_status'] = $bal !== null ? ($bal >= $requiredCost ? 'sufficient' : 'insufficient') : 'unknown';
-                    $res['latency_ms'] = isset($ping['latency_ms']) ? (int)$ping['latency_ms'] : null;
-                    $res['health_status'] = $online ? 'operational' : 'temporarily_unavailable';
-                    $res['last_error'] = $online ? null : substr((string)($ping['message'] ?? 'VTpass probe failed'), 0, 300);
+                    $res['balance_status'] = $bal !== null ? ($bal >= max($requiredCost, 50.0) ? 'sufficient' : 'insufficient') : 'unknown';
+                    $res['latency_ms'] = isset($balRes['latency_ms']) ? (int)$balRes['latency_ms'] : null;
+                    $res['environment'] = $env;
+                    if ($env === 'sandbox') {
+                        $res['health_status'] = 'sandbox_only';
+                        $res['last_error'] = 'VTpass is in sandbox mode and blocked from live production failover.';
+                    } else {
+                        $res['health_status'] = $res['balance_status'] === 'insufficient'
+                            ? 'insufficient_balance'
+                            : ($online ? 'operational' : 'temporarily_unavailable');
+                        $res['last_error'] = $online ? null : substr((string)($balRes['message'] ?? 'VTpass probe failed'), 0, 300);
+                    }
                 }
             }
         } catch (Throwable $e) {
@@ -871,6 +900,316 @@ class IntelligentRoutingService
             'balance_status' => $chosen['balance_status'],
             'cost_source' => $chosen['cost_source'],
             'decision_status' => $isFallback ? 'selected_fallback' : 'selected_primary',
+            'error_code' => null,
+            'customer_message' => null,
+        ];
+    }
+
+    /**
+     * System-wide reusable failover executor for ALL identity, verification, modification,
+     * enrolment, clearance, and telecom services.
+     *
+     * Guarantees:
+     *   - Strictly walks pre-validated eligible_details (max 3 attempts; zero infinite loops).
+     *   - Deterministic per-attempt references (REF, REF_FB1, REF_FB2).
+     *   - Stops IMMEDIATELY on success, pending, accepted, duplicate, or uncertain_outcome
+     *     (NEVER risks duplicate upstream submission!).
+     *   - Advances to the next eligible provider ONLY on confirmed pre-acceptance failure.
+     *   - Logs every routing attempt in provider_routing_decisions and returns full failover_trace.
+     *
+     * @param array<string, mixed> $routingDecision Output from evaluateOptionRouting() or resolveTelecomEligibleChain()
+     * @param callable(string, array<string, mixed>, string): array<string, mixed> $dispatchAttempt
+     * @return array{
+     *   provider_id: string,
+     *   endpoint: string,
+     *   expected_wholesale: float,
+     *   provider_res: array<string, mixed>,
+     *   attempt_reference: string,
+     *   attempts: int,
+     *   used_failover: bool,
+     *   uncertain_outcome: bool,
+     *   all_exhausted: bool,
+     *   failover_trace: array<int, array<string, mixed>>
+     * }
+     */
+    public static function executeWithFailover(
+        Database $db,
+        array $routingDecision,
+        string $baseReference,
+        callable $dispatchAttempt,
+        ?string $logContext = null,
+        int $maxAttempts = 3,
+        bool $recordAudit = true
+    ): array {
+        $candidates = is_array($routingDecision['eligible_details'] ?? null) && !empty($routingDecision['eligible_details'])
+            ? array_values($routingDecision['eligible_details'])
+            : [[
+                'provider_id' => (string)($routingDecision['selected_provider'] ?? $routingDecision['primary_provider'] ?? '2sureverify'),
+                'endpoint' => (string)($routingDecision['endpoint'] ?? ''),
+                'wholesale_cost' => (float)($routingDecision['resolved_wholesale_cost'] ?? 0.0),
+            ]];
+
+        $limit = max(1, min(3, $maxAttempts, count($candidates)));
+        $origProvider = (string)($routingDecision['primary_provider'] ?? $candidates[0]['provider_id']);
+        $trace = [];
+        $finalRes = [];
+        $finalPid = (string)$candidates[0]['provider_id'];
+        $finalEp = (string)($candidates[0]['endpoint'] ?? '');
+        $finalWc = (float)($candidates[0]['wholesale_cost'] ?? 0.0);
+        $finalRef = $baseReference;
+        $accepted = false;
+        $uncertain = false;
+        $attemptsDone = 0;
+
+        for ($i = 0; $i < $limit; $i++) {
+            $cand = $candidates[$i];
+            $pid = strtolower(trim((string)($cand['provider_id'] ?? '')));
+            if ($pid === '') {
+                continue;
+            }
+            $ep = (string)($cand['endpoint'] ?? '');
+            $wc = (float)($cand['wholesale_cost'] ?? 0.0);
+            $attemptRef = $i === 0 ? $baseReference : ($baseReference . '_FB' . $i);
+            $attemptsDone++;
+
+            try {
+                $res = $dispatchAttempt($pid, $cand, $attemptRef);
+            } catch (Throwable $e) {
+                $res = [
+                    'success' => false,
+                    'pending' => false,
+                    'accepted' => false,
+                    'uncertain_outcome' => false,
+                    'pre_acceptance_failure' => true,
+                    'code' => 503,
+                    'message' => $e->getMessage(),
+                    'diagnostic_message' => '[' . ($logContext ?: 'Failover') . '] ' . $e->getMessage(),
+                ];
+            }
+
+            $isUnc = !empty($res['uncertain_outcome']);
+            $isOk = !empty($res['success']) || !empty($res['pending']) || !empty($res['accepted']) || !empty($res['duplicate']);
+            $isPreFail = !$isUnc
+                && !$isOk
+                && (!array_key_exists('pre_acceptance_failure', $res) || !empty($res['pre_acceptance_failure']));
+
+            $finalRes = $res;
+            $finalPid = $pid;
+            $finalEp = $ep;
+            $finalWc = $wc;
+            $finalRef = $attemptRef;
+
+            if ($isUnc) {
+                $uncertain = true;
+                $uncReason = (string)($res['diagnostic_message'] ?? $res['message'] ?? 'Uncertain upstream response; failover halted to prevent duplicate processing.');
+                $trace[] = [
+                    'attempt' => $attemptsDone,
+                    'original_provider' => $origProvider,
+                    'provider_id' => $pid,
+                    'attempt_reference' => $attemptRef,
+                    'attempt_status' => 'uncertain_pending_reconciliation',
+                    'reason' => $uncReason,
+                ];
+                if ($recordAudit) {
+                    self::recordDecision(
+                        $db,
+                        array_merge($routingDecision, ['selected_provider' => $pid, 'resolved_wholesale_cost' => $wc, 'decision_status' => 'uncertain_pending']),
+                        $attemptRef,
+                        'uncertain_pending_reconciliation',
+                        'TIMEOUT_UNKNOWN',
+                        'Upstream outcome uncertain; failover halted to prevent duplicate fulfilment.'
+                    );
+                    DiagnosticErrorService::record([
+                        'reference' => $attemptRef,
+                        'service_key' => (string)($routingDecision['service_key'] ?? ''),
+                        'provider_id' => $pid,
+                        'endpoint_path' => $ep,
+                        'http_status' => (int)($res['code'] ?? 504),
+                        'error_code' => 'TIMEOUT_UNKNOWN',
+                        'failure_origin' => 'network_timeout',
+                        'request_outcome' => 'uncertain',
+                        'debit_status' => 'held',
+                        'refund_status' => 'none',
+                        'final_outcome' => 'pending_reconciliation',
+                        'original_error' => $uncReason,
+                        'redacted_provider_response' => $res['raw'] ?? $res,
+                        'failover_trace' => $trace,
+                        'providers_attempted' => array_column($trace, 'provider_id'),
+                        'severity' => 'critical',
+                    ], $db);
+                }
+                break;
+            }
+
+            if ($isOk) {
+                $accepted = true;
+                $stLabel = !empty($res['pending']) ? 'accepted_pending' : 'accepted_completed';
+                $trace[] = [
+                    'attempt' => $attemptsDone,
+                    'original_provider' => $origProvider,
+                    'provider_id' => $pid,
+                    'attempt_reference' => $attemptRef,
+                    'attempt_status' => $stLabel,
+                    'reason' => $i > 0 ? 'Fulfilled via eligible fallback provider after confirmed pre-acceptance failure.' : 'Fulfilled via primary eligible provider.',
+                ];
+                if ($recordAudit) {
+                    self::recordDecision(
+                        $db,
+                        array_merge($routingDecision, ['selected_provider' => $pid, 'resolved_wholesale_cost' => $wc, 'decision_status' => $i > 0 ? 'fallback_' . $stLabel : 'primary_' . $stLabel]),
+                        $attemptRef,
+                        $stLabel,
+                        null,
+                        $i > 0 ? 'Succeeded via eligible fallback provider.' : 'Succeeded via primary provider.'
+                    );
+                }
+                break;
+            }
+
+            $reason = (string)($res['diagnostic_message'] ?? $res['message'] ?? 'Provider rejected request');
+            $trace[] = [
+                'attempt' => $attemptsDone,
+                'original_provider' => $origProvider,
+                'provider_id' => $pid,
+                'attempt_reference' => $attemptRef,
+                'attempt_status' => $isPreFail ? 'pre_acceptance_failed' : 'terminal_rejected',
+                'reason' => substr($reason, 0, 320),
+            ];
+            if ($recordAudit) {
+                $errCode = $isPreFail ? 'PRE_ACCEPTANCE_FAILURE' : 'TERMINAL_REJECTION';
+                self::recordDecision(
+                    $db,
+                    array_merge($routingDecision, ['selected_provider' => $pid, 'resolved_wholesale_cost' => $wc, 'decision_status' => $isPreFail ? 'attempt_pre_fail' : 'attempt_terminal_reject']),
+                    $attemptRef,
+                    $isPreFail ? 'pre_acceptance_failed' : 'terminal_rejected',
+                    $errCode,
+                    substr($reason, 0, 480)
+                );
+                DiagnosticErrorService::record([
+                    'reference' => $attemptRef,
+                    'service_key' => (string)($routingDecision['service_key'] ?? ''),
+                    'provider_id' => $pid,
+                    'endpoint_path' => $ep,
+                    'http_status' => (int)($res['code'] ?? 502),
+                    'error_code' => $errCode,
+                    'request_outcome' => 'failed',
+                    'debit_status' => 'debited',
+                    'refund_status' => $isPreFail ? 'none' : 'pending_policy',
+                    'final_outcome' => $isPreFail ? 'failover_or_refund' : 'terminal_rejected',
+                    'original_error' => $reason,
+                    'redacted_provider_response' => $res['raw'] ?? $res,
+                    'failover_trace' => $trace,
+                    'providers_attempted' => array_column($trace, 'provider_id'),
+                    'severity' => $isPreFail ? 'warning' : 'error',
+                ], $db);
+            }
+
+            // Accepted-and-rejected (non-pre-acceptance) must NOT silently retry another provider!
+            if (!$isPreFail) {
+                break;
+            }
+        }
+
+        return [
+            'provider_id' => $finalPid,
+            'endpoint' => $finalEp,
+            'expected_wholesale' => $finalWc,
+            'provider_res' => $finalRes,
+            'attempt_reference' => $finalRef,
+            'attempts' => $attemptsDone,
+            'used_failover' => $attemptsDone > 1,
+            'uncertain_outcome' => $uncertain,
+            'all_exhausted' => !$accepted && !$uncertain,
+            'failover_trace' => $trace,
+        ];
+    }
+
+    /**
+     * Evaluates telecom providers (ulamadata <-> vtpass) enforcing live balance,
+     * active/configured status, and production safety (NEVER routes live traffic into VTpass sandbox!).
+     *
+     * @param array<string, array<string, mixed>>|null $healthOverrides
+     * @return array<string, mixed>
+     */
+    public static function resolveTelecomEligibleChain(
+        Database $db,
+        string $primaryProvider,
+        string $serviceType,
+        float $requiredCost = 0.0,
+        float $customerPrice = 0.0,
+        ?array $healthOverrides = null
+    ): array {
+        $primary = strtolower(trim($primaryProvider)) ?: 'ulamadata';
+        $candidates = array_values(array_unique([$primary, 'ulamadata', 'vtpass']));
+        $eligible = [];
+        $rejected = [];
+
+        foreach ($candidates as $pid) {
+            $health = self::checkProviderReadiness($db, $pid, $requiredCost, false, $healthOverrides);
+            if (!$health['is_active']) {
+                $rejected[] = ['provider_id' => $pid, 'code' => 'provider_disabled', 'reason' => "Provider {$pid} is disabled."];
+                continue;
+            }
+            if (!$health['is_configured']) {
+                $rejected[] = ['provider_id' => $pid, 'code' => 'credentials_error', 'reason' => "Provider {$pid} credentials not configured."];
+                continue;
+            }
+            if (($health['health_status'] ?? '') === 'sandbox_only' || strtolower((string)($health['environment'] ?? '')) === 'sandbox') {
+                $rejected[] = ['provider_id' => $pid, 'code' => 'sandbox_blocked', 'reason' => "Provider {$pid} is running in sandbox mode and blocked from live production routing."];
+                continue;
+            }
+            if (!$health['is_online']) {
+                $rejected[] = ['provider_id' => $pid, 'code' => $health['health_status'] ?: 'temporarily_unavailable', 'reason' => $health['last_error'] ?: "Provider {$pid} is offline."];
+                continue;
+            }
+            if ($health['balance_status'] === 'insufficient') {
+                $rejected[] = ['provider_id' => $pid, 'code' => 'insufficient_balance', 'reason' => "Provider {$pid} wallet balance is insufficient for ₦{$requiredCost}."];
+                continue;
+            }
+            $eligible[] = [
+                'provider_id' => $pid,
+                'endpoint' => 'telecom:' . strtolower(trim($serviceType)),
+                'provider_service_id' => $pid . ':' . strtolower(trim($serviceType)),
+                'wholesale_cost' => $requiredCost,
+                'expected_margin' => round($customerPrice - $requiredCost, 2),
+                'balance_status' => $health['balance_status'],
+                'health_status' => $health['health_status'],
+            ];
+        }
+
+        if (empty($eligible)) {
+            return [
+                'ok' => false,
+                'service_key' => 'telecom_' . strtolower(trim($serviceType)),
+                'primary_provider' => $primary,
+                'selected_provider' => null,
+                'eligible_details' => [],
+                'eligible_providers' => [],
+                'rejected' => $rejected,
+                'customer_price' => $customerPrice,
+                'resolved_wholesale_cost' => $requiredCost,
+                'decision_status' => 'blocked_pre_debit',
+                'error_code' => 'NO_ELIGIBLE_TELECOM_PROVIDER',
+                'customer_message' => self::SAFE_MSG_NOT_CHARGED,
+            ];
+        }
+
+        $chosen = $eligible[0];
+        return [
+            'ok' => true,
+            'service_key' => 'telecom_' . strtolower(trim($serviceType)),
+            'primary_provider' => $primary,
+            'selected_provider' => $chosen['provider_id'],
+            'is_fallback' => $chosen['provider_id'] !== $primary,
+            'eligible_details' => $eligible,
+            'eligible_providers' => array_column($eligible, 'provider_id'),
+            'rejected' => $rejected,
+            'endpoint' => $chosen['endpoint'],
+            'provider_service_id' => $chosen['provider_service_id'],
+            'resolved_wholesale_cost' => $requiredCost,
+            'customer_price' => $customerPrice,
+            'expected_margin' => $chosen['expected_margin'],
+            'balance_status' => $chosen['balance_status'],
+            'decision_status' => $chosen['provider_id'] !== $primary ? 'selected_fallback' : 'selected_primary',
             'error_code' => null,
             'customer_message' => null,
         ];
@@ -1279,12 +1618,12 @@ class IntelligentRoutingService
             'strict_policy_blocked' => !$eBlock['ok'],
         ];
 
-        // F. No configured provider supports requested option (e.g. undocumented express_personalization / ACCESS BANK)
+        // F. No configured provider supports requested option (e.g. inactive/unverified bank ACCESS BANK)
         $f = self::evaluateOptionRouting(
-            $db, 'nin_express_personalization', 'additional_services', [], 500.0, false, 'thegreendome', true,
+            $db, 'bvn_modification', 'bvn_modification', ['enrollment_type' => 'ACCESS BANK'], 15000.0, false, '2sureverify', true,
             [
-                'thegreendome' => ['is_online' => true, 'is_configured' => true, 'balance_endpoint_supported' => false],
-                '2sureverify' => ['is_online' => true, 'is_configured' => true, 'balance_endpoint_supported' => false],
+                'thegreendome' => ['is_online' => true, 'is_configured' => true, 'balance_endpoint_supported' => true, 'wallet_balance' => 5000.0],
+                '2sureverify' => ['is_online' => true, 'is_configured' => true, 'balance_endpoint_supported' => true, 'wallet_balance' => 15000.0],
                 'veripine' => ['is_online' => true, 'is_configured' => true, 'balance_endpoint_supported' => true, 'wallet_balance' => 10000.0],
             ]
         );
@@ -1312,7 +1651,7 @@ class IntelligentRoutingService
         // H. Timeout / uncertain submission: verify rule enforced (no duplicate resubmit & safe message)
         $results['H_timeout_uncertain_no_resubmit'] = [
             'pass' => str_contains(strtolower(self::SAFE_MSG_UNKNOWN_PENDING), 'do not submit'),
-            'policy' => 'VerificationController breaks failover loop immediately when uncertain_outcome=true; no auto-refund or retry.',
+            'policy' => 'executeWithFailover() breaks failover loop immediately when uncertain_outcome=true; no auto-refund or retry.',
             'customer_message' => self::SAFE_MSG_UNKNOWN_PENDING,
         ];
 
@@ -1351,6 +1690,109 @@ class IntelligentRoutingService
             'demo_v2_v2_blocked' => !$k2['ok'],
             'demo_v2_v2_reason' => $k2['error_code'],
             'bvn_mod_AGENCY_wholesale' => $k3['resolved_wholesale_cost'],
+        ];
+
+        // L. IPE subtype routing: normal stays on TheGreenDome, block skips TheGreenDome -> 2SureVerify
+        $lNorm = self::evaluateOptionRouting(
+            $db, 'ipe_clearance', 'additional_services', ['sub_type' => 'normal'], 500.0, false, 'thegreendome', true,
+            [
+                'thegreendome' => ['is_online' => true, 'is_configured' => true, 'balance_endpoint_supported' => true, 'wallet_balance' => 4800.0],
+                '2sureverify' => ['is_online' => true, 'is_configured' => true, 'balance_endpoint_supported' => true, 'wallet_balance' => 14000.0],
+            ]
+        );
+        $lBlock = self::evaluateOptionRouting(
+            $db, 'ipe_clearance', 'additional_services', ['sub_type' => 'block'], 1300.0, false, 'thegreendome', true,
+            [
+                'thegreendome' => ['is_online' => true, 'is_configured' => true, 'balance_endpoint_supported' => true, 'wallet_balance' => 4800.0],
+                '2sureverify' => ['is_online' => true, 'is_configured' => true, 'balance_endpoint_supported' => true, 'wallet_balance' => 14000.0],
+            ],
+            null,
+            ['2sureverify' => 1000.0]
+        );
+        $lBlockLoss = self::evaluateOptionRouting(
+            $db, 'ipe_clearance', 'additional_services', ['sub_type' => 'block'], 500.0, false, 'thegreendome', true,
+            [
+                'thegreendome' => ['is_online' => true, 'is_configured' => true, 'balance_endpoint_supported' => true, 'wallet_balance' => 4800.0],
+                '2sureverify' => ['is_online' => true, 'is_configured' => true, 'balance_endpoint_supported' => true, 'wallet_balance' => 14000.0],
+            ],
+            null,
+            ['2sureverify' => 1000.0]
+        );
+        $results['L_ipe_subtype_routing_and_margin_guard'] = [
+            'pass' => $lNorm['ok'] && $lNorm['selected_provider'] === 'thegreendome'
+                && $lBlock['ok'] && $lBlock['selected_provider'] === '2sureverify' && !empty($lBlock['is_fallback'])
+                && !$lBlockLoss['ok'] && $lBlockLoss['error_code'] === 'MARGIN_SAFEGUARD_BLOCKED',
+            'normal_selected' => $lNorm['selected_provider'],
+            'block_selected' => $lBlock['selected_provider'],
+            'block_at_500_blocked' => !$lBlockLoss['ok'],
+        ];
+
+        // M. executeWithFailover(): pre-acceptance failure advances; uncertain_outcome halts immediately!
+        $callsFail = 0;
+        $mFail = self::executeWithFailover(
+            $db,
+            [
+                'primary_provider' => 'thegreendome',
+                'eligible_details' => [
+                    ['provider_id' => 'thegreendome', 'endpoint' => '/ipe/', 'wholesale_cost' => 295.0],
+                    ['provider_id' => '2sureverify', 'endpoint' => '/api/v1/ipe_clearance.php', 'wholesale_cost' => 300.0],
+                ],
+            ],
+            'TEST_FAILOVER_1',
+            static function (string $pid) use (&$callsFail): array {
+                $callsFail++;
+                if ($pid === 'thegreendome') {
+                    return ['success' => false, 'pending' => false, 'accepted' => false, 'pre_acceptance_failure' => true, 'message' => 'HTTP 503'];
+                }
+                return ['success' => true, 'pending' => true, 'accepted' => true, 'message' => 'Accepted by fallback'];
+            },
+            'ScenarioM_Failover',
+            3,
+            false
+        );
+        $callsUnc = 0;
+        $mUnc = self::executeWithFailover(
+            $db,
+            [
+                'primary_provider' => 'thegreendome',
+                'eligible_details' => [
+                    ['provider_id' => 'thegreendome', 'endpoint' => '/ipe/', 'wholesale_cost' => 295.0],
+                    ['provider_id' => '2sureverify', 'endpoint' => '/api/v1/ipe_clearance.php', 'wholesale_cost' => 300.0],
+                ],
+            ],
+            'TEST_UNCERTAIN_1',
+            static function () use (&$callsUnc): array {
+                $callsUnc++;
+                return ['success' => false, 'pending' => false, 'accepted' => false, 'uncertain_outcome' => true, 'message' => 'Connection timed out'];
+            },
+            'ScenarioM_Uncertain',
+            3,
+            false
+        );
+        $results['M_reusable_failover_orchestrator'] = [
+            'pass' => $callsFail === 2 && $mFail['used_failover'] && $mFail['provider_id'] === '2sureverify' && !$mFail['all_exhausted']
+                && $callsUnc === 1 && $mUnc['uncertain_outcome'] && !$mUnc['used_failover'],
+            'pre_fail_hops' => $callsFail,
+            'pre_fail_final_provider' => $mFail['provider_id'],
+            'uncertain_hops' => $callsUnc,
+            'uncertain_halted' => $mUnc['uncertain_outcome'],
+        ];
+
+        // N. Telecom sandbox guard: NEVER silently fails over into VTpass sandbox!
+        $n = self::resolveTelecomEligibleChain(
+            $db,
+            'ulamadata',
+            'data',
+            1000.0,
+            1100.0,
+            [
+                'ulamadata' => ['is_online' => true, 'is_configured' => true, 'balance_endpoint_supported' => true, 'wallet_balance' => 500.0],
+                'vtpass' => ['is_online' => true, 'is_configured' => true, 'balance_endpoint_supported' => true, 'wallet_balance' => 500000.0, 'environment' => 'sandbox', 'health_status' => 'sandbox_only'],
+            ]
+        );
+        $results['N_telecom_balance_and_sandbox_guard'] = [
+            'pass' => !$n['ok'] && $n['error_code'] === 'NO_ELIGIBLE_TELECOM_PROVIDER',
+            'rejected' => $n['rejected'],
         ];
 
         // Customer leak check on public options catalog

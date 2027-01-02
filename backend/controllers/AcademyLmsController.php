@@ -838,6 +838,11 @@ class AcademyLmsController
         $pin = trim((string)($body['pin'] ?? ''));
         $idemKey = trim((string)($request->getHeader('X-Idempotency-Key') ?: ($body['idempotency_key'] ?? '')));
 
+        $courseRow = $this->db->fetchOne('SELECT price FROM academy_courses WHERE id = :cid LIMIT 1', ['cid' => $student['course_id']]);
+        if (!$courseRow || $courseRow['price'] === null) {
+            Response::error('Tuition pricing for this course has not been configured yet. Please contact the Academy team.', 422);
+        }
+
         $invoice = AcademyLmsService::ensureStudentInvoice($this->db, $student);
 
         if ($idemKey !== '') {
@@ -954,6 +959,11 @@ class AcademyLmsController
         $student = $this->requireOwnedStudent($user, $body['student_id'] ?? null);
         $amount = round((float)($body['amount'] ?? 0), 2);
         $callbackUrl = trim((string)($body['callback_url'] ?? ''));
+
+        $courseRow = $this->db->fetchOne('SELECT price FROM academy_courses WHERE id = :cid LIMIT 1', ['cid' => $student['course_id']]);
+        if (!$courseRow || $courseRow['price'] === null) {
+            Response::error('Tuition pricing for this course has not been configured yet. Please contact the Academy team.', 422);
+        }
 
         $invoice = AcademyLmsService::ensureStudentInvoice($this->db, $student);
         $balanceDue = round((float)$invoice['balance_due'], 2);

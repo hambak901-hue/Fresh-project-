@@ -201,6 +201,70 @@ class FootprintService
     }
 
     /**
+     * Synchronizes historical activity_footprints rows for a service reference
+     * to match the authoritative final order status (successful / failed / processing / pending),
+     * while preserving the exact canonical final_status (e.g. "refunded", "completed") in metadata.
+     */
+    public static function syncStatusByReference(?string $reference, string $finalStatus, ?string $safeNote = null): int
+    {
+        $ref = trim((string)$reference);
+        if ($ref === '') {
+            return 0;
+        }
+        $norm = strtolower(trim($finalStatus));
+        $enumStatus = match ($norm) {
+            'completed', 'complete', 'approved', 'success', 'successful', 'done', 'delivered' => 'successful',
+            'refunded', 'reversed', 'failed', 'fail', 'rejected', 'declined', 'cancelled', 'canceled', 'error' => 'failed',
+            'processing', 'in_progress', 'in-progress', 'under_review', 'assigned', 'reviewing' => 'processing',
+            default => 'pending',
+        };
+        $cleanNote = null;
+        if ($safeNote !== null && trim($safeNote) !== '') {
+            $cleanNote = mb_substr(Security::sanitizeCustomerError($safeNote, ''), 0, 255);
+            if ($cleanNote === '') {
+                $cleanNote = null;
+            }
+        }
+
+        try {
+            $db = self::getDb();
+            if ($cleanNote !== null) {
+                return $db->execute(
+                    'UPDATE activity_footprints
+                     SET status = :st,
+                         error_message = :note,
+                         metadata = JSON_SET(COALESCE(metadata, JSON_OBJECT()), "$.final_status", :fst, "$.status_synced_at", :ts)
+                     WHERE reference = :ref
+                       AND category = "service"',
+                    [
+                        'st' => $enumStatus,
+                        'note' => $cleanNote,
+                        'fst' => $norm,
+                        'ts' => date('c'),
+                        'ref' => $ref,
+                    ]
+                );
+            }
+            return $db->execute(
+                'UPDATE activity_footprints
+                 SET status = :st,
+                     metadata = JSON_SET(COALESCE(metadata, JSON_OBJECT()), "$.final_status", :fst, "$.status_synced_at", :ts)
+                 WHERE reference = :ref
+                   AND category = "service"',
+                [
+                    'st' => $enumStatus,
+                    'fst' => $norm,
+                    'ts' => date('c'),
+                    'ref' => $ref,
+                ]
+            );
+        } catch (Throwable $e) {
+            error_log('[FootprintService::syncStatusByReference] ' . $e->getMessage());
+            return 0;
+        }
+    }
+
+    /**
      * Extract client IP address safely
      */
     private static function getClientIp(): string
